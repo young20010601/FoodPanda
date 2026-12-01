@@ -6,6 +6,62 @@
 - AI 工具怎麼用：[agent開發工具.md](agent開發工具.md)
 - 評分規則：[期末專題評分規則：產品募資市場.md](期末專題評分規則：產品募資市場.md)
 
+## 第一次設定：加入並 clone 這個 repo
+
+這個 repo 設成 private。組長會把每個人加進 Collaborators，加入後你的 AI 就能自己 commit、push、開 Pull Request、合併，大家透過這個 repo 同步進度。
+
+每一步都可以直接請 AI 幫你做：
+
+1. 到 GitHub 通知或 email 接受 Collaborators 邀請，邀請 7 天後會失效，過期要請組長重寄
+2. 安裝 git 和 GitHub CLI（`gh`）
+
+   ```bash
+   # WSL
+   sudo apt install git gh
+   ```
+
+   ```powershell
+   # Windows
+   winget install --id Git.Git
+   winget install --id GitHub.cli
+   ```
+
+3. 登入 GitHub：執行 `gh auth login`，選 GitHub.com、HTTPS、用瀏覽器登入，再執行 `gh auth setup-git`，讓 git push 也用這個帳號
+4. 設定 commit 署名，用你自己的 GitHub 名稱和 email
+
+   ```bash
+   git config --global user.name "你的名稱"
+   git config --global user.email "你的 email"
+   ```
+
+5. clone repo，再用 VS Code 開啟這個資料夾
+
+   ```bash
+   git clone https://github.com/young20010601/FoodPanda.git
+   ```
+
+## Git 協作規則
+
+AGENTS.md 的「Git 與 GitHub」那節有完整流程，AI 會照著做：
+
+- repo 不能改成 public。規則禁止各組分享程式碼，public repo 等於公開給其他組看
+- 每個功能開一個 branch 開發，做完開 Pull Request 合併回 main，不要直接 push 到 main
+- 開工前先更新 main，合併前先把最新的 main 合進來、重新編譯和測試，避免把壞掉的程式合進 main
+- commit 小而頻繁，訊息格式是「模組: 中文簡述」，例如 `cart: 新增優惠券折抵`
+- `.gitignore` 已經設定好，編譯產物（`food_order`、`run_tests`、`.o`、`.exe`）和 `data/` 不會被 commit，不要用 `git add -f` 硬加進去
+- 老師和助教投資前會看是不是多人實質合作，commit 紀錄可以當作分工證明，所以每個人都要用自己的帳號 commit
+- Pull Request 自己開、自己合併，不用等其他組員 review，大家可以各自找時間寫、各自合併
+- 沒有人幫你把關，所以合併前一定要做完 AGENTS.md 列的 9 步檢查：合併最新的 main、編譯零 warning、全部測試通過、實際跑一次程式、合規檢查、確認只改到自己的檔案等等。AI 會把每一步的結果整理給你看，你確認後才合併
+- 改到 `src/common/` 或別人的模組時，合併前先在群組通知相關組員（只是通知，不用等對方同意）
+- 合併後 main 壞掉，要馬上修或用 `git revert` 撤回，不要放著等別人處理
+
+功能做完後可以直接這樣跟 AI 說：
+
+```text
+這個功能做完了。請照 AGENTS.md「Git 與 GitHub」的合併流程逐步檢查、push、開 Pull Request，
+把改了什麼和每一步的檢查結果給我看，我確認後再合併。
+```
+
 ## 資料夾結構
 
 ```text
