@@ -4,7 +4,7 @@
 
 1. 安裝一個 AI 擴充套件並登入（見「下載 AI 擴充套件」）
 2. 接受 GitHub 的 Collaborators 邀請，clone 組內的 repo（https://github.com/young20010601/FoodPanda ，步驟見「用 Git 管理程式碼」），用 VS Code 開啟「整個專案資料夾」，AI 才看得到所有檔案
-3. 確認 repo 根目錄有 `AGENTS.md` 和 `CLAUDE.md`，沒有的話把跟這份文件放在一起的兩個檔案複製過去
+3. 先看 repo 根目錄的 `README.md`，了解資料夾結構和怎麼新增模組；`AGENTS.md`、`CLAUDE.md` 也在根目錄，AI 會自動讀
 4. 先裝 grill-me 和 ponytail 兩個 skills，其他用到再裝
 5. 把 `期末專題評分規則：產品募資市場.md` 丟給 AI，請它用三句話告訴你哪些事會讓整組零分
 6. 讀完「AI 常見踩雷」那一節，這節最重要
@@ -203,7 +203,7 @@ AI 寫 C++ 終端機程式時有一些固定習慣，剛好都踩在評分規則
 * **編譯參數**：用 `-std=c++23 -Wall -Wextra -pedantic-errors` 編譯。g++ 預設是 GNU 方言，會默默接受擴充語法，加上 `-pedantic-errors` 才會把 VLA 這類擴充當成錯誤擋下來
 * **太新的 C++23 功能**：要看編譯器版本有沒有支援，例如 `std::print` 在 g++ 13 還不能用。助教公告編譯器版本之前，以 g++ 13 能編譯為準
 * **`#pragma once`** 不是標準語法，雖然幾乎所有編譯器都支援，但可能被認定為編譯器擴充，所以 AGENTS.md 規定一律用 include guard
-* **輸入防呆**：用 `std::cin >> number` 讀數字時，使用者輸入字母會讓程式進入無限迴圈。AI 很常寫出這種 bug，統一用 `std::getline` 讀整行再轉換
+* **輸入防呆**：用 `std::cin >> number` 讀數字時，使用者輸入字母會讓程式進入無限迴圈。AI 很常寫出這種 bug，統一用 `src/common/input.h` 的 `common::readInt`，它會用 `std::getline` 讀整行再轉換
 * **中文顯示**：ANSI 顏色在 Windows 舊版主控台可能變成亂碼，Demo 用 Windows Terminal 或 WSL。中文變亂碼是終端機編碼問題，執行程式前自己在終端機輸入 `chcp 65001`，不要寫進程式裡（那就變成執行外部程式了）
 * **中文對齊**：中文字在終端機佔兩格寬，用中文畫表格時邊框會歪，要請 AI 處理顯示寬度
 * **資料檔路徑**：資料檔放在 `data/`，用相對路徑存取。助教可能在不同資料夾執行程式，檔案不存在時要能自動建立預設資料，不能直接當掉
@@ -287,7 +287,7 @@ release 出來的 zip 裡要包含這兩個檔案，後續負責整合的人和�
 * 每個功能開一個 branch 開發，做完開 Pull Request 合併回 main，不要直接 push 到 main
 * 開工前先更新 main，合併前先把最新的 main 合進來、重新編譯和測試，避免把壞掉的程式合進 main
 * commit 小而頻繁，訊息格式是「模組: 中文簡述」，例如 `cart: 新增優惠券折抵`
-* 不要 commit 編譯產物（`food_order`、`run_tests`、`.o`、`.exe`），請 AI 幫你寫 `.gitignore`
+* `.gitignore` 已經設定好，編譯產物（`food_order`、`run_tests`、`.o`、`.exe`）和 `data/` 不會被 commit，不要用 `git add -f` 硬加進去
 * 老師和助教投資前會看是不是多人實質合作，commit 紀錄可以當作分工證明，所以每個人都要用自己的帳號 commit
 * Pull Request 自己開、自己合併，不用等其他組員 review，大家可以各自找時間寫、各自合併
 * 沒有人幫你把關，所以合併前一定要做完 AGENTS.md 列的 9 步檢查：合併最新的 main、編譯零 warning、全部測試通過、實際跑一次程式、合規檢查、確認只改到自己的檔案等等。AI 會把每一步的結果整理給你看，你確認後才合併

@@ -1,0 +1,25 @@
+# 編譯產物
+food_order
+run_tests
+*.o
+*.obj
+*.exe
+*.out
+*.a
+*.lib
+*.so
+*.dll
+build/
+
+# 程式執行時讀寫的資料（程式會自動建立預設資料，不進版控）
+data/
+
+# 編輯器、AI 工具與系統產生的檔案
+.vscode/
+.vs/
+.idea/
+.claude/settings.local.json
+.codegraph/
+*.swp
+.DS_Store
+Thumbs.db
