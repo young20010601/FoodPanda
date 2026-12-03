@@ -35,7 +35,8 @@
 - 產品編譯（在 repo 根目錄執行）：`g++ -std=c++23 -Wall -Wextra -pedantic-errors -Isrc -o food_order src/main.cpp src/*/*.cpp`
 - 測試編譯：`g++ -std=c++23 -Wall -Wextra -pedantic-errors -Isrc -o run_tests tests/*.cpp src/*/*.cpp -lgtest -lgtest_main -pthread`（WSL 先執行 `sudo apt install libgtest-dev` 安裝 gtest）
 - 用 `-std=c++23`，不要用會開啟 GNU 擴充的 `-std=gnu++23`
-- 能不能用 CMake、Makefile 等建置工具，等助教公告或確認後再決定；在那之前不要新增建置設定檔
+- 根目錄的 `CMakeLists.txt` 只是本機開發輔助，選項跟上面的 g++ 指令一致；正式編譯和合併前的檢查（合併流程第 2、3 步）一律用上面的 g++ 指令。用法：在 repo 根目錄執行 `cmake -S . -B build`、`cmake --build build`，執行時也留在根目錄跑 `./build/food_order`，`data/` 才會建在對的位置；有裝 gtest 才會建 `run_tests`，用 `ctest --test-dir build` 執行
+- CMake 能不能當正式建置方式，等助教公告或確認後再決定；在那之前不要再新增其他建置設定檔（例如 Makefile）
 - 編譯不能有任何 warning，出現 warning 就要修掉
 - 每次修改後都要實際編譯並跑測試，貼出結果才算完成
 
