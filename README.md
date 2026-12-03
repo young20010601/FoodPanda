@@ -68,6 +68,7 @@ AGENTS.md 的「Git 與 GitHub」那節有完整流程，AI 會照著做：
 .
 ├── AGENTS.md            所有 AI agent 必讀的專案規則
 ├── CLAUDE.md            讓 Claude Code 載入 AGENTS.md
+├── CMakeLists.txt       本機開發用的 CMake 設定（輔助，正式編譯指令看 AGENTS.md）
 ├── README.md            這份說明
 ├── agent開發工具.md      給組員的 AI 使用說明
 ├── 期末專題評分規則：產品募資市場.md
