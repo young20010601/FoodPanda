@@ -1,10 +1,15 @@
 #ifndef COMMON_INPUT_H
 #define COMMON_INPUT_H
 
+#include <iosfwd>
 #include <optional>
 #include <string>
 
 namespace common {
+
+// 用 std::getline 從 in 讀一整行，去掉結尾的 \r（Windows 換行留下的）。
+// 輸入結束（EOF）時回傳 std::nullopt。
+std::optional<std::string> readLine(std::istream& in);
 
 // 把一行文字轉成整數，前後空白會忽略。
 // 空字串、夾雜其他字元、超出 int 範圍時回傳 std::nullopt。

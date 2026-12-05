@@ -1,0 +1,79 @@
+#ifndef UI_APP_H
+#define UI_APP_H
+
+#include <string>
+#include <vector>
+
+#include "ui/widgets.h"
+
+namespace ui {
+
+// ── 前台首頁要顯示的資料 ──
+// 介面只負責畫，資料由各模組提供：模組準備好後呼叫 setHomeData 換掉示範資料
+struct StoreCard {
+    std::string icon;  // 一個 emoji，例如 "🍱"
+    std::string name;
+    int rating10 = 0;  // 評分乘以 10，例如 48 代表 4.8
+    int reviews = 0;
+    int minutes = 0;   // 預計送達分鐘
+    int fee = 0;       // 外送費（元）
+    int distanceM = 0;  // 距離（公尺）
+    std::string promo;  // 優惠文字，可空白
+};
+struct PastOrder {
+    std::string store;
+    std::string item;
+    int price = 0;
+};
+struct RankEntry {
+    std::string dept;
+    int orders = 0;
+};
+struct HomeData {
+    std::string location;
+    int reminders = 0;           // 未讀提醒數
+    std::vector<StoreCard> recommended;
+    std::vector<PastOrder> history;
+    std::vector<RankEntry> ranking;
+    std::string adTitle;         // 廣告欄位，空白表示沒有廣告
+    std::string adDetail;
+    int cartCount = 0;
+    int cartTotal = 0;
+    int deliveryMinutes = 0;     // 進行中外送的剩餘分鐘，0 表示沒有
+};
+
+// ── 後台儀表板要顯示的資料 ──
+struct PendingOrder {
+    std::string id;
+    std::string items;
+    int price = 0;
+    bool delivery = true;  // false 表示自取
+    std::string note;
+};
+struct StoreDashboard {
+    std::string storeName;
+    std::vector<PendingOrder> pending;
+    int todayRevenue = 0;
+    int todayOrders = 0;
+    int rating10 = 0;
+    int newReviews = 0;
+    int unreadMessages = 0;
+    int pendingRefunds = 0;
+    std::vector<std::string> lowStock;  // 例如 "滷蛋 剩 3"
+};
+
+void setHomeData(const HomeData& data);
+void setDashboard(const StoreDashboard& data);
+
+// 畫出畫面並登記每個號碼的動作（測試和預覽也用這兩個）
+Block renderFrontend(Hotkeys& keys);
+Block renderBackend(Hotkeys& keys);
+
+// 最上層：選擇前台或後台
+void runApp(Io& io);
+void runFrontend(Io& io);
+void runBackend(Io& io);
+
+}  // namespace ui
+
+#endif

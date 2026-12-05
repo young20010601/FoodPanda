@@ -12,6 +12,13 @@
 - 用 `std::from_chars` 轉換，整段文字都要是整數才算成功，`12abc`、`1 2` 都算失敗
 - 超出 `int` 範圍算失敗
 
+## readLine 的規則
+
+- 從傳入的 `std::istream` 讀，不寫死 `std::cin`，測試時可以傳 `std::istringstream`
+- 只去掉結尾的一個 `\r`（Windows 換行留下的），前後空白保留，要不要去掉由呼叫端決定
+- 空行回傳空字串；讀不到任何東西（EOF）才回傳 `std::nullopt`，呼叫端應該結束目前畫面
+- 不顯示提示文字，提示由呼叫端自己印（例如 `ui::readLine`）
+
 ## 測試
 
-`tests/common_test.cpp` 測 `parseInt` 的正常輸入和錯誤輸入。`readInt` 需要模擬鍵盤輸入，目前沒有單元測試，改它的時候要手動用輸入重導向測一次。
+`tests/common_test.cpp` 測 `parseInt` 的正常輸入和錯誤輸入，以及 `readLine` 的一般行、空行、`\r\n` 和 EOF。`readInt` 需要模擬鍵盤輸入，目前沒有單元測試，改它的時候要手動用輸入重導向測一次。
