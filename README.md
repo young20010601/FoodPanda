@@ -75,6 +75,7 @@ AGENTS.md 的「Git 與 GitHub」那節有完整流程，AI 會照著做：
 ├── src/
 │   ├── main.cpp         程式進入點，只放 main 和主選單
 │   ├── common/          多個模組共用的程式（目前有讀取輸入的 input.h）
+│   ├── ui/              前台首頁、後台儀表板與共用畫面元件
 │   └── （模組資料夾）    一個模組一個資料夾，例如 cart/、menu/
 ├── tests/               gtest 測試，一個模組一個檔案，例如 common_test.cpp
 └── data/                程式執行時讀寫的資料，不進版控，程式會自動建立

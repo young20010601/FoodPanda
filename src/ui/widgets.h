@@ -1,0 +1,103 @@
+#ifndef UI_WIDGETS_H
+#define UI_WIDGETS_H
+
+#include <cstddef>
+#include <functional>
+#include <iosfwd>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace ui {
+
+// 介面語言（前台「英文介面」功能）
+enum class Lang { Zh, En };
+void setLang(Lang lang);
+Lang lang();
+// 依目前語言回傳中文或英文字串
+std::string t(const std::string& zh, const std::string& en);
+
+// 所有畫面都透過 Io 讀寫，測試時可以換成 stringstream
+struct Io {
+    std::istream& in;
+    std::ostream& out;
+};
+
+// ANSI 顏色碼：白底主題（像 Uber App），全部用 256 色，Windows Terminal、VS Code 都支援
+namespace color {
+constexpr const char* BASE = "\x1b[0;38;5;235;48;5;231m";  // 預設：深灰字、白底
+constexpr const char* RESET = BASE;                          // paint 結尾回到白底，不是終端機原色
+constexpr const char* BOLD = "\x1b[1;38;5;16m";              // 粗體黑字
+constexpr const char* KEY = "\x1b[1;38;5;166m";              // 按鈕號碼：粗體橘字
+constexpr const char* RED = "\x1b[38;5;160m";
+constexpr const char* GREEN = "\x1b[38;5;28m";
+constexpr const char* YELLOW = "\x1b[38;5;136m";             // 金色（白底上的黃色看不清楚）
+constexpr const char* BLUE = "\x1b[38;5;25m";
+constexpr const char* MAGENTA = "\x1b[38;5;162m";
+constexpr const char* CYAN = "\x1b[38;5;30m";
+constexpr const char* GRAY = "\x1b[38;5;244m";               // 次要文字
+constexpr const char* LINE = "\x1b[38;5;250m";               // 卡片框線：淡灰
+constexpr const char* DARK_BAR = "\x1b[1;38;5;231;48;5;16m"; // 黑底白字：標題列、主要按鈕
+constexpr const char* NAVY_BAR = "\x1b[1;38;5;231;48;5;24m"; // 深藍底白字：後台標題列
+}  // namespace color
+
+std::string paint(const std::string& text, const char* code);
+// 清畫面並把整個畫面塗成白底
+void clearScreen(std::ostream& out);
+// 離開程式前呼叫：恢復終端機原本的顏色
+void restoreTerminal(std::ostream& out);
+
+// 終端機顯示寬度：中日韓全形字、emoji 算 2 格，ANSI 跳脫序列算 0 格
+std::size_t displayWidth(std::string_view text);
+// 補空白到指定顯示寬度（已經超過就原樣回傳）
+std::string padRight(const std::string& text, std::size_t width);
+// 置中到指定顯示寬度
+std::string center(const std::string& text, std::size_t width);
+// 截斷到指定顯示寬度，超過時結尾改成「…」（只用在沒有顏色碼的文字）
+std::string fit(const std::string& text, std::size_t width);
+
+// 畫面標題列
+void printHeader(std::ostream& out, const std::string& title);
+// 中文也能對齊的表格
+std::string renderTable(const std::vector<std::string>& headers,
+                        const std::vector<std::vector<std::string>>& rows);
+
+// ── 排版 ──
+// 一個區塊就是幾行文字，可以加框、左右並排
+using Block = std::vector<std::string>;
+// 每行補到 width 寬，加上圓角框線；title 會嵌在上框線
+Block box(const Block& content, std::size_t width, const char* borderColor, const std::string& title = "");
+// 多個區塊左右並排，中間隔 gap 格；高度不同時下方補空白
+Block beside(const std::vector<Block>& blocks, std::size_t gap = 1);
+// 一條水平分隔線
+std::string rule(std::size_t width);
+
+// ── 輸入 ──
+// 顯示提示文字，再用 common::readLine 讀一行；輸入結束（EOF）回傳 nullopt
+// 讀數字請用 common::readInt / common::parseInt（AGENTS.md 規定）
+std::optional<std::string> readLine(Io& io, const std::string& prompt);
+// 「按 Enter 繼續」
+void waitEnter(Io& io);
+
+// 畫面上可以「按」的東西：每加一個動作就配一個號碼
+using Action = std::function<void(Io&)>;
+class Hotkeys {
+public:
+    // 登記一個動作，回傳上了色的號碼，直接放進畫面文字裡
+    std::string add(Action action);
+    std::size_t size() const { return actions_.size(); }
+    // 執行第 number 個動作（從 1 開始），號碼不存在回傳 false
+    bool press(Io& io, int number) const;
+
+private:
+    std::vector<Action> actions_;
+};
+
+// 畫面迴圈：每次呼叫 render 重畫，讀「號碼 + Enter」執行對應動作；
+// 0 返回、L 切換語言（號碼用 color::KEY 標示），輸入結束（EOF）也會返回
+void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render);
+
+}  // namespace ui
+
+#endif

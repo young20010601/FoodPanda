@@ -1,0 +1,217 @@
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "ui/app.h"
+#include "ui/features.h"
+#include "ui/widgets.h"
+
+namespace {
+
+// 取出每一行的橘色號碼（每行一個 vector，由左到右）
+std::vector<std::vector<int>> buttonNumbers(const ui::Block& screen) {
+    const std::string yellow = ui::color::KEY;
+    std::vector<std::vector<int>> rows;
+    for (const auto& line : screen) {
+        std::vector<int> numbers;
+        for (auto pos = line.find(yellow); pos != std::string::npos; pos = line.find(yellow, pos + 1)) {
+            std::size_t end = pos + yellow.size();
+            std::string digits;
+            while (end < line.size() && line[end] >= '0' && line[end] <= '9') {
+                digits += line[end++];
+            }
+            if (!digits.empty()) {
+                numbers.push_back(std::stoi(digits));
+            }
+        }
+        rows.push_back(numbers);
+    }
+    return rows;
+}
+
+// 按下畫面上每一個按鈕，記錄被開啟的功能
+std::set<ui::Feature> pressAll(ui::Block (*render)(ui::Hotkeys&), const std::vector<ui::Feature>& features) {
+    std::set<ui::Feature> opened;
+    for (const auto f : features) {
+        ui::registerFeature(f, [&opened, f](ui::Io&) { opened.insert(f); });
+    }
+    ui::Hotkeys keys;
+    render(keys);
+    std::istringstream in;
+    std::ostringstream out;
+    ui::Io io{in, out};
+    for (int i = 1; i <= static_cast<int>(keys.size()); ++i) {
+        keys.press(io, i);
+    }
+    return opened;
+}
+
+}  // namespace
+
+TEST(DisplayWidthTest, CountsCjkAndEmojiAsTwo) {
+    EXPECT_EQ(ui::displayWidth("abc"), 3u);
+    EXPECT_EQ(ui::displayWidth("菜單"), 4u);
+    EXPECT_EQ(ui::displayWidth("A餐"), 3u);
+    EXPECT_EQ(ui::displayWidth("🛒"), 2u);
+    EXPECT_EQ(ui::displayWidth("⭐"), 2u);
+    EXPECT_EQ(ui::displayWidth("╭─╮"), 3u);
+    EXPECT_EQ(ui::displayWidth(""), 0u);
+}
+
+TEST(DisplayWidthTest, IgnoresAnsiCodes) {
+    EXPECT_EQ(ui::displayWidth(ui::paint("訂單", ui::color::RED)), 4u);
+    EXPECT_EQ(ui::displayWidth(ui::paint("訂單", "\x1b[1;97;45m")), 4u);
+}
+
+TEST(TextLayoutTest, PadCenterFit) {
+    EXPECT_EQ(ui::padRight("餐", 4), "餐  ");
+    EXPECT_EQ(ui::padRight("abcdef", 3), "abcdef");
+    EXPECT_EQ(ui::center("ab", 6), "  ab  ");
+    EXPECT_EQ(ui::fit("椰林雞腿便當", 7), "椰林雞…");
+    EXPECT_EQ(ui::fit("短", 7), "短");
+    EXPECT_LE(ui::displayWidth(ui::fit("椰林雞腿便當", 6)), 6u);
+}
+
+TEST(BoxTest, AllLinesHaveBoxWidth) {
+    const ui::Block b = ui::box({"雞腿便當", ui::paint("$100", ui::color::RED), ""}, 20, ui::color::GRAY, "標題");
+    ASSERT_EQ(b.size(), 5u);
+    for (const auto& line : b) {
+        EXPECT_EQ(ui::displayWidth(line), 20u) << line;
+    }
+}
+
+TEST(BesideTest, AlignsBlocksOfDifferentHeight) {
+    const ui::Block joined = ui::beside({{"中文", "a"}, {"x"}}, 2);
+    ASSERT_EQ(joined.size(), 2u);
+    EXPECT_EQ(joined[0], "中文  x");
+    EXPECT_EQ(joined[1], "a     ");
+}
+
+TEST(RenderTableTest, AlignsChineseColumns) {
+    const std::string table = ui::renderTable({"品項", "價格"}, {{"雞腿便當", "100"}, {"Tea", "30"}});
+    std::istringstream lines(table);
+    std::string line;
+    std::size_t width = 0;
+    while (std::getline(lines, line)) {
+        if (width == 0) {
+            width = ui::displayWidth(line);
+        }
+        EXPECT_EQ(ui::displayWidth(line), width) << line;
+    }
+}
+
+TEST(UiReadLineTest, ShowsPromptAndReadsLine) {
+    std::istringstream in("你好\r\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    EXPECT_EQ(ui::readLine(io, "提示 > "), "你好");
+    EXPECT_EQ(out.str(), "提示 > ");
+    EXPECT_EQ(ui::readLine(io, ""), std::nullopt);
+}
+
+TEST(RunScreenTest, PressesNumberedButtonsAndExits) {
+    std::istringstream in("abc\n9\n2\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    int first = 0;
+    int second = 0;
+    ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        return ui::Block{keys.add([&](ui::Io&) { ++first; }) + " 一", keys.add([&](ui::Io&) { ++second; }) + " 二"};
+    });
+    EXPECT_EQ(first, 0);
+    EXPECT_EQ(second, 1);
+    EXPECT_NE(out.str().find("沒有這個號碼"), std::string::npos);
+}
+
+TEST(RunScreenTest, LetterLTogglesLanguage) {
+    std::istringstream in("L\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::setLang(ui::Lang::Zh);
+    ui::runScreen(io, [](ui::Hotkeys&) { return ui::Block{}; });
+    EXPECT_EQ(ui::lang(), ui::Lang::En);
+    ui::setLang(ui::Lang::Zh);
+}
+
+TEST(FeatureTest, UnregisteredShowsComingSoonWithItem) {
+    std::istringstream in("\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::openFeature(io, ui::Feature::Partners, "醉月拉麵");
+    EXPECT_NE(out.str().find("還沒開放"), std::string::npos);
+    EXPECT_NE(out.str().find("醉月拉麵"), std::string::npos);
+    EXPECT_EQ(ui::selectedItem(), "醉月拉麵");
+}
+
+TEST(FrontendTest, EveryFrontFeatureIsOnTheHomeScreen) {
+    const std::vector<ui::Feature> front = {
+        ui::Feature::Register,       ui::Feature::Search,       ui::Feature::Menu,
+        ui::Feature::Filter,         ui::Feature::Reviews,      ui::Feature::Recommend,
+        ui::Feature::Favorites,      ui::Feature::Partners,     ui::Feature::Roulette,
+        ui::Feature::Distance,       ui::Feature::DeptRanking,  ui::Feature::AbandonedDeals,
+        ui::Feature::Cart,           ui::Feature::MergeOrder,   ui::Feature::Discount,
+        ui::Feature::Payment,        ui::Feature::PlaceOrder,   ui::Feature::OrderHistory,
+        ui::Feature::DeliveryMap,    ui::Feature::PickupReminder, ui::Feature::ScheduledOrder,
+        ui::Feature::Complaint,
+    };
+    EXPECT_EQ(pressAll(ui::renderFrontend, front).size(), front.size());
+}
+
+TEST(BackendTest, EveryBackFeatureIsOnTheDashboard) {
+    const std::vector<ui::Feature> back = {
+        ui::Feature::AcceptOrders, ui::Feature::StoreOrders,  ui::Feature::PrepTime,
+        ui::Feature::OrderNotes,   ui::Feature::MenuEdit,     ui::Feature::ReplyReviews,
+        ui::Feature::CustomerChat, ui::Feature::RefundReview, ui::Feature::Blacklist,
+        ui::Feature::Ads,          ui::Feature::FinanceReport, ui::Feature::UserLog,
+    };
+    EXPECT_EQ(pressAll(ui::renderBackend, back).size(), back.size());
+}
+
+TEST(LayoutTest, EveryNumberOnceAndLeftToRight) {
+    for (const auto render : {ui::renderFrontend, ui::renderBackend}) {
+        ui::Hotkeys keys;
+        std::multiset<int> seen;
+        for (const auto& row : buttonNumbers(render(keys))) {
+            for (std::size_t i = 0; i < row.size(); ++i) {
+                seen.insert(row[i]);
+                if (i > 0) {
+                    EXPECT_LT(row[i - 1], row[i]);  // 同一行由左往右遞增
+                }
+            }
+        }
+        ASSERT_EQ(seen.size(), keys.size());
+        for (int n = 1; n <= static_cast<int>(keys.size()); ++n) {
+            EXPECT_EQ(seen.count(n), 1u) << n;
+        }
+    }
+}
+
+TEST(LayoutTest, ScreensFitIn92Columns) {
+    for (const auto lang : {ui::Lang::Zh, ui::Lang::En}) {
+        ui::setLang(lang);
+        for (const auto render : {ui::renderFrontend, ui::renderBackend}) {
+            ui::Hotkeys keys;
+            for (const auto& line : render(keys)) {
+                EXPECT_LE(ui::displayWidth(line), 92u) << line;
+            }
+        }
+    }
+    ui::setLang(ui::Lang::Zh);
+}
+
+TEST(AppTest, NavigatesAndExitsOnEof) {
+    // 入口 → 前台 → 按 16（第一張推薦店家卡）→ Enter → 返回 → 離開
+    for (const auto f : {ui::Feature::Menu}) {
+        ui::registerFeature(f, [](ui::Io& io) {
+            io.out << "OPEN " << ui::selectedItem() << '\n';
+        });
+    }
+    std::istringstream in("1\n16\n0\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runApp(io);
+    EXPECT_NE(out.str().find("OPEN 椰林雞腿便當"), std::string::npos);
+}
