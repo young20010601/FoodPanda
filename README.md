@@ -6,6 +6,18 @@
 - AI 工具怎麼用：[agent開發工具.md](agent開發工具.md)
 - 評分規則：[期末專題評分規則：產品募資市場.md](期末專題評分規則：產品募資市場.md)
 
+## 目前進度
+
+目前已有專案骨架、共用輸入工具、前台首頁、後台儀表板與自動化測試。介面目前使用示範資料，訂餐等功能仍待各模組實作並串接。
+
+每次合併回 `main` 前，都要在下表最上方新增一筆進度，隨同本次 PR 提交。時間使用台灣時間（UTC+8），填寫本筆進度的更新時間；合併者填實際負責合併的 GitHub 帳號。以下既有紀錄依 Git 合併歷史補登。
+
+| 時間（台灣） | 模組／項目 | 簡短摘要 | 合併者（GitHub） | PR／commit |
+| --- | --- | --- | --- | --- |
+| 2026-12-05 14:14 | ui／檔案權限 | 移除 UI 原始檔不必要的執行權限。 | wangsteven-B15611010 | [#2](https://github.com/young20010601/FoodPanda/pull/2) |
+| 2026-12-05 14:10 | ui、common／首頁介面 | 新增前台首頁、後台儀表板、中英文切換、共用畫面元件與功能註冊介面；加入共用整行輸入工具與測試，業務功能待串接。 | wangsteven-B15611010 | [#1](https://github.com/young20010601/FoodPanda/pull/1) |
+| 2026-12-03 10:26 | build／本機建置 | 新增 CMake 輔助建置；有安裝 gtest 時可建置測試，正式檢查仍使用 AGENTS.md 的 g++ 指令。 | young20010601 | [a4320e2](https://github.com/young20010601/FoodPanda/commit/a4320e2) |
+
 ## 第一次設定：加入並 clone 這個 repo
 
 這個 repo 設成 private。組長會把每個人加進 Collaborators，加入後你的 AI 就能自己 commit、push、開 Pull Request、合併，大家透過這個 repo 同步進度。
@@ -46,6 +58,7 @@ AGENTS.md 的「Git 與 GitHub」那節有完整流程，AI 會照著做：
 
 - repo 不能改成 public。規則禁止各組分享程式碼，public repo 等於公開給其他組看
 - 每個功能開一個 branch 開發，做完開 Pull Request 合併回 main，不要直接 push 到 main
+- 每次合併（包含功能、修正與文件）都要先在上方「目前進度」新增時間、簡短摘要、合併者及 PR／commit 連結，讓 repo 首頁同步顯示進度
 - 開工前先更新 main，合併前先把最新的 main 合進來、重新編譯和測試，避免把壞掉的程式合進 main
 - commit 小而頻繁，訊息格式是「模組: 中文簡述」，例如 `cart: 新增優惠券折抵`
 - `.gitignore` 已經設定好，編譯產物（`food_order`、`run_tests`、`.o`、`.exe`）和 `data/` 不會被 commit，不要用 `git add -f` 硬加進去
