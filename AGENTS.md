@@ -53,14 +53,15 @@
 - 一次 commit 只做一件事，訊息格式是「模組: 中文簡述」，例如 `cart: 新增優惠券折抵`；commit 前先看 `git diff`，只 commit 跟這次工作有關的檔案
 - 不要 commit 編譯產物（`food_order`、`run_tests`、`*.o`、`*.exe`）
 - commit 要用組員自己的 GitHub 帳號，commit 紀錄是分工證明
+- 每次合併回 `main`（包含功能、修正與文件）前，都必須更新根目錄 `README.md` 的「目前進度」表，隨同本次 PR 提交；新紀錄放在最上方，填寫更新時間（台灣時間 UTC+8）、模組／項目、簡短摘要、實際負責合併的 GitHub 帳號及 PR／commit 連結。摘要要說明完成的內容與尚未完成的部分，不得把示範資料或尚未串接的功能寫成已完成
 - Pull Request 自己開、自己合併，不需要等其他組員 review 或 approve。沒有人幫忙把關，所以合併前的檢查由你（AI）和使用你的這位組員負責，每一步都要確實做完
 - 功能完成後照這個順序合併回 `main`，任何一步失敗就停下來修好再從頭檢查，不准跳過：
-  1. `git fetch origin` 後 `git merge origin/main`，把最新的 `main` 合進目前分支；衝突牽涉到別人負責的檔案時，先停下來問我
+  1. `git fetch origin` 後 `git merge origin/main`，把最新的 `main` 合進目前分支；確認 `README.md`「目前進度」保留其他人的紀錄，並已在最上方新增本次進度。衝突牽涉到別人負責的檔案時，先停下來問我
   2. 用「編譯與測試」那節的指令重新編譯產品，不能有任何 error 或 warning
   3. 編譯並執行全部測試（不只自己模組的），全部通過
   4. 實際執行一次 `food_order`，用輸入重導向（例如 `printf '1\n0\n' | ./food_order`）跑過這次改到的功能和主選單，確認不會當掉或卡在無限迴圈
   5. 對 `git diff origin/main...HEAD` 做合規檢查：沒有非標準標頭、`system(`、`popen`、`asm`、`#pragma once`、第三方函式庫、網路或資料庫功能、C++ 以外的程式檔
-  6. 確認 diff 只包含這次工作相關的檔案；有改到 `src/common/` 或別人的模組，提醒我先在群組通知相關組員
+  6. 確認 diff 只包含這次工作相關的檔案，且 `README.md`「目前進度」已有本次紀錄；有改到 `src/common/` 或別人的模組，提醒我先在群組通知相關組員
   7. `git push -u origin` 加上分支名稱，再用 `gh pr create` 開 Pull Request，內容寫改了什麼、怎麼測試，以及上面每一步的結果
   8. 把改了什麼和每一步的檢查結果整理給我看，我確認後才用 `gh pr merge --merge --delete-branch` 合併
   9. 合併後 `git switch main`、`git pull`，在 `main` 上再編譯並跑一次全部測試；如果 `main` 壞掉，馬上修好，或用 `git revert -m 1` 加上那個合併 commit 的編號撤回這次合併
