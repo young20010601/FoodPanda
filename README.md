@@ -18,6 +18,25 @@
 | 2026-12-05 14:10 | ui、common／首頁介面 | 新增前台首頁、後台儀表板、中英文切換、共用畫面元件與功能註冊介面；加入共用整行輸入工具與測試，業務功能待串接。 | wangsteven-B15611010 | [#1](https://github.com/young20010601/FoodPanda/pull/1) |
 | 2026-12-03 10:26 | build／本機建置 | 新增 CMake 輔助建置；有安裝 gtest 時可建置測試，正式檢查仍使用 AGENTS.md 的 g++ 指令。 | young20010601 | [a4320e2](https://github.com/young20010601/FoodPanda/commit/a4320e2) |
 
+## 資料夾結構
+
+```text
+.
+├── AGENTS.md            所有 AI agent 必讀的專案規則
+├── CLAUDE.md            讓 Claude Code 載入 AGENTS.md
+├── CMakeLists.txt       本機開發用的 CMake 設定（輔助，正式編譯指令看 AGENTS.md）
+├── README.md            這份說明
+├── agent開發工具.md      給組員的 AI 使用說明
+├── 期末專題評分規則：產品募資市場.md
+├── src/
+│   ├── main.cpp         程式進入點，只放 main 和主選單
+│   ├── common/          多個模組共用的程式（目前有讀取輸入的 input.h）
+│   ├── ui/              前台首頁、後台儀表板與共用畫面元件
+│   └── （模組資料夾）    一個模組一個資料夾，例如 cart/、menu/
+├── tests/               gtest 測試，一個模組一個檔案，例如 common_test.cpp
+└── data/                程式執行時讀寫的資料，不進版控，程式會自動建立
+```
+
 ## 第一次設定：加入並 clone 這個 repo
 
 這個 repo 設成 private。組長會把每個人加進 Collaborators，加入後你的 AI 就能自己 commit、push、開 Pull Request、合併，大家透過這個 repo 同步進度。
@@ -73,25 +92,6 @@ AGENTS.md 的「Git 與 GitHub」那節有完整流程，AI 會照著做：
 ```text
 這個功能做完了。請照 AGENTS.md「Git 與 GitHub」的合併流程逐步檢查、push、開 Pull Request，
 把改了什麼和每一步的檢查結果給我看，我確認後再合併。
-```
-
-## 資料夾結構
-
-```text
-.
-├── AGENTS.md            所有 AI agent 必讀的專案規則
-├── CLAUDE.md            讓 Claude Code 載入 AGENTS.md
-├── CMakeLists.txt       本機開發用的 CMake 設定（輔助，正式編譯指令看 AGENTS.md）
-├── README.md            這份說明
-├── agent開發工具.md      給組員的 AI 使用說明
-├── 期末專題評分規則：產品募資市場.md
-├── src/
-│   ├── main.cpp         程式進入點，只放 main 和主選單
-│   ├── common/          多個模組共用的程式（目前有讀取輸入的 input.h）
-│   ├── ui/              前台首頁、後台儀表板與共用畫面元件
-│   └── （模組資料夾）    一個模組一個資料夾，例如 cart/、menu/
-├── tests/               gtest 測試，一個模組一個檔案，例如 common_test.cpp
-└── data/                程式執行時讀寫的資料，不進版控，程式會自動建立
 ```
 
 ## 新增一個模組
