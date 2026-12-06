@@ -44,6 +44,7 @@ const auto hotpot = menu::catalog().storesIn("火鍋");  // 某個種類的店�
 | `menu.h` | `isValidName` | 店名、餐點名稱、商圈的格式檢查 |
 | `menu.h` | `defaultStores()` | 內建的 50 家預設店家（資料在 `default_stores.cpp`） |
 | `menu.h` | `defaultsFingerprint()` | 預設店家表的指紋；資料檔記錄的指紋不同時，`load` 會自動同步預設店家 |
+| `menu.h` | `addItem`、`renameItem`、`setPrice`、`setStock`、`removeItem`、`findItem`、`isEdited`、`editMessage` | 後台修改菜單（見下方「後台修改菜單」） |
 
 ## 新增或修改預設店家
 
@@ -64,7 +65,39 @@ const auto hotpot = menu::catalog().storesIn("火鍋");  // 某個種類的店�
 - 種類只能用 `categories()` 的 8 種；店家列表會依種類分組，加在最後面的店一樣出現在自己的種類裡
 - 測試檢查每個種類 6～7 家，某一類加到第 8 家時要一起改 `tests/menu_test.cpp`
 
-**做後台菜單編輯的組員**：自動同步會把預設店家整家換成 `default_stores.cpp` 的內容。店家在後台改過的店要加標記，讓 `syncDefaults` 跳過，不然改過的價格會被蓋回去。細節見 `document.md`。
+**做後台菜單編輯的組員**：請用下一節的修改函式改菜單，不要直接改 `stores()` 裡的資料。用這些函式改過的店會自動記成「店家改過」，之後有人改 `default_stores.cpp` 時，這些店不會被自動同步蓋回預設值。
+
+## 後台修改菜單
+
+後台和前台共用同一份 `menu::catalog()`。用下面的函式改完會立刻存檔，前台下次畫菜單（例如顧客點進那家店）就看得到，不用重開程式。
+
+```cpp
+#include "menu/screen.h"
+
+menu::StoreCatalog& data = menu::catalog();
+const menu::EditResult r = data.addItem(storeId, "叉燒炒麵", 110);  // 庫存不填就是不限量
+if (r != menu::EditResult::Ok) {
+    io.out << menu::editMessage(r) << '\n';  // 例如「價格要是 1～100000 元。」
+}
+data.setPrice(itemId, 120);
+data.setStock(itemId, 0);  // -1 不限量、0 售完、正數是剩幾份
+data.renameItem(itemId, "招牌飯包");
+data.removeItem(itemId);
+```
+
+| 函式 | 用途 | 可能的失敗原因 |
+| --- | --- | --- |
+| `addItem(storeId, name, price, stock = -1)` | 新增餐點，排在那家店最後面，編號自動給 | `NoSuchStore`、`BadName`、`BadPrice`、`BadStock`、`DuplicateName`（同店同名）、`Full`（超過 99 道） |
+| `renameItem(itemId, name)` | 改餐點名稱 | `NoSuchItem`、`BadName`、`DuplicateName` |
+| `setPrice(itemId, price)` | 改價格（1～100000） | `NoSuchItem`、`BadPrice` |
+| `setStock(itemId, stock)` | 改庫存；`0` 售完時前台變灰色、按不到 | `NoSuchItem`、`BadStock` |
+| `removeItem(itemId)` | 刪除餐點 | `NoSuchItem` |
+| `findItem(itemId)` | 用餐點編號找餐點 | 找不到回傳 `nullptr` |
+| `isEdited(storeId)` | 這家店是不是在後台改過 | |
+| `editMessage(result)` | 失敗原因的說明文字（中英文跟著介面語言） | |
+
+失敗時什麼都不會改。目前還沒有新增、刪除店家或改店名的函式，需要的話跟負責 menu 的組員說。
+
 
 資料結構 `common::Store`、`common::MenuItem` 在 `src/common/store.h`。
 

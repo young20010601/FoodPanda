@@ -19,6 +19,7 @@ namespace {
 constexpr char SEPARATOR = '|';
 constexpr std::size_t STORE_FIELDS = 5;  // S|店家編號|店名|種類|商圈
 constexpr std::size_t ITEM_FIELDS = 6;   // I|店家編號|餐點編號|名稱|價格|庫存
+constexpr std::size_t EDITED_FIELDS = 2; // E|店家編號（這家店在後台改過）
 // 第一行 #defaults|N|指紋：已經匯入過 defaultStores() 的前 N 家，以及當時預設店家表的指紋
 // （舊檔案的第一行只有 #defaults|N，沒有指紋，讀檔時視為指紋不同）
 const std::string DEFAULTS_TAG = "#defaults";
@@ -97,6 +98,7 @@ int StoreCatalog::load(const std::filesystem::path& path) {
     path_ = path;
     stores_.clear();
     importedDefaults_ = 0;
+    edited_.clear();
 
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
@@ -142,6 +144,11 @@ int StoreCatalog::load(const std::filesystem::path& path) {
                 continue;
             }
         }
+        // E|店家編號：這家店在後台改過，店家那一行必須先出現
+        if (f[0] == "E" && f.size() == EDITED_FIELDS && id && findStore(*id)) {
+            edited_.insert(*id);
+            continue;
+        }
         ++skipped;
     }
     // 有人改了程式裡的預設店家（指紋不同），先把已匯入的預設店家更新成最新版
@@ -165,6 +172,9 @@ int StoreCatalog::syncDefaults() {
                                          [&latest](const common::Store& s) { return s.id == latest.id; });
         if (target == stores_.end()) {
             continue;  // 這家店被刪掉了，不補回來
+        }
+        if (edited_.contains(latest.id)) {
+            continue;  // 店家在後台改過，以店家改的為準
         }
         // 新的店名或餐點編號被別家店用掉，就不更新這家，免得資料打架
         bool conflict = false;
@@ -229,6 +239,9 @@ bool StoreCatalog::save() const {
     file << DEFAULTS_TAG << SEPARATOR << importedDefaults_ << SEPARATOR << defaultsFingerprint() << '\n';
     for (const auto& s : stores_) {
         writeStore(file, s);
+        if (edited_.contains(s.id)) {
+            file << 'E' << SEPARATOR << s.id << '\n';
+        }
     }
     return static_cast<bool>(file);
 }
@@ -251,6 +264,150 @@ std::vector<const common::Store*> StoreCatalog::storesIn(const std::string& cate
         }
     }
     return list;
+}
+
+std::string editMessage(EditResult result) {
+    switch (result) {
+        case EditResult::Ok: return ui::t("已更新。", "Updated.");
+        case EditResult::NoSuchStore: return ui::t("找不到這家店。", "Store not found.");
+        case EditResult::NoSuchItem: return ui::t("找不到這道餐點。", "Item not found.");
+        case EditResult::BadName:
+            return ui::t("名稱不可空白、不可含「|」，最多 10 個中文字。",
+                         "Name can't be blank or contain '|', and must be at most 20 columns wide.");
+        case EditResult::BadPrice:
+            return ui::t("價格要是 1～" + std::to_string(MAX_PRICE) + " 元。",
+                         "Price must be 1 to " + std::to_string(MAX_PRICE) + ".");
+        case EditResult::BadStock:
+            return ui::t("庫存要是 -1（不限量）、0（售完）或剩下的份數。",
+                         "Stock must be -1 (unlimited), 0 (sold out), or the number left.");
+        case EditResult::DuplicateName: return ui::t("這家店已經有同名的餐點。", "This store already has an item with that name.");
+        case EditResult::Full:
+            return ui::t("這家店最多 " + std::to_string(MAX_ITEMS_PER_STORE) + " 道餐點。",
+                         "A store can have at most " + std::to_string(MAX_ITEMS_PER_STORE) + " items.");
+    }
+    return "";
+}
+
+const common::MenuItem* StoreCatalog::findItem(int itemId) const {
+    for (const auto& s : stores_) {
+        for (const auto& item : s.items) {
+            if (item.id == itemId) {
+                return &item;
+            }
+        }
+    }
+    return nullptr;
+}
+
+common::Store* StoreCatalog::storeOfItem(int itemId, std::size_t& index) {
+    for (auto& s : stores_) {
+        for (std::size_t i = 0; i < s.items.size(); ++i) {
+            if (s.items[i].id == itemId) {
+                index = i;
+                return &s;
+            }
+        }
+    }
+    return nullptr;
+}
+
+EditResult StoreCatalog::markEdited(int storeId) {
+    edited_.insert(storeId);
+    save();  // 存不進去也沒關係，這次執行期間改的內容仍在記憶體裡
+    return EditResult::Ok;
+}
+
+bool StoreCatalog::isEdited(int storeId) const { return edited_.contains(storeId); }
+
+EditResult StoreCatalog::addItem(int storeId, const std::string& name, int price, int stock) {
+    const auto store = std::find_if(stores_.begin(), stores_.end(), [storeId](const common::Store& s) { return s.id == storeId; });
+    if (store == stores_.end()) {
+        return EditResult::NoSuchStore;
+    }
+    if (!isValidName(name)) {
+        return EditResult::BadName;
+    }
+    if (price <= 0 || price > MAX_PRICE) {
+        return EditResult::BadPrice;
+    }
+    if (stock < -1) {
+        return EditResult::BadStock;
+    }
+    if (std::any_of(store->items.begin(), store->items.end(), [&name](const common::MenuItem& m) { return m.name == name; })) {
+        return EditResult::DuplicateName;
+    }
+    // 新的序號接在這家店目前最大的序號後面，盡量不重複用刪掉的餐點編號（舊訂單、預約可能還記著它）
+    int lastSeq = 0;
+    for (const auto& item : store->items) {
+        if (item.id / 100 == storeId) {
+            lastSeq = std::max(lastSeq, item.id % 100);
+        }
+    }
+    int newId = 0;
+    for (int seq = lastSeq + 1; seq <= MAX_ITEMS_PER_STORE && newId == 0; ++seq) {
+        if (findItem(storeId * 100 + seq) == nullptr) {
+            newId = storeId * 100 + seq;
+        }
+    }
+    if (newId == 0) {
+        return EditResult::Full;
+    }
+    store->items.push_back({newId, name, price, stock});
+    return markEdited(storeId);
+}
+
+EditResult StoreCatalog::renameItem(int itemId, const std::string& name) {
+    std::size_t index = 0;
+    common::Store* store = storeOfItem(itemId, index);
+    if (store == nullptr) {
+        return EditResult::NoSuchItem;
+    }
+    if (!isValidName(name)) {
+        return EditResult::BadName;
+    }
+    for (std::size_t i = 0; i < store->items.size(); ++i) {
+        if (i != index && store->items[i].name == name) {
+            return EditResult::DuplicateName;
+        }
+    }
+    store->items[index].name = name;
+    return markEdited(store->id);
+}
+
+EditResult StoreCatalog::setPrice(int itemId, int price) {
+    std::size_t index = 0;
+    common::Store* store = storeOfItem(itemId, index);
+    if (store == nullptr) {
+        return EditResult::NoSuchItem;
+    }
+    if (price <= 0 || price > MAX_PRICE) {
+        return EditResult::BadPrice;
+    }
+    store->items[index].price = price;
+    return markEdited(store->id);
+}
+
+EditResult StoreCatalog::setStock(int itemId, int stock) {
+    std::size_t index = 0;
+    common::Store* store = storeOfItem(itemId, index);
+    if (store == nullptr) {
+        return EditResult::NoSuchItem;
+    }
+    if (stock < -1) {
+        return EditResult::BadStock;
+    }
+    store->items[index].stock = stock;
+    return markEdited(store->id);
+}
+
+EditResult StoreCatalog::removeItem(int itemId) {
+    std::size_t index = 0;
+    common::Store* store = storeOfItem(itemId, index);
+    if (store == nullptr) {
+        return EditResult::NoSuchItem;
+    }
+    store->items.erase(store->items.begin() + static_cast<std::ptrdiff_t>(index));
+    return markEdited(store->id);
 }
 
 }  // namespace menu

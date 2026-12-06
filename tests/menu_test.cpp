@@ -318,6 +318,136 @@ TEST_F(MenuFileTest, SyncSkipsStoreWhoseNameIsTaken) {
     EXPECT_EQ(catalog.findStore(99)->name, defaultName);
 }
 
+TEST_F(MenuFileTest, AddedItemShowsOnMenuRightAwayAndIsSaved) {
+    // 後台新增餐點：前台下次畫菜單就看得到，重新開程式也還在
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    const common::Store* shop = catalog.findStore("笑嘻嘻");
+    ASSERT_NE(shop, nullptr);
+    const int storeId = shop->id;
+    const std::size_t before = shop->items.size();
+    EXPECT_FALSE(catalog.isEdited(storeId));
+
+    EXPECT_EQ(catalog.addItem(storeId, "叉燒炒麵", 110), menu::EditResult::Ok);
+    shop = catalog.findStore(storeId);
+    ASSERT_EQ(shop->items.size(), before + 1);
+    EXPECT_EQ(shop->items.back().name, "叉燒炒麵");
+    EXPECT_EQ(shop->items.back().id, storeId * 100 + static_cast<int>(before) + 1);  // 接在最後一個序號後面
+    EXPECT_EQ(shop->items.back().stock, -1);
+    EXPECT_TRUE(catalog.isEdited(storeId));
+    ui::Hotkeys keys;
+    EXPECT_TRUE(contains(menu::renderMenu(*shop, keys), "叉燒炒麵"));
+    EXPECT_EQ(keys.size(), before + 1);
+
+    menu::StoreCatalog reloaded;
+    EXPECT_EQ(reloaded.load(path_), 0);
+    ASSERT_NE(reloaded.findStore(storeId), nullptr);
+    EXPECT_EQ(reloaded.findStore(storeId)->items.back().name, "叉燒炒麵");
+    EXPECT_TRUE(reloaded.isEdited(storeId));
+    EXPECT_FALSE(reloaded.isEdited(1));
+}
+
+TEST_F(MenuFileTest, EditPriceStockNameAndRemove) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    const common::Store* shop = catalog.findStore(1);
+    const int first = shop->items[0].id;
+    const int second = shop->items[1].id;
+
+    EXPECT_EQ(catalog.setPrice(first, 120), menu::EditResult::Ok);
+    EXPECT_EQ(catalog.renameItem(first, "招牌飯包"), menu::EditResult::Ok);
+    EXPECT_EQ(catalog.setStock(second, 0), menu::EditResult::Ok);  // 售完
+    ASSERT_NE(catalog.findItem(first), nullptr);
+    EXPECT_EQ(catalog.findItem(first)->price, 120);
+    EXPECT_EQ(catalog.findItem(first)->name, "招牌飯包");
+
+    // 前台菜單：改過的名稱和價格馬上出現，售完的那道沒有號碼
+    ui::Hotkeys keys;
+    const ui::Block screen = menu::renderMenu(*catalog.findStore(1), keys);
+    EXPECT_TRUE(contains(screen, "招牌飯包"));
+    EXPECT_TRUE(contains(screen, "$120"));
+    EXPECT_TRUE(contains(screen, "售完"));
+    EXPECT_EQ(keys.size(), catalog.findStore(1)->items.size() - 1);
+
+    EXPECT_EQ(catalog.setStock(second, 5), menu::EditResult::Ok);  // 補貨
+    EXPECT_EQ(catalog.findItem(second)->stock, 5);
+    EXPECT_EQ(catalog.removeItem(second), menu::EditResult::Ok);
+    EXPECT_EQ(catalog.findItem(second), nullptr);
+
+    menu::StoreCatalog reloaded;
+    reloaded.load(path_);
+    EXPECT_EQ(reloaded.findItem(first)->name, "招牌飯包");
+    EXPECT_EQ(reloaded.findItem(second), nullptr);
+}
+
+TEST_F(MenuFileTest, InvalidEditsChangeNothing) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    const common::Store* shop = catalog.findStore(1);
+    const int item = shop->items[0].id;
+    const std::string otherName = shop->items[1].name;
+    using menu::EditResult;
+    EXPECT_EQ(catalog.addItem(999, "新菜", 100), EditResult::NoSuchStore);
+    EXPECT_EQ(catalog.addItem(1, "", 100), EditResult::BadName);
+    EXPECT_EQ(catalog.addItem(1, "有|分隔", 100), EditResult::BadName);
+    EXPECT_EQ(catalog.addItem(1, "超級無敵霹靂好吃的雞腿便當", 100), EditResult::BadName);  // 超過 10 個中文字
+    EXPECT_EQ(catalog.addItem(1, "新菜", 0), EditResult::BadPrice);
+    EXPECT_EQ(catalog.addItem(1, "新菜", menu::MAX_PRICE + 1), EditResult::BadPrice);
+    EXPECT_EQ(catalog.addItem(1, "新菜", 100, -2), EditResult::BadStock);
+    EXPECT_EQ(catalog.addItem(1, otherName, 100), EditResult::DuplicateName);
+    EXPECT_EQ(catalog.renameItem(item, otherName), EditResult::DuplicateName);
+    EXPECT_EQ(catalog.renameItem(item, " "), EditResult::BadName);
+    EXPECT_EQ(catalog.setPrice(item, -5), EditResult::BadPrice);
+    EXPECT_EQ(catalog.setStock(item, -2), EditResult::BadStock);
+    for (const auto r : {catalog.setPrice(99999, 10), catalog.setStock(99999, 1), catalog.renameItem(99999, "x"),
+                         catalog.removeItem(99999)}) {
+        EXPECT_EQ(r, EditResult::NoSuchItem);
+    }
+    EXPECT_FALSE(catalog.isEdited(1));
+    EXPECT_EQ(catalog.findStore(1)->items.size(), menu::defaultStores()[0].items.size());
+    EXPECT_EQ(catalog.findItem(item)->price, menu::defaultStores()[0].items[0].price);
+    // 每種結果都有說明文字
+    for (const auto r : {EditResult::Ok, EditResult::NoSuchStore, EditResult::NoSuchItem, EditResult::BadName,
+                         EditResult::BadPrice, EditResult::BadStock, EditResult::DuplicateName, EditResult::Full}) {
+        EXPECT_FALSE(menu::editMessage(r).empty());
+    }
+}
+
+TEST_F(MenuFileTest, StoreWithoutFreeItemNumberIsFull) {
+    // 序號已經用到 99，不能再新增
+    writeFile(headerLine(50) + "S|7|測試小館|便當|公館\nI|7|799|最後一道|100|-1\n");
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    EXPECT_EQ(catalog.addItem(7, "新菜", 100), menu::EditResult::Full);
+}
+
+TEST_F(MenuFileTest, EditedStoreIsNotOverwrittenBySync) {
+    // 第 1 家在後台改過（E|1），第 2 家沒改過；預設店家表變了（指紋不同）：
+    // 第 1 家保留店家改的價格，第 2 家照常同步成最新的預設資料
+    auto stores = firstDefaults(50);  // 第 1 家第 1 道是 999
+    stores[1].items[0].price = 888;
+    writeFile(serialize(stores, 50, "0000000000000000") + "E|1\nE|888\n");  // E|888 店家不存在，略過
+    menu::StoreCatalog catalog;
+    EXPECT_EQ(catalog.load(path_), 1);
+    EXPECT_EQ(catalog.findStore(1)->items[0].price, 999);
+    EXPECT_EQ(catalog.findStore(2)->items[0].price, menu::defaultStores()[1].items[0].price);
+    EXPECT_TRUE(catalog.isEdited(1));
+    EXPECT_FALSE(catalog.isEdited(2));
+}
+
+TEST_F(MenuFileTest, EditViaGlobalCatalogShowsOnFrontend) {
+    // 後台和前台共用 menu::catalog()：後台改了，前台從首頁點進菜單就是新的
+    menu::registerMenuFeature(path_);
+    const common::Store* shop = menu::catalog().findStore("笑嘻嘻");
+    ASSERT_NE(shop, nullptr);
+    ASSERT_EQ(menu::catalog().addItem(shop->id, "後台新菜", 99), menu::EditResult::Ok);
+    std::istringstream in("1\n33\n0\n0\n0\n");  // 前台 → 廣告（笑嘻嘻）→ 返回
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runApp(io);
+    EXPECT_NE(out.str().find("後台新菜"), std::string::npos);
+}
+
 TEST_F(MenuFileTest, EmptyFileHasNoStores) {
     writeFile(headerLine(50));  // 預設店家都匯入過、之後全部被刪掉
     menu::StoreCatalog catalog;
