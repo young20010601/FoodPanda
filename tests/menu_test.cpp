@@ -4,6 +4,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -42,6 +43,26 @@ bool contains(const ui::Block& block, const std::string& text) {
         }
     }
     return false;
+}
+
+// 把 stores 寫成資料檔的格式；header 是負數時不寫第一行（模擬舊格式的檔案）
+std::string serialize(const std::vector<common::Store>& stores, int header) {
+    std::string text = header >= 0 ? "#defaults|" + std::to_string(header) + "\n" : "";
+    for (const auto& s : stores) {
+        text += "S|" + std::to_string(s.id) + "|" + s.name + "|" + s.category + "|" + s.area + "\n";
+        for (const auto& item : s.items) {
+            text += "I|" + std::to_string(s.id) + "|" + std::to_string(item.id) + "|" + item.name + "|" +
+                    std::to_string(item.price) + "|" + std::to_string(item.stock) + "\n";
+        }
+    }
+    return text;
+}
+
+// 預設店家的前 n 家，第 1 家第 1 道菜的價格改成 999（模擬使用者改過的資料）
+std::vector<common::Store> firstDefaults(std::size_t n) {
+    std::vector<common::Store> list(menu::defaultStores().begin(), menu::defaultStores().begin() + n);
+    list[0].items[0].price = 999;
+    return list;
 }
 
 const common::Store SAMPLE{7, "測試小館", "便當", "公館", {{701, "雞腿飯", 110, -1}, {702, "滷蛋", 15, 0}}};
@@ -123,7 +144,8 @@ TEST_F(MenuFileTest, SaveAndReloadKeepsEverything) {
 }
 
 TEST_F(MenuFileTest, SkipsBrokenLines) {
-    writeFile("S|1|好吃店|便當|公館\r\n"     // Windows 換行也要能讀
+    writeFile("#defaults|50\n"            // 預設店家都匯入過了，不會再補
+              "S|1|好吃店|便當|公館\r\n"     // Windows 換行也要能讀
               "I|1|101|雞腿飯|110|-1\n"
               "I|1|102|售完的菜|50|0\n"
               "\n"                          // 空行不算錯
@@ -150,8 +172,67 @@ TEST_F(MenuFileTest, SkipsBrokenLines) {
     EXPECT_EQ(catalog.findStore("麵店")->items.size(), 1u);
 }
 
+TEST_F(MenuFileTest, NewFileRecordsDefaultCount) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    std::ifstream file(path_);
+    std::string first;
+    std::getline(file, first);
+    EXPECT_EQ(first, "#defaults|50");
+}
+
+TEST_F(MenuFileTest, AddsStoresAppendedToDefaultTable) {
+    // 檔案是程式只有 48 家預設店時建立的；現在表裡有 50 家，後 2 家要自動補上
+    writeFile(serialize(firstDefaults(48), 48));
+    menu::StoreCatalog catalog;
+    EXPECT_EQ(catalog.load(path_), 0);
+    ASSERT_EQ(catalog.stores().size(), 50u);
+    EXPECT_EQ(catalog.stores()[0].items[0].price, 999);  // 原本的資料不被覆蓋
+    EXPECT_NE(catalog.findStore(menu::defaultStores()[49].name), nullptr);
+
+    // 補完會存檔，重新讀不會再補第二次
+    menu::StoreCatalog reloaded;
+    EXPECT_EQ(reloaded.load(path_), 0);
+    EXPECT_EQ(reloaded.stores().size(), 50u);
+}
+
+TEST_F(MenuFileTest, DeletedDefaultStoreIsNotRestored) {
+    auto stores = firstDefaults(50);
+    stores.erase(stores.begin() + 2);  // 第 3 家被刪掉了
+    writeFile(serialize(stores, 50));
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    EXPECT_EQ(catalog.stores().size(), 49u);
+    EXPECT_EQ(catalog.findStore(3), nullptr);
+}
+
+TEST_F(MenuFileTest, OldFileWithoutHeaderGetsNoDuplicates) {
+    // 這個功能加入前建立的檔案沒有第一行記錄：已經有的店不重複加，並補上記錄
+    writeFile(serialize(firstDefaults(50), -1));
+    menu::StoreCatalog catalog;
+    EXPECT_EQ(catalog.load(path_), 0);
+    EXPECT_EQ(catalog.stores().size(), 50u);
+    EXPECT_EQ(catalog.stores()[0].items[0].price, 999);
+    std::ifstream file(path_);
+    std::string first;
+    std::getline(file, first);
+    EXPECT_EQ(first, "#defaults|50");
+}
+
+TEST_F(MenuFileTest, NewDefaultWithTakenIdIsSkipped) {
+    // 第 50 號已經被別的店用掉（例如之後後台自己新增的店），預設的第 50 家就不補，免得編號打架
+    auto stores = firstDefaults(49);
+    stores.push_back({50, "自己開的店", "便當", "公館", {{5001, "招牌飯", 100, -1}}});
+    writeFile(serialize(stores, 49));
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    EXPECT_EQ(catalog.stores().size(), 50u);
+    ASSERT_NE(catalog.findStore(50), nullptr);
+    EXPECT_EQ(catalog.findStore(50)->name, "自己開的店");
+}
+
 TEST_F(MenuFileTest, EmptyFileHasNoStores) {
-    writeFile("");
+    writeFile("#defaults|50\n");  // 預設店家都匯入過、之後全部被刪掉
     menu::StoreCatalog catalog;
     EXPECT_EQ(catalog.load(path_), 0);
     EXPECT_TRUE(catalog.stores().empty());

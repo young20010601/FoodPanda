@@ -28,6 +28,7 @@ const std::vector<common::Store>& defaultStores();
 class StoreCatalog {
 public:
     // 從檔案讀入所有店家和餐點。檔案不存在時用 defaultStores() 建立預設檔案。
+    // defaultStores() 之後新增的店家（排在表的後面）會自動補進檔案，已有的資料不會被覆蓋。
     // 格式錯誤的行會略過；回傳略過的行數。
     int load(const std::filesystem::path& path);
     // 寫回 load 時的檔案；寫不進去回傳 false
@@ -41,8 +42,12 @@ public:
     std::vector<const common::Store*> storesIn(const std::string& category) const;
 
 private:
+    // 把 defaultStores() 裡第 importedDefaults_ 家以後的店家補進來；回傳補了幾家
+    int addNewDefaults();
+
     std::filesystem::path path_;
     std::vector<common::Store> stores_;
+    std::size_t importedDefaults_ = 0;  // 已經匯入過 defaultStores() 的前幾家，存在資料檔第一行
 };
 
 }  // namespace menu

@@ -17,6 +17,8 @@ namespace {
 constexpr char SEPARATOR = '|';
 constexpr std::size_t STORE_FIELDS = 5;  // S|店家編號|店名|種類|商圈
 constexpr std::size_t ITEM_FIELDS = 6;   // I|店家編號|餐點編號|名稱|價格|庫存
+// 第一行 #defaults|N：已經匯入過 defaultStores() 的前 N 家
+const std::string DEFAULTS_TAG = "#defaults";
 
 std::vector<std::string> split(const std::string& line) {
     std::vector<std::string> fields;
@@ -59,16 +61,19 @@ bool isValidName(const std::string& name) {
 int StoreCatalog::load(const std::filesystem::path& path) {
     path_ = path;
     stores_.clear();
+    importedDefaults_ = 0;
 
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
         stores_ = defaultStores();
+        importedDefaults_ = stores_.size();
         save();  // 存不進去也沒關係，預設店家仍在記憶體裡可以用
         return 0;
     }
 
     std::ifstream file(path);
     std::set<int> itemIds;
+    bool hasHeader = false;
     int skipped = 0;
     while (const auto line = common::readLine(file)) {
         if (line->empty()) {
@@ -76,6 +81,11 @@ int StoreCatalog::load(const std::filesystem::path& path) {
         }
         const auto f = split(*line);
         const auto id = f.size() > 1 ? common::parseInt(f[1]) : std::nullopt;
+        if (f[0] == DEFAULTS_TAG && f.size() == 2 && id && *id >= 0 && !hasHeader) {
+            importedDefaults_ = static_cast<std::size_t>(*id);
+            hasHeader = true;
+            continue;
+        }
         if (f[0] == "S" && f.size() == STORE_FIELDS && id && *id > 0 && !findStore(*id) && isValidName(f[2]) &&
             !findStore(f[2]) && isValidCategory(f[3]) && isValidName(f[4])) {
             stores_.push_back({*id, f[2], f[3], f[4], {}});
@@ -97,7 +107,39 @@ int StoreCatalog::load(const std::filesystem::path& path) {
         }
         ++skipped;
     }
+    // 程式裡的預設店家變多了（或是舊格式的檔案沒有記錄），把新的店家補進檔案
+    if (addNewDefaults() > 0 || !hasHeader) {
+        save();
+    }
     return skipped;
+}
+
+int StoreCatalog::addNewDefaults() {
+    const auto& defaults = defaultStores();
+    const auto usesItemId = [this](int itemId) {
+        for (const auto& s : stores_) {
+            for (const auto& item : s.items) {
+                if (item.id == itemId) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    int added = 0;
+    for (std::size_t i = importedDefaults_; i < defaults.size(); ++i) {
+        const common::Store& store = defaults[i];
+        // 店家編號、店名或任何一個餐點編號已經被用掉，就不補這家，免得資料打架
+        const bool conflict = findStore(store.id) || findStore(store.name) ||
+                              std::any_of(store.items.begin(), store.items.end(),
+                                          [&usesItemId](const common::MenuItem& item) { return usesItemId(item.id); });
+        if (!conflict) {
+            stores_.push_back(store);
+            ++added;
+        }
+    }
+    importedDefaults_ = std::max(importedDefaults_, defaults.size());
+    return added;
 }
 
 bool StoreCatalog::save() const {
@@ -112,6 +154,7 @@ bool StoreCatalog::save() const {
     if (!file) {
         return false;
     }
+    file << DEFAULTS_TAG << SEPARATOR << importedDefaults_ << '\n';
     for (const auto& s : stores_) {
         file << 'S' << SEPARATOR << s.id << SEPARATOR << s.name << SEPARATOR << s.category << SEPARATOR << s.area
              << '\n';
