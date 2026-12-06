@@ -49,9 +49,15 @@ bool contains(const ui::Block& block, const std::string& text) {
     return false;
 }
 
+// 資料檔第一行：已匯入 n 家預設店家，指紋預設是目前的（模擬已經同步過、之後被使用者改過的檔案）
+std::string headerLine(int n, const std::string& fingerprint = menu::defaultsFingerprint()) {
+    return "#defaults|" + std::to_string(n) + (fingerprint.empty() ? "" : "|" + fingerprint) + "\n";
+}
+
 // 把 stores 寫成資料檔的格式；header 是負數時不寫第一行（模擬舊格式的檔案）
-std::string serialize(const std::vector<common::Store>& stores, int header) {
-    std::string text = header >= 0 ? "#defaults|" + std::to_string(header) + "\n" : "";
+std::string serialize(const std::vector<common::Store>& stores, int header,
+                      const std::string& fingerprint = menu::defaultsFingerprint()) {
+    std::string text = header >= 0 ? headerLine(header, fingerprint) : "";
     for (const auto& s : stores) {
         text += "S|" + std::to_string(s.id) + "|" + s.name + "|" + s.category + "|" + s.area + "\n";
         for (const auto& item : s.items) {
@@ -148,7 +154,7 @@ TEST_F(MenuFileTest, SaveAndReloadKeepsEverything) {
 }
 
 TEST_F(MenuFileTest, SkipsBrokenLines) {
-    writeFile("#defaults|50\n"            // 預設店家都匯入過了，不會再補
+    writeFile(headerLine(50) +           // 預設店家都匯入過了，不會再補
               "S|1|好吃店|便當|公館\r\n"     // Windows 換行也要能讀
               "I|1|101|雞腿飯|110|-1\n"
               "I|1|102|售完的菜|50|0\n"
@@ -182,7 +188,7 @@ TEST_F(MenuFileTest, NewFileRecordsDefaultCount) {
     std::ifstream file(path_);
     std::string first;
     std::getline(file, first);
-    EXPECT_EQ(first, "#defaults|50");
+    EXPECT_EQ(first, "#defaults|50|" + menu::defaultsFingerprint());
 }
 
 TEST_F(MenuFileTest, AddsStoresAppendedToDefaultTable) {
@@ -220,7 +226,7 @@ TEST_F(MenuFileTest, OldFileWithoutHeaderGetsNoDuplicates) {
     std::ifstream file(path_);
     std::string first;
     std::getline(file, first);
-    EXPECT_EQ(first, "#defaults|50");
+    EXPECT_EQ(first, "#defaults|50|" + menu::defaultsFingerprint());
 }
 
 TEST_F(MenuFileTest, NewDefaultWithTakenIdIsSkipped) {
@@ -235,8 +241,85 @@ TEST_F(MenuFileTest, NewDefaultWithTakenIdIsSkipped) {
     EXPECT_EQ(catalog.findStore(50)->name, "自己開的店");
 }
 
+TEST(DefaultStoresTest, FingerprintIsSixteenHexDigits) {
+    const std::string fp = menu::defaultsFingerprint();
+    ASSERT_EQ(fp.size(), 16u);
+    EXPECT_EQ(fp.find_first_not_of("0123456789abcdef"), std::string::npos);
+    EXPECT_EQ(menu::defaultsFingerprint(), fp);
+}
+
+TEST_F(MenuFileTest, SameFingerprintKeepsEdits) {
+    // 預設店家沒改過：檔案裡被改過的價格維持原樣
+    writeFile(serialize(firstDefaults(50), 50));
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    EXPECT_EQ(catalog.stores()[0].items[0].price, 999);
+}
+
+TEST_F(MenuFileTest, ChangedDefaultsAreSynced) {
+    // 檔案是舊版預設資料建立的（指紋不同）：第 1 家的價格、笑嘻嘻的餐點都要更新成最新的預設資料
+    auto stores = firstDefaults(50);
+    for (auto& s : stores) {
+        if (s.name == "笑嘻嘻") {
+            s.items = {{s.id * 100 + 1, "招牌乾麵", 50, -1}};
+        }
+    }
+    writeFile(serialize(stores, 50, "0000000000000000"));
+    menu::StoreCatalog catalog;
+    EXPECT_EQ(catalog.load(path_), 0);
+    ASSERT_EQ(catalog.stores().size(), 50u);
+    EXPECT_EQ(catalog.stores()[0].items[0].price, menu::defaultStores()[0].items[0].price);
+    const common::Store* xiaoxixi = catalog.findStore("笑嘻嘻");
+    ASSERT_NE(xiaoxixi, nullptr);
+    ASSERT_FALSE(xiaoxixi->items.empty());
+    EXPECT_EQ(xiaoxixi->items[0].name, "牛肉撈麵");
+
+    // 同步完會存檔並記下新的指紋
+    std::ifstream file(path_);
+    std::string first;
+    std::getline(file, first);
+    EXPECT_EQ(first, "#defaults|50|" + menu::defaultsFingerprint());
+}
+
+TEST_F(MenuFileTest, OldHeaderWithoutFingerprintIsSynced) {
+    // 這個功能加入前建立的檔案第一行只有 #defaults|50：視為舊資料，同步一次
+    writeFile(serialize(firstDefaults(50), 50, ""));
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    EXPECT_EQ(catalog.stores()[0].items[0].price, menu::defaultStores()[0].items[0].price);
+}
+
+TEST_F(MenuFileTest, SyncKeepsDeletedAndOwnStores) {
+    // 同步時：被刪掉的第 3 家不補回來，自己新增的店（不在預設表裡）不動
+    auto stores = firstDefaults(50);
+    stores.erase(stores.begin() + 2);
+    stores.push_back({99, "自己開的店", "便當", "公館", {{9901, "招牌飯", 100, -1}}});
+    writeFile(serialize(stores, 50, "0000000000000000"));
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    EXPECT_EQ(catalog.stores().size(), 50u);
+    EXPECT_EQ(catalog.findStore(3), nullptr);
+    ASSERT_NE(catalog.findStore(99), nullptr);
+    EXPECT_EQ(catalog.findStore(99)->items[0].price, 100);
+}
+
+TEST_F(MenuFileTest, SyncSkipsStoreWhoseNameIsTaken) {
+    // 第 1 家在檔案裡叫別的名字，而預設的店名被另一家店用掉了：第 1 家不更新，免得店名重複
+    auto stores = firstDefaults(50);
+    const std::string defaultName = stores[0].name;
+    stores[0].name = "舊店名";
+    stores.push_back({99, defaultName, "便當", "公館", {{9901, "招牌飯", 100, -1}}});
+    writeFile(serialize(stores, 50, "0000000000000000"));
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    ASSERT_NE(catalog.findStore(1), nullptr);
+    EXPECT_EQ(catalog.findStore(1)->name, "舊店名");
+    EXPECT_EQ(catalog.findStore(1)->items[0].price, 999);
+    EXPECT_EQ(catalog.findStore(99)->name, defaultName);
+}
+
 TEST_F(MenuFileTest, EmptyFileHasNoStores) {
-    writeFile("#defaults|50\n");  // 預設店家都匯入過、之後全部被刪掉
+    writeFile(headerLine(50));  // 預設店家都匯入過、之後全部被刪掉
     menu::StoreCatalog catalog;
     EXPECT_EQ(catalog.load(path_), 0);
     EXPECT_TRUE(catalog.stores().empty());
@@ -358,7 +441,7 @@ TEST_F(MenuFileTest, HomeCardsUseRealStores) {
 }
 
 TEST_F(MenuFileTest, HomeCardsSkipMissingCategories) {
-    writeFile("#defaults|50\nS|1|麵店|麵食|溫州街\nI|1|101|麻醬麵|60|-1\n");
+    writeFile(headerLine(50) + "S|1|麵店|麵食|溫州街\nI|1|101|麻醬麵|60|-1\n");
     menu::StoreCatalog catalog;
     catalog.load(path_);
     const auto cards = menu::homeCards(catalog);

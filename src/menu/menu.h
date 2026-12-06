@@ -24,11 +24,16 @@ bool isValidName(const std::string& name);
 
 // 程式內建的預設店家（台大周邊 50 家餐廳，價格為示範用）
 const std::vector<common::Store>& defaultStores();
+// 預設店家表的指紋（16 位十六進位）。表裡任何店名、餐點、價格改了，指紋就會變；
+// 資料檔第一行會記下建立或同步時的指紋，讀檔時發現不一樣就自動同步預設店家
+std::string defaultsFingerprint();
 
 class StoreCatalog {
 public:
     // 從檔案讀入所有店家和餐點。檔案不存在時用 defaultStores() 建立預設檔案。
-    // defaultStores() 之後新增的店家（排在表的後面）會自動補進檔案，已有的資料不會被覆蓋。
+    // defaultStores() 之後新增的店家（排在表的後面）會自動補進檔案。
+    // 檔案記錄的指紋跟 defaultsFingerprint() 不同時（有人改了預設店家），已匯入的預設店家會更新成最新的預設資料；
+    // 被刪掉的店不會補回來，不是預設的店（例如後台新增的）不會動。
     // 格式錯誤的行會略過；回傳略過的行數。
     int load(const std::filesystem::path& path);
     // 寫回 load 時的檔案；寫不進去回傳 false
@@ -44,6 +49,8 @@ public:
 private:
     // 把 defaultStores() 裡第 importedDefaults_ 家以後的店家補進來；回傳補了幾家
     int addNewDefaults();
+    // 把檔案裡已匯入的預設店家（前 importedDefaults_ 家）換成最新的預設資料；回傳換了幾家
+    int syncDefaults();
 
     std::filesystem::path path_;
     std::vector<common::Store> stores_;
