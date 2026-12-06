@@ -1,4 +1,4 @@
-#include "admin/order_history.h"
+#include "order_history/order_history.h"
 
 #include <algorithm>
 #include <array>
@@ -13,7 +13,7 @@
 #include "common/input.h"
 #include "ui/features.h"
 
-namespace admin {
+namespace order_history {
 
 namespace {
 
@@ -387,4 +387,4 @@ void registerOrderHistoryFeature() {
     });
 }
 
-}  // namespace admin
+}  // namespace order_history
