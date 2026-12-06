@@ -41,6 +41,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | --- | --- | --- |
 | `app.h` | `runApp(io)` | 程式入口畫面，`main` 呼叫這個就好 |
 | `app.h` | `setHomeData(data)`、`setDashboard(data)` | 換掉首頁／後台的示範資料 |
+| `app.h` | `setRanking(ranking)` | 只更新首頁的系所排行榜，其他資料不變（ranking 模組使用） |
 | `features.h` | `registerFeature(feature, handler)` | 把功能接到介面上 |
 | `features.h` | `openFeature(io, feature, item)`、`selectedItem()` | 從程式跳到某功能／讀使用者點的對象 |
 | `widgets.h` | `t(zh, en)` | 依目前語言回傳文字，顯示文字都用它包 |
