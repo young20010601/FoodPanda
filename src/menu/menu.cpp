@@ -1,7 +1,9 @@
 #include "menu/menu.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <fstream>
+#include <iomanip>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -17,8 +19,23 @@ namespace {
 constexpr char SEPARATOR = '|';
 constexpr std::size_t STORE_FIELDS = 5;  // S|店家編號|店名|種類|商圈
 constexpr std::size_t ITEM_FIELDS = 6;   // I|店家編號|餐點編號|名稱|價格|庫存
-// 第一行 #defaults|N：已經匯入過 defaultStores() 的前 N 家
+// 第一行 #defaults|N|指紋：已經匯入過 defaultStores() 的前 N 家，以及當時預設店家表的指紋
+// （舊檔案的第一行只有 #defaults|N，沒有指紋，讀檔時視為指紋不同）
 const std::string DEFAULTS_TAG = "#defaults";
+
+// FNV-1a 64 位元雜湊的常數，演算法出處：
+// Fowler–Noll–Vo hash function，http://www.isthe.com/chongo/tech/comp/fnv/
+constexpr std::uint64_t FNV_OFFSET = 14695981039346656037ULL;
+constexpr std::uint64_t FNV_PRIME = 1099511628211ULL;
+
+// 一家店和它的餐點寫成資料檔的格式（存檔和算指紋共用）
+void writeStore(std::ostream& out, const common::Store& s) {
+    out << 'S' << SEPARATOR << s.id << SEPARATOR << s.name << SEPARATOR << s.category << SEPARATOR << s.area << '\n';
+    for (const auto& item : s.items) {
+        out << 'I' << SEPARATOR << s.id << SEPARATOR << item.id << SEPARATOR << item.name << SEPARATOR << item.price
+            << SEPARATOR << item.stock << '\n';
+    }
+}
 
 std::vector<std::string> split(const std::string& line) {
     std::vector<std::string> fields;
@@ -58,6 +75,24 @@ bool isValidName(const std::string& name) {
     return ui::displayWidth(name) <= MAX_NAME_WIDTH;
 }
 
+std::string defaultsFingerprint() {
+    static const std::string fingerprint = [] {
+        std::ostringstream text;
+        for (const auto& s : defaultStores()) {
+            writeStore(text, s);
+        }
+        std::uint64_t hash = FNV_OFFSET;
+        for (const char c : text.str()) {
+            hash ^= static_cast<unsigned char>(c);
+            hash *= FNV_PRIME;
+        }
+        std::ostringstream hex;
+        hex << std::hex << std::setw(16) << std::setfill('0') << hash;
+        return hex.str();
+    }();
+    return fingerprint;
+}
+
 int StoreCatalog::load(const std::filesystem::path& path) {
     path_ = path;
     stores_.clear();
@@ -74,6 +109,7 @@ int StoreCatalog::load(const std::filesystem::path& path) {
     std::ifstream file(path);
     std::set<int> itemIds;
     bool hasHeader = false;
+    std::string fileFingerprint;  // 舊檔案沒有指紋，保持空白
     int skipped = 0;
     while (const auto line = common::readLine(file)) {
         if (line->empty()) {
@@ -81,8 +117,9 @@ int StoreCatalog::load(const std::filesystem::path& path) {
         }
         const auto f = split(*line);
         const auto id = f.size() > 1 ? common::parseInt(f[1]) : std::nullopt;
-        if (f[0] == DEFAULTS_TAG && f.size() == 2 && id && *id >= 0 && !hasHeader) {
+        if (f[0] == DEFAULTS_TAG && (f.size() == 2 || f.size() == 3) && id && *id >= 0 && !hasHeader) {
             importedDefaults_ = static_cast<std::size_t>(*id);
+            fileFingerprint = f.size() == 3 ? f[2] : "";
             hasHeader = true;
             continue;
         }
@@ -107,11 +144,46 @@ int StoreCatalog::load(const std::filesystem::path& path) {
         }
         ++skipped;
     }
-    // 程式裡的預設店家變多了（或是舊格式的檔案沒有記錄），把新的店家補進檔案
-    if (addNewDefaults() > 0 || !hasHeader) {
+    // 有人改了程式裡的預設店家（指紋不同），先把已匯入的預設店家更新成最新版
+    const bool defaultsChanged = fileFingerprint != defaultsFingerprint();
+    if (defaultsChanged) {
+        syncDefaults();
+    }
+    // 程式裡的預設店家變多了，把新的店家補進檔案；有任何變動（或舊格式的檔案）就存檔，記下新的指紋
+    if (addNewDefaults() > 0 || defaultsChanged || !hasHeader) {
         save();
     }
     return skipped;
+}
+
+int StoreCatalog::syncDefaults() {
+    const auto& defaults = defaultStores();
+    int synced = 0;
+    for (std::size_t i = 0; i < importedDefaults_ && i < defaults.size(); ++i) {
+        const common::Store& latest = defaults[i];
+        const auto target = std::find_if(stores_.begin(), stores_.end(),
+                                         [&latest](const common::Store& s) { return s.id == latest.id; });
+        if (target == stores_.end()) {
+            continue;  // 這家店被刪掉了，不補回來
+        }
+        // 新的店名或餐點編號被別家店用掉，就不更新這家，免得資料打架
+        bool conflict = false;
+        for (const auto& other : stores_) {
+            if (other.id == latest.id) {
+                continue;
+            }
+            conflict = conflict || other.name == latest.name;
+            for (const auto& item : other.items) {
+                conflict = conflict || std::any_of(latest.items.begin(), latest.items.end(),
+                                                   [&item](const common::MenuItem& m) { return m.id == item.id; });
+            }
+        }
+        if (!conflict) {
+            *target = latest;
+            ++synced;
+        }
+    }
+    return synced;
 }
 
 int StoreCatalog::addNewDefaults() {
@@ -154,14 +226,9 @@ bool StoreCatalog::save() const {
     if (!file) {
         return false;
     }
-    file << DEFAULTS_TAG << SEPARATOR << importedDefaults_ << '\n';
+    file << DEFAULTS_TAG << SEPARATOR << importedDefaults_ << SEPARATOR << defaultsFingerprint() << '\n';
     for (const auto& s : stores_) {
-        file << 'S' << SEPARATOR << s.id << SEPARATOR << s.name << SEPARATOR << s.category << SEPARATOR << s.area
-             << '\n';
-        for (const auto& item : s.items) {
-            file << 'I' << SEPARATOR << s.id << SEPARATOR << item.id << SEPARATOR << item.name << SEPARATOR
-                 << item.price << SEPARATOR << item.stock << '\n';
-        }
+        writeStore(file, s);
     }
     return static_cast<bool>(file);
 }
