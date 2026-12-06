@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <utility>
 
 #include "ui/features.h"
 
@@ -57,6 +58,11 @@ StoreDashboard demoDashboard() {
 HomeData& home() {
     static HomeData data = demoHome();
     return data;
+}
+
+std::function<int()>& reminderCounter() {
+    static std::function<int()> counter;
+    return counter;
 }
 
 StoreDashboard& dashboard() {
@@ -116,8 +122,9 @@ Block append(Block a, const Block& b) {
 
 Block topBar(Hotkeys& keys) {
     const HomeData& d = home();
+    const int reminders = reminderCounter() ? reminderCounter()() : d.reminders;
     const std::string bell = keys.add(opener(Feature::PickupReminder)) + " 🔔" +
-                             (d.reminders > 0 ? paint(std::to_string(d.reminders), color::RED) : "");
+                             (reminders > 0 ? paint(std::to_string(reminders), color::RED) : "");
     const std::string place = keys.add(opener(Feature::Distance, d.location)) + " 📍 " + d.location + " ▾";
     const Block left = {"", bell + "   " + place, ""};
     const Block search = box({keys.add(opener(Feature::Search)) + " 🔍 " +
@@ -289,6 +296,8 @@ void setDashboard(const StoreDashboard& data) { dashboard() = data; }
 void setRanking(const std::vector<RankEntry>& ranking) { home().ranking = ranking; }
 
 void setRecommended(const std::vector<StoreCard>& stores) { home().recommended = stores; }
+
+void setReminderCounter(std::function<int()> counter) { reminderCounter() = std::move(counter); }
 
 Block renderFrontend(Hotkeys& keys) {
     Block screen = {titleBar("🍱 " + t("台大點餐", "NTU Eats"), t("前台", "Customer"), color::DARK_BAR)};

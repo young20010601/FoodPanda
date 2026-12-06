@@ -1,0 +1,348 @@
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+#include <gtest/gtest.h>
+
+#include "account/account.h"
+#include "menu/menu.h"
+#include "schedule/schedule.h"
+#include "schedule/screen.h"
+#include "ui/app.h"
+#include "ui/widgets.h"
+
+namespace {
+
+schedule::Minutes at(const std::string& text) {
+    const auto time = schedule::parseTime(text);
+    EXPECT_TRUE(time.has_value()) << text;
+    return time.value_or(schedule::Minutes{});
+}
+
+// 固定的「現在」：2026-12-07（一）10:00
+const std::string NOW = "2026-12-07 10:00";
+
+const common::User ME{"B12902001", "小明", "資工系"};
+const common::User OTHER{"B11201001", "小華", "經濟系"};
+
+// 每個測試用自己的暫存資料夾，跑完刪掉，不會碰到 repo 裡的 data/
+class ScheduleFileTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        dir_ = std::filesystem::temp_directory_path() /
+               ("foodpanda_schedule_" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
+        std::filesystem::remove_all(dir_);
+        path_ = dir_ / "data" / "schedules.txt";
+        catalog_.load(dir_ / "data" / "stores.txt");
+        ui::setLang(ui::Lang::Zh);
+        account::logout();
+    }
+    void TearDown() override {
+        account::logout();
+        ui::setLang(ui::Lang::Zh);
+        std::filesystem::remove_all(dir_);
+    }
+
+    void writeFile(const std::string& content) {
+        std::filesystem::create_directories(path_.parent_path());
+        std::ofstream(path_) << content;
+    }
+
+    // 用固定時間執行預約畫面，回傳畫面輸出
+    std::string run(schedule::ScheduleStore& store, const std::string& input) {
+        std::istringstream in(input);
+        std::ostringstream out;
+        ui::Io io{in, out};
+        schedule::runSchedule(io, store, catalog_, [] { return at(NOW); });
+        return out.str();
+    }
+
+    std::filesystem::path dir_;
+    std::filesystem::path path_;
+    menu::StoreCatalog catalog_;
+};
+
+}  // namespace
+
+TEST(ScheduleTimeTest, FormatAndParseRoundTrip) {
+    const auto time = schedule::parseTime("2026-12-08 09:05");
+    ASSERT_TRUE(time.has_value());
+    EXPECT_EQ(schedule::formatTime(*time), "2026-12-08 09:05");
+    EXPECT_EQ(schedule::formatTime(at("2028-02-29 23:59")), "2028-02-29 23:59");  // 閏年
+}
+
+TEST(ScheduleTimeTest, RejectsBadTimes) {
+    EXPECT_FALSE(schedule::parseTime("2026-02-30 12:00"));  // 沒有 2 月 30 日
+    EXPECT_FALSE(schedule::parseTime("2027-02-29 12:00"));  // 不是閏年
+    EXPECT_FALSE(schedule::parseTime("2026-13-01 12:00"));
+    EXPECT_FALSE(schedule::parseTime("2026-12-08 24:00"));
+    EXPECT_FALSE(schedule::parseTime("2026-12-08 12:60"));
+    EXPECT_FALSE(schedule::parseTime("2026/12/08 12:00"));
+    EXPECT_FALSE(schedule::parseTime("2026-12-08"));
+    EXPECT_FALSE(schedule::parseTime(""));
+}
+
+TEST(ScheduleTimeTest, ParsesClock) {
+    EXPECT_EQ(schedule::parseClock("12:30"), 750);
+    EXPECT_EQ(schedule::parseClock("9:05"), 545);
+    EXPECT_EQ(schedule::parseClock("00:00"), 0);
+    EXPECT_EQ(schedule::parseClock("23:59"), 1439);
+    EXPECT_EQ(schedule::parseClock(" 7:00 "), 420);
+    EXPECT_EQ(schedule::parseClock("12：30"), 750);  // 全形冒號
+    for (const std::string bad : {"", "   ", "25:00", "24:00", "12:60", "1230", "12:3", "123:00", ":30", "ab:cd", "-1:00",
+                                  "12:30pm"}) {
+        EXPECT_FALSE(schedule::parseClock(bad)) << bad;
+    }
+}
+
+TEST(ScheduleTimeTest, ChecksLeadTimeAndRange) {
+    const auto now = at(NOW);
+    EXPECT_FALSE(schedule::checkTime(at("2026-12-07 10:29"), now).empty());  // 不到 30 分鐘
+    EXPECT_FALSE(schedule::checkTime(at("2026-12-07 09:00"), now).empty());  // 已經過去
+    EXPECT_TRUE(schedule::checkTime(at("2026-12-07 10:30"), now).empty());
+    EXPECT_TRUE(schedule::checkTime(at("2026-12-13 23:59"), now).empty());  // 第 7 天的最後一分鐘
+    EXPECT_FALSE(schedule::checkTime(at("2026-12-14 00:00"), now).empty());
+}
+
+TEST(ScheduleTimeTest, NowIsTaipeiTime) {
+    // 台灣時間比 UTC 快 8 小時
+    const auto utc = std::chrono::floor<std::chrono::minutes>(std::chrono::system_clock::now());
+    const auto diff = schedule::nowTaipei().time_since_epoch() - utc.time_since_epoch();
+    EXPECT_GE(diff, std::chrono::minutes{8 * 60});
+    EXPECT_LE(diff, std::chrono::minutes{8 * 60 + 1});
+}
+
+TEST(ScheduleTotalTest, UsesCurrentMenuAndSkipsRemovedItems) {
+    const common::Store store{1, "店", "便當", "公館", {{101, "雞腿飯", 110, -1}, {102, "滷蛋", 15, -1}}};
+    const schedule::Reservation r{1, ME.studentId, at(NOW), 1, {{101, 2}, {102, 3}, {999, 1}}};
+    EXPECT_EQ(schedule::totalPrice(r, &store), 110 * 2 + 15 * 3);
+    EXPECT_EQ(schedule::totalPrice(r, nullptr), 0);
+}
+
+TEST_F(ScheduleFileTest, MissingFileMeansNoBookings) {
+    schedule::ScheduleStore store;
+    EXPECT_EQ(store.load(path_), 0);
+    EXPECT_TRUE(store.of(ME.studentId).empty());
+    EXPECT_FALSE(std::filesystem::exists(path_));  // 還沒有預約就不建立檔案
+}
+
+TEST_F(ScheduleFileTest, AddSavesAndReloads) {
+    schedule::ScheduleStore store;
+    store.load(path_);
+    const int first = store.add({0, ME.studentId, at("2026-12-08 12:30"), 7, {{701, 2}, {702, 1}}});
+    const int second = store.add({0, ME.studentId, at("2026-12-07 18:00"), 3, {{301, 1}}});
+    EXPECT_NE(first, second);
+    EXPECT_TRUE(std::filesystem::exists(path_));
+
+    schedule::ScheduleStore reloaded;
+    EXPECT_EQ(reloaded.load(path_), 0);
+    const auto mine = reloaded.of(ME.studentId);
+    ASSERT_EQ(mine.size(), 2u);
+    EXPECT_EQ(mine[0]->id, second);  // 依時間排序，18:00 那筆比較早
+    EXPECT_EQ(mine[1]->id, first);
+    EXPECT_EQ(schedule::formatTime(mine[1]->time), "2026-12-08 12:30");
+    EXPECT_EQ(mine[1]->storeId, 7);
+    ASSERT_EQ(mine[1]->lines.size(), 2u);
+    EXPECT_EQ(mine[1]->lines[0].itemId, 701);
+    EXPECT_EQ(mine[1]->lines[0].quantity, 2);
+
+    // 重新讀檔後新的編號不會跟舊的重複
+    const int third = reloaded.add({0, ME.studentId, at("2026-12-09 12:00"), 7, {{701, 1}}});
+    EXPECT_GT(third, std::max(first, second));
+}
+
+TEST_F(ScheduleFileTest, EachUserSeesOnlyOwnBookings) {
+    schedule::ScheduleStore store;
+    store.load(path_);
+    store.add({0, ME.studentId, at("2026-12-08 12:30"), 7, {{701, 1}}});
+    store.add({0, OTHER.studentId, at("2026-12-08 12:30"), 7, {{701, 1}}});
+    EXPECT_EQ(store.of(ME.studentId).size(), 1u);
+    EXPECT_EQ(store.of(OTHER.studentId).size(), 1u);
+    EXPECT_TRUE(store.of("B00000000").empty());
+}
+
+TEST_F(ScheduleFileTest, RemoveAndDueCount) {
+    schedule::ScheduleStore store;
+    store.load(path_);
+    const int past = store.add({0, ME.studentId, at("2026-12-07 09:00"), 7, {{701, 1}}});
+    store.add({0, ME.studentId, at("2026-12-07 10:00"), 7, {{701, 1}}});  // 剛好到時間也算
+    store.add({0, ME.studentId, at("2026-12-07 12:00"), 7, {{701, 1}}});
+    store.add({0, OTHER.studentId, at("2026-12-07 09:00"), 7, {{701, 1}}});
+    EXPECT_EQ(store.dueCount(ME.studentId, at(NOW)), 2);
+    EXPECT_TRUE(store.remove(past));
+    EXPECT_FALSE(store.remove(past));
+    EXPECT_EQ(store.dueCount(ME.studentId, at(NOW)), 1);
+
+    schedule::ScheduleStore reloaded;
+    reloaded.load(path_);
+    EXPECT_EQ(reloaded.find(past), nullptr);
+    EXPECT_EQ(reloaded.of(ME.studentId).size(), 2u);
+}
+
+TEST_F(ScheduleFileTest, SkipsBrokenLines) {
+    writeFile("R|1|B12902001|2026-12-08 12:30|7\r\n"  // Windows 換行也要能讀
+              "L|1|701|2\n"
+              "\n"                                    // 空行不算錯
+              "亂七八糟\n"                            // 1 不認得的開頭
+              "R|1|B12902001|2026-12-09 12:30|7\n"    // 2 預約編號重複
+              "R|2|B12902001|2026-02-30 12:30|7\n"    // 3 日期不存在
+              "R|3||2026-12-09 12:30|7\n"             // 4 沒有學號
+              "R|4|B12902001|2026-12-09 12:30|abc\n"  // 5 店家編號不是數字
+              "R|5|B12902001|2026-12-09 12:30\n"      // 6 欄位不夠
+              "L|9|701|1\n"                           // 7 預約不存在
+              "L|1|702|0\n"                           // 8 數量要至少 1
+              "L|1|703|21\n"                          // 9 數量最多 20
+              "L|1|abc|1\n"                           // 10 餐點編號不是數字
+              "R|6|B12902001|2026-12-10 12:00|3\n"    // 沒有任何餐點的預約不保留（不算壞掉的行）
+              "R|7|B11201001|2026-12-10 12:00|3\n"
+              "L|7|301|1\n");
+    schedule::ScheduleStore store;
+    EXPECT_EQ(store.load(path_), 10);
+    const auto mine = store.of(ME.studentId);
+    ASSERT_EQ(mine.size(), 1u);
+    ASSERT_EQ(mine[0]->lines.size(), 1u);
+    EXPECT_EQ(mine[0]->lines[0].quantity, 2);
+    EXPECT_EQ(store.find(6), nullptr);
+    EXPECT_NE(store.find(7), nullptr);
+}
+
+TEST_F(ScheduleFileTest, AsksToLogInFirst) {
+    schedule::ScheduleStore store;
+    store.load(path_);
+    const std::string out = run(store, "0\n");
+    EXPECT_NE(out.find("要先登入"), std::string::npos);
+    EXPECT_EQ(out.find("新增預約"), std::string::npos);
+}
+
+TEST_F(ScheduleFileTest, BooksStepByStep) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    // 新增 → 麵食 → 第 1 家 → 第 1 道 ×2 → 打錯字 → 第 1 道再 ×1 → 選好了 → 明天 → 時間打錯、太早、正確 → 確認 → 返回
+    const std::string out = run(store, "1\n2\n1\n1\n2\nabc\n1\n1\n\n2\n25:00\n1\n12:30\n1\n0\n");
+    const common::Store* shop = catalog_.storesIn("麵食").front();
+    const auto mine = store.of(ME.studentId);
+    ASSERT_EQ(mine.size(), 1u);
+    EXPECT_EQ(mine[0]->storeId, shop->id);
+    EXPECT_EQ(schedule::formatTime(mine[0]->time), "2026-12-08 12:30");
+    ASSERT_EQ(mine[0]->lines.size(), 1u);
+    EXPECT_EQ(mine[0]->lines[0].itemId, shop->items[0].id);
+    EXPECT_EQ(mine[0]->lines[0].quantity, 3);
+    EXPECT_NE(out.find("請輸入 1～"), std::string::npos);
+    EXPECT_NE(out.find("時間格式"), std::string::npos);
+    EXPECT_NE(out.find("12/08（二）"), std::string::npos);
+    EXPECT_NE(out.find("預約成功"), std::string::npos);
+}
+
+TEST_F(ScheduleFileTest, TooEarlyTimeIsRejected) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    // 今天 10:10（現在 10:00，不到 30 分鐘）→ 被拒絕 → 改 10:30
+    run(store, "1\n2\n1\n1\n1\n\n1\n10:10\n10:30\n1\n0\n");
+    const auto mine = store.of(ME.studentId);
+    ASSERT_EQ(mine.size(), 1u);
+    EXPECT_EQ(schedule::formatTime(mine[0]->time), "2026-12-07 10:30");
+}
+
+TEST_F(ScheduleFileTest, EnterCancelsWithoutSaving) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    // 每一步都試一次直接按 Enter，都不會新增預約
+    for (const std::string input : {"1\n\n0\n", "1\n2\n\n0\n", "1\n2\n1\n\n0\n", "1\n2\n1\n1\n1\n\n\n0\n",
+                                    "1\n2\n1\n1\n1\n\n2\n\n0\n", "1\n2\n1\n1\n1\n\n2\n12:30\n\n0\n"}) {
+        const std::string out = run(store, input);
+        EXPECT_NE(out.find("已取消"), std::string::npos) << input;
+    }
+    EXPECT_TRUE(store.of(ME.studentId).empty());
+    EXPECT_FALSE(std::filesystem::exists(path_));
+}
+
+TEST_F(ScheduleFileTest, EofDoesNotHang) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    for (const std::string input : {"", "1\n", "1\n2\n", "1\n2\n1\n1\n", "1\n2\n1\n1\n1\n\n2\n", "1\n2\n1\n1\n1\n\n2\n12:30\n"}) {
+        run(store, input);  // 輸入讀完就結束，不會卡住
+    }
+    EXPECT_TRUE(store.of(ME.studentId).empty());
+}
+
+TEST_F(ScheduleFileTest, DetailShowsDueAndCancels) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    const common::Store* shop = catalog_.storesIn("麵食").front();
+    store.add({0, ME.studentId, at("2026-12-07 09:30"), shop->id, {{shop->items[0].id, 1}}});
+    store.add({0, ME.studentId, at("2026-12-08 12:00"), shop->id, {{shop->items[0].id, 1}}});
+    // 按 2（第一筆預約，已到時間）→ 1 取消 → Enter 不取消；再按 2 → 1 → 1 確定取消 → 返回
+    const std::string out = run(store, "2\n1\n\n2\n1\n1\n0\n");
+    EXPECT_NE(out.find("到時間了"), std::string::npos);
+    EXPECT_NE(out.find("等待中"), std::string::npos);
+    EXPECT_NE(out.find("已取消預約"), std::string::npos);
+    const auto mine = store.of(ME.studentId);
+    ASSERT_EQ(mine.size(), 1u);
+    EXPECT_EQ(schedule::formatTime(mine[0]->time), "2026-12-08 12:00");
+}
+
+TEST_F(ScheduleFileTest, RemovedStoreAndItemDoNotCrash) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    store.add({0, ME.studentId, at("2026-12-08 12:00"), 9999, {{999901, 1}}});
+    const std::string out = run(store, "2\n\n0\n");
+    EXPECT_NE(out.find("已下架"), std::string::npos);
+}
+
+TEST_F(ScheduleFileTest, ScreensFitBoxWidth) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    for (const auto* shop : catalog_.storesIn("麵食")) {
+        store.add({0, ME.studentId, at("2026-12-08 12:00"), shop->id, {{shop->items[0].id, 20}}});
+    }
+    for (const auto lang : {ui::Lang::Zh, ui::Lang::En}) {
+        ui::setLang(lang);
+        const std::string out = run(store, "1\n2\n1\n1\n20\n\n2\n12:30\n\n2\n\n0\n");
+        std::istringstream lines(out);
+        std::string line;
+        while (std::getline(lines, line)) {
+            // 只檢查框線裡的行（提示文字不在框裡）
+            const auto start = line.find("│");
+            if (start == std::string::npos) {
+                continue;
+            }
+            const std::string boxed = line.substr(start);
+            EXPECT_EQ(ui::displayWidth(boxed), 60u) << boxed;
+        }
+    }
+}
+
+TEST_F(ScheduleFileTest, HomeBellCountsDueBookings) {
+    schedule::registerScheduleFeature(path_);
+    const auto bellLine = [] {
+        ui::Hotkeys keys;
+        for (const auto& line : ui::renderFrontend(keys)) {
+            if (line.find("🔔") != std::string::npos) {
+                return line;
+            }
+        }
+        return std::string();
+    };
+    // 沒登入：不顯示數字（不再是示範資料的 2）
+    EXPECT_EQ(bellLine().find(ui::paint("2", ui::color::RED)), std::string::npos);
+
+    account::setCurrentUser(ME);
+    const auto now = schedule::nowTaipei();
+    schedule::reservations().add({0, ME.studentId, now - std::chrono::minutes{5}, 7, {{701, 1}}});
+    schedule::reservations().add({0, ME.studentId, now - std::chrono::minutes{1}, 7, {{701, 1}}});
+    schedule::reservations().add({0, ME.studentId, now + std::chrono::hours{2}, 7, {{701, 1}}});
+    EXPECT_NE(bellLine().find(ui::paint("2", ui::color::RED)), std::string::npos);
+
+    // 換一個沒有預約的人登入就沒有數字
+    account::setCurrentUser(OTHER);
+    EXPECT_EQ(bellLine().find(ui::paint("2", ui::color::RED)), std::string::npos);
+    schedule::reservations().load(dir_ / "none.txt");  // 測完清空全域資料
+}

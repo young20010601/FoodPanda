@@ -1,6 +1,7 @@
 #ifndef UI_APP_H
 #define UI_APP_H
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,8 @@ void setDashboard(const StoreDashboard& data);
 void setRanking(const std::vector<RankEntry>& ranking);
 // 只更新首頁的「為你推薦」店家卡（最多顯示 3 張），其他首頁資料不變；menu 模組啟動時呼叫
 void setRecommended(const std::vector<StoreCard>& stores);
+// 首頁 🔔 旁的提醒數改由 counter 提供（每次畫首頁時呼叫）；沒設定時顯示 HomeData::reminders。schedule 模組用它顯示已經到時間的預約數
+void setReminderCounter(std::function<int()> counter);
 
 // 畫出畫面並登記每個號碼的動作（測試和預覽也用這兩個）
 Block renderFrontend(Hotkeys& keys);
