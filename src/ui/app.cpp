@@ -284,6 +284,8 @@ void setHomeData(const HomeData& data) { home() = data; }
 
 void setDashboard(const StoreDashboard& data) { dashboard() = data; }
 
+void setRanking(const std::vector<RankEntry>& ranking) { home().ranking = ranking; }
+
 Block renderFrontend(Hotkeys& keys) {
     Block screen = {titleBar("🍱 " + t("台大點餐", "NTU Eats"), t("前台", "Customer"), color::DARK_BAR)};
     screen = append(screen, topBar(keys));
