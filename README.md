@@ -14,6 +14,7 @@
 
 | 時間（台灣） | 模組／項目 | 簡短摘要 | 合併者（GitHub） | PR／commit |
 | --- | --- | --- | --- | --- |
+| 2026-12-06 16:36 | admin／訂單歷史 | 新增唯讀訂單清單、詳情、分頁與本機範例資料，並驗證時間欄位；實際下單、登入及訂單寫入尚未串接。 | seanwuuuu | [23fb238](https://github.com/young20010601/FoodPanda/commit/23fb23802f2899e45b638634ef20d4136614ae95) |
 | 2026-12-05 14:14 | ui／檔案權限 | 移除 UI 原始檔不必要的執行權限。 | wangsteven-B15611010 | [#2](https://github.com/young20010601/FoodPanda/pull/2) |
 | 2026-12-05 14:10 | ui、common／首頁介面 | 新增前台首頁、後台儀表板、中英文切換、共用畫面元件與功能註冊介面；加入共用整行輸入工具與測試，業務功能待串接。 | wangsteven-B15611010 | [#1](https://github.com/young20010601/FoodPanda/pull/1) |
 | 2026-12-03 10:26 | build／本機建置 | 新增 CMake 輔助建置；有安裝 gtest 時可建置測試，正式檢查仍使用 AGENTS.md 的 g++ 指令。 | young20010601 | [a4320e2](https://github.com/young20010601/FoodPanda/commit/a4320e2) |
@@ -32,8 +33,9 @@
 │   ├── main.cpp         程式進入點，只放 main 和主選單
 │   ├── common/          多個模組共用的程式（目前有讀取輸入的 input.h）
 │   ├── ui/              前台首頁、後台儀表板與共用畫面元件
+│   ├── admin/           店家後台訂單歷史紀錄
 │   └── （模組資料夾）    一個模組一個資料夾，例如 cart/、menu/
-├── tests/               gtest 測試，一個模組一個檔案，例如 common_test.cpp
+├── tests/               gtest 測試，一個模組一個檔案，例如 common_test.cpp、order_history_test.cpp
 └── data/                程式執行時讀寫的資料，不進版控，程式會自動建立
 ```
 
