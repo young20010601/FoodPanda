@@ -66,6 +66,8 @@ void setHomeData(const HomeData& data);
 void setDashboard(const StoreDashboard& data);
 // 只更新首頁的系所排行榜（前三名），其他首頁資料不變；ranking 模組在排行變動時呼叫
 void setRanking(const std::vector<RankEntry>& ranking);
+// 只更新首頁的「為你推薦」店家卡（最多顯示 3 張），其他首頁資料不變；menu 模組啟動時呼叫
+void setRecommended(const std::vector<StoreCard>& stores);
 
 // 畫出畫面並登記每個號碼的動作（測試和預覽也用這兩個）
 Block renderFrontend(Hotkeys& keys);

@@ -161,8 +161,10 @@ Block storeCard(Hotkeys& keys, const StoreCard& s, std::size_t width) {
     const std::size_t inner = width - 4;
     Block content = {
         keys.add(opener(Feature::Menu, s.name)) + " " + s.icon + " " + paint(fit(s.name, inner - 6), color::BOLD),
-        "⭐ " + rating(s.rating10) + paint(" (" + std::to_string(s.reviews) + ")", color::GRAY) + "  🛵 " +
-            std::to_string(s.minutes) + t(" 分", " min"),
+        // 還沒有評論（reviews 是 0）就不顯示星等，免得出現「⭐ 0.0 (0)」
+        (s.reviews > 0 ? "⭐ " + rating(s.rating10) + paint(" (" + std::to_string(s.reviews) + ")", color::GRAY)
+                       : paint(t("尚無評論", "No reviews"), color::GRAY)) +
+            "  🛵 " + std::to_string(s.minutes) + t(" 分", " min"),
         paint(t("外送 ", "Fee ") + money(s.fee) + " · " + std::to_string(s.distanceM) + " m", color::GRAY),
         s.promo.empty() ? "" : paint("🎁 " + fit(s.promo, inner - 3), color::RED),
     };
@@ -285,6 +287,8 @@ void setHomeData(const HomeData& data) { home() = data; }
 void setDashboard(const StoreDashboard& data) { dashboard() = data; }
 
 void setRanking(const std::vector<RankEntry>& ranking) { home().ranking = ranking; }
+
+void setRecommended(const std::vector<StoreCard>& stores) { home().recommended = stores; }
 
 Block renderFrontend(Hotkeys& keys) {
     Block screen = {titleBar("🍱 " + t("台大點餐", "NTU Eats"), t("前台", "Customer"), color::DARK_BAR)};

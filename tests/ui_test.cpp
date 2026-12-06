@@ -137,6 +137,7 @@ TEST(RunScreenTest, LetterLTogglesLanguage) {
 }
 
 TEST(FeatureTest, UnregisteredShowsComingSoonWithItem) {
+    ui::setLang(ui::Lang::Zh);  // 下面檢查中文字，不依賴其他測試留下的語言
     std::istringstream in("\n");
     std::ostringstream out;
     ui::Io io{in, out};
@@ -204,6 +205,8 @@ TEST(LayoutTest, ScreensFitIn92Columns) {
 
 TEST(AppTest, NavigatesAndExitsOnEof) {
     // 入口 → 前台 → 按 16（第一張推薦店家卡）→ Enter → 返回 → 離開
+    // 先放一張固定的卡片：其他模組（例如 menu）會把推薦卡換成真實店家，不能依賴測試執行順序
+    ui::setRecommended({{"🍱", "椰林雞腿便當", 48, 320, 15, 10, 350, "滿 $150 折 $20"}});
     for (const auto f : {ui::Feature::Menu}) {
         ui::registerFeature(f, [](ui::Io& io) {
             io.out << "OPEN " << ui::selectedItem() << '\n';
