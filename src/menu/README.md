@@ -44,6 +44,22 @@ const auto hotpot = menu::catalog().storesIn("火鍋");  // 某個種類的店�
 | `menu.h` | `isValidName` | 店名、餐點名稱、商圈的格式檢查 |
 | `menu.h` | `defaultStores()` | 內建的 50 家預設店家（資料在 `default_stores.cpp`） |
 
+## 新增或修改預設店家
+
+預設店家寫在 `default_stores.cpp`。程式第一次執行時會把它們抄進 `data/stores.txt`，之後都讀這個檔案。
+
+| 改法 | 組員 pull 之後要不要刪 `data/stores.txt` |
+| --- | --- |
+| 新增一家店 | 不用，程式會自動補進檔案 |
+| 改已經存在的店（餐點、價格、店名、種類、商圈） | 要，刪掉後程式會用新的預設資料重建；改完記得在群組通知 |
+
+新增店家的規則：
+
+- **一律加在表的最後面**（標著「之後新增的店一律加在這裡」的地方）。店家編號照表的順序自動產生，插在中間會讓後面每家店的編號都移位，跟大家舊的資料檔對不起來，新店也會因為編號被占用而補不進去
+- 店名不能跟現有的重複，重複會被略過
+- 種類只能用 `categories()` 的 8 種；店家列表會依種類分組，加在最後面的店一樣出現在自己的種類裡
+- 測試檢查每個種類 6～7 家，某一類加到第 8 家時要一起改 `tests/menu_test.cpp`
+
 資料結構 `common::Store`、`common::MenuItem` 在 `src/common/store.h`。
 
 依賴：`common/store.h`、`common/input.h`、`ui/app.h`（`setRecommended`）、`ui/widgets.h`、`ui/features.h`。

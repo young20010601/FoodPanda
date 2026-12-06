@@ -28,8 +28,8 @@ HomeData demoHome() {
         {"舟山路手搖", "珍珠奶茶", 55},
     };
     d.ranking = {{"資工系", 128}, {"電機系", 96}, {"經濟系", 71}};
-    d.adTitle = "新店開幕｜醉月拉麵";
-    d.adDetail = "首單全品項 85 折，只到 12/31";
+    d.adTitle = "笑嘻嘻";  // 標題要跟 menu 的店名一樣，點廣告才會直接開那家店的菜單
+    d.adDetail = "118巷港式撈麵・牛肉撈麵 $130";
     d.cartCount = 2;
     d.cartTotal = 230;
     d.deliveryMinutes = 12;
