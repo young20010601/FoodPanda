@@ -34,3 +34,19 @@ if (!choice) {
 | `std::string department` | 系所，台大大學部學系簡稱，例如 `資工系`、`生機系`，名稱來自 `account::departments()` |
 
 密碼雜湊不放在這裡，只存在 account 模組裡。
+
+## store.h
+
+店家和餐點的資料結構，由 menu 模組建立與讀寫，用 `menu::catalog()` 查詢。
+
+| 結構 | 欄位 | 說明 |
+| --- | --- | --- |
+| `MenuItem` | `int id` | 餐點編號，所有店家都不重複 |
+| | `std::string name` | 餐點名稱 |
+| | `int price` | 價格（新台幣元） |
+| | `int stock` | 庫存，`-1` 不限量、`0` 售完 |
+| `Store` | `int id` | 店家編號，不重複 |
+| | `std::string name` | 店名 |
+| | `std::string category` | 種類：便當、麵食、速食、飲料、輕食、甜點、早餐、火鍋 |
+| | `std::string area` | 商圈，例如 `公館`、`溫州街`、`118巷` |
+| | `std::vector<MenuItem> items` | 菜單 |
