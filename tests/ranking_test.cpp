@@ -22,7 +22,10 @@ protected:
         path_ = dir_ / "data" / "dept_orders.txt";
         ui::setLang(ui::Lang::Zh);
     }
-    void TearDown() override { std::filesystem::remove_all(dir_); }
+    void TearDown() override {
+        std::filesystem::remove_all(dir_);
+        ui::setLang(ui::Lang::Zh);  // 有些測試會切到英文，測完切回來，免得影響其他測試
+    }
 
     void writeFile(const std::string& content) {
         std::filesystem::create_directories(path_.parent_path());
