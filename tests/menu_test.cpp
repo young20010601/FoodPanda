@@ -1,0 +1,268 @@
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <string>
+
+#include <gtest/gtest.h>
+
+#include "menu/menu.h"
+#include "menu/screen.h"
+#include "ui/features.h"
+#include "ui/widgets.h"
+
+namespace {
+
+// 每個測試用自己的暫存資料夾，跑完刪掉，不會碰到 repo 裡的 data/
+class MenuFileTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        dir_ = std::filesystem::temp_directory_path() /
+               ("foodpanda_menu_" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
+        std::filesystem::remove_all(dir_);
+        path_ = dir_ / "data" / "stores.txt";
+        ui::setLang(ui::Lang::Zh);
+    }
+    void TearDown() override { std::filesystem::remove_all(dir_); }
+
+    void writeFile(const std::string& content) {
+        std::filesystem::create_directories(path_.parent_path());
+        std::ofstream(path_) << content;
+    }
+
+    std::filesystem::path dir_;
+    std::filesystem::path path_;
+};
+
+bool contains(const ui::Block& block, const std::string& text) {
+    for (const auto& line : block) {
+        if (line.find(text) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+const common::Store SAMPLE{7, "測試小館", "便當", "公館", {{701, "雞腿飯", 110, -1}, {702, "滷蛋", 15, 0}}};
+
+}  // namespace
+
+TEST(MenuNameTest, Validates) {
+    EXPECT_TRUE(menu::isValidName("麥當勞"));
+    EXPECT_TRUE(menu::isValidName("cama café"));
+    EXPECT_TRUE(menu::isValidName("一二三四五六七八九十"));     // 寬度 20，剛好
+    EXPECT_FALSE(menu::isValidName("一二三四五六七八九十一"));  // 寬度 22
+    EXPECT_FALSE(menu::isValidName(""));
+    EXPECT_FALSE(menu::isValidName("  "));
+    EXPECT_FALSE(menu::isValidName("a|b"));
+    EXPECT_TRUE(menu::isValidCategory("火鍋"));
+    EXPECT_FALSE(menu::isValidCategory("小吃"));
+}
+
+TEST(DefaultStoresTest, FiftyStoresSpreadAcrossCategories) {
+    const auto& stores = menu::defaultStores();
+    ASSERT_EQ(stores.size(), 50u);
+    std::map<std::string, int> perCategory;
+    std::set<std::string> names;
+    std::set<int> storeIds;
+    std::set<int> itemIds;
+    for (const auto& s : stores) {
+        EXPECT_TRUE(menu::isValidName(s.name)) << s.name;
+        EXPECT_TRUE(menu::isValidCategory(s.category)) << s.name;
+        EXPECT_TRUE(menu::isValidName(s.area)) << s.name;
+        EXPECT_TRUE(names.insert(s.name).second) << "店名重複：" << s.name;
+        EXPECT_TRUE(storeIds.insert(s.id).second);
+        EXPECT_GE(s.items.size(), 3u) << s.name;
+        for (const auto& item : s.items) {
+            EXPECT_TRUE(menu::isValidName(item.name)) << item.name;
+            EXPECT_GT(item.price, 0) << item.name;
+            EXPECT_LE(item.price, menu::MAX_PRICE);
+            EXPECT_TRUE(itemIds.insert(item.id).second) << "餐點編號重複：" << item.id;
+        }
+        ++perCategory[s.category];
+    }
+    // 8 個種類都有，而且平均分配（每類 6～7 家）
+    EXPECT_EQ(perCategory.size(), menu::categories().size());
+    for (const auto& [category, count] : perCategory) {
+        EXPECT_GE(count, 6) << category;
+        EXPECT_LE(count, 7) << category;
+    }
+}
+
+TEST_F(MenuFileTest, MissingFileCreatesDefaults) {
+    menu::StoreCatalog catalog;
+    EXPECT_EQ(catalog.load(path_), 0);
+    EXPECT_TRUE(std::filesystem::exists(path_));
+    EXPECT_EQ(catalog.stores().size(), 50u);
+    ASSERT_NE(catalog.findStore("台一牛奶大王"), nullptr);
+    EXPECT_EQ(catalog.findStore("台一牛奶大王")->category, "甜點");
+}
+
+TEST_F(MenuFileTest, SaveAndReloadKeepsEverything) {
+    menu::StoreCatalog first;
+    first.load(path_);
+    menu::StoreCatalog second;
+    EXPECT_EQ(second.load(path_), 0);
+    ASSERT_EQ(second.stores().size(), first.stores().size());
+    for (std::size_t i = 0; i < first.stores().size(); ++i) {
+        const auto& a = first.stores()[i];
+        const auto& b = second.stores()[i];
+        EXPECT_EQ(a.id, b.id);
+        EXPECT_EQ(a.name, b.name);
+        EXPECT_EQ(a.category, b.category);
+        EXPECT_EQ(a.area, b.area);
+        ASSERT_EQ(a.items.size(), b.items.size());
+        for (std::size_t j = 0; j < a.items.size(); ++j) {
+            EXPECT_EQ(a.items[j].id, b.items[j].id);
+            EXPECT_EQ(a.items[j].name, b.items[j].name);
+            EXPECT_EQ(a.items[j].price, b.items[j].price);
+            EXPECT_EQ(a.items[j].stock, b.items[j].stock);
+        }
+    }
+}
+
+TEST_F(MenuFileTest, SkipsBrokenLines) {
+    writeFile("S|1|好吃店|便當|公館\r\n"     // Windows 換行也要能讀
+              "I|1|101|雞腿飯|110|-1\n"
+              "I|1|102|售完的菜|50|0\n"
+              "\n"                          // 空行不算錯
+              "亂七八糟\n"                  // 1 不認得的開頭
+              "S|2|壞種類店|小吃|公館\n"    // 2 種類不對
+              "S|1|重複編號店|便當|公館\n"  // 3 店家編號重複
+              "S|3|好吃店|麵食|公館\n"      // 4 店名重複
+              "S|4|少欄位|便當\n"           // 5 欄位不夠
+              "I|9|901|沒有這家店|50|-1\n"  // 6 店家不存在
+              "I|1|101|重複編號|50|-1\n"    // 7 餐點編號重複
+              "I|1|103|免費|0|-1\n"         // 8 價格要大於 0
+              "I|1|104|價格錯|abc|-1\n"     // 9 價格不是數字
+              "I|1|105|庫存錯|50|-2\n"      // 10 庫存不能小於 -1
+              "S|5|麵店|麵食|溫州街\n"
+              "I|5|501|麻醬麵|60|-1\n");
+    menu::StoreCatalog catalog;
+    EXPECT_EQ(catalog.load(path_), 10);
+    ASSERT_EQ(catalog.stores().size(), 2u);
+    const common::Store* store = catalog.findStore(1);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->name, "好吃店");
+    ASSERT_EQ(store->items.size(), 2u);
+    EXPECT_EQ(store->items[1].stock, 0);
+    EXPECT_EQ(catalog.findStore("麵店")->items.size(), 1u);
+}
+
+TEST_F(MenuFileTest, EmptyFileHasNoStores) {
+    writeFile("");
+    menu::StoreCatalog catalog;
+    EXPECT_EQ(catalog.load(path_), 0);
+    EXPECT_TRUE(catalog.stores().empty());
+    ui::Hotkeys keys;
+    EXPECT_TRUE(contains(menu::renderStoreList(catalog, keys), "目前沒有任何店家"));
+    EXPECT_EQ(keys.size(), 0u);
+}
+
+TEST_F(MenuFileTest, FindAndFilterStores) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    EXPECT_EQ(catalog.findStore("不存在的店"), nullptr);
+    EXPECT_EQ(catalog.findStore(999), nullptr);
+    const auto hotpot = catalog.storesIn("火鍋");
+    EXPECT_GE(hotpot.size(), 6u);
+    for (const auto* s : hotpot) {
+        EXPECT_EQ(s->category, "火鍋");
+    }
+    EXPECT_TRUE(catalog.storesIn("小吃").empty());
+}
+
+TEST(MenuScreenTest, SoldOutItemHasNoButton) {
+    ui::Hotkeys keys;
+    const auto screen = menu::renderMenu(SAMPLE, keys);
+    EXPECT_EQ(keys.size(), 1u);  // 只有雞腿飯可以點
+    EXPECT_TRUE(contains(screen, "售完"));
+    EXPECT_TRUE(contains(screen, "$110"));
+    for (const auto& line : screen) {
+        EXPECT_EQ(ui::displayWidth(line), 60u) << line;
+    }
+}
+
+TEST(MenuScreenTest, PressingItemOpensCartWithStoreAndItem) {
+    std::string opened;
+    ui::registerFeature(ui::Feature::Cart, [&opened](ui::Io&) { opened = ui::selectedItem(); });
+    ui::Hotkeys keys;
+    menu::renderMenu(SAMPLE, keys);
+    std::istringstream in;
+    std::ostringstream out;
+    ui::Io io{in, out};
+    EXPECT_TRUE(keys.press(io, 1));
+    EXPECT_EQ(opened, "測試小館｜雞腿飯");
+    // opened 是區域變數，換成不做事的版本，免得之後的測試按到購物車時用到它
+    ui::registerFeature(ui::Feature::Cart, [](ui::Io&) {});
+}
+
+TEST_F(MenuFileTest, StoreListFitsAndHasEveryStore) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    for (const auto lang : {ui::Lang::Zh, ui::Lang::En}) {
+        ui::setLang(lang);
+        ui::Hotkeys keys;
+        const auto screen = menu::renderStoreList(catalog, keys, "椰林雞腿便當");
+        EXPECT_EQ(keys.size(), 50u);
+        for (const auto& line : screen) {
+            EXPECT_EQ(ui::displayWidth(line), 92u) << line;
+        }
+    }
+}
+
+TEST_F(MenuFileTest, MenuFitsForEveryDefaultStore) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    for (const auto& store : catalog.stores()) {
+        ui::Hotkeys keys;
+        for (const auto& line : menu::renderMenu(store, keys)) {
+            EXPECT_EQ(ui::displayWidth(line), 60u) << store.name << "：" << line;
+        }
+    }
+}
+
+TEST_F(MenuFileTest, KnownStoreOpensMenuDirectly) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    menu::runMenu(io, catalog, "麥當勞");
+    EXPECT_NE(out.str().find("大麥克"), std::string::npos);
+    EXPECT_EQ(out.str().find("所有店家"), std::string::npos);
+}
+
+TEST_F(MenuFileTest, UnknownStoreShowsListThenMenu) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    // 找不到店 → 店家列表；打錯一次，選第 1 家（悟饕池上飯包）看菜單，再一路返回
+    std::istringstream in("abc\n1\n0\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    menu::runMenu(io, catalog, "椰林雞腿便當");
+    EXPECT_NE(out.str().find("找不到「椰林雞腿便當」"), std::string::npos);
+    EXPECT_NE(out.str().find("池上飯包"), std::string::npos);
+}
+
+TEST_F(MenuFileTest, EofDoesNotHang) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    std::istringstream in("");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    menu::runMenu(io, catalog, "");
+    EXPECT_NE(out.str().find("所有店家"), std::string::npos);
+}
+
+TEST_F(MenuFileTest, FeatureRegisteredFromHome) {
+    menu::registerMenuFeature(path_);
+    EXPECT_TRUE(ui::isRegistered(ui::Feature::Menu));
+    EXPECT_EQ(menu::catalog().stores().size(), 50u);
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::openFeature(io, ui::Feature::Menu, "台一牛奶大王");
+    EXPECT_NE(out.str().find("芒果牛奶冰"), std::string::npos);
+}
