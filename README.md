@@ -14,6 +14,7 @@
 
 | 時間（台灣） | 模組／項目 | 簡短摘要 | 合併者（GitHub） | PR／commit |
 | --- | --- | --- | --- | --- |
+| 2026-12-07 01:46 | menu、common／店家與菜單 | 新增台大周邊 50 家餐廳（8 種類各 6～7 家）與菜單畫面，首頁點店家可看菜單、按餐點開啟購物車；新增共用 common::Store、MenuItem 與 15 個測試。餐點、價格與分店位置為示範整理待組員核對；購物車、首頁推薦卡片換成真實店家、後台菜單編輯尚未完成。 | joy234jy | [#8](https://github.com/young20010601/FoodPanda/pull/8) |
 | 2026-12-07 01:16 | ranking、ui／系所排行榜 | 新增系所排行榜畫面與首頁前三名，依顧客系所累計訂單數排名、同單數同名次，提供 recordOrder 讓送出訂單時即時更新；ui 新增 setRanking；新增 12 個測試。送出訂單尚未串接，目前單數為示範資料。 | joy234jy | [#6](https://github.com/young20010601/FoodPanda/pull/6) |
 | 2026-12-07 01:07 | account、common／帳號 | 新增前台學號註冊、登入、登出；系所從台大 54 個大學部學系選擇，密碼加 salt 雜湊存於 data/accounts.txt；新增共用 common::User 與 18 個測試。修改資料、忘記密碼、首頁顯示登入者及與訂單串接尚未完成。 | joy234jy | [#5](https://github.com/young20010601/FoodPanda/pull/5) |
 | 2026-12-06 16:36 | admin／訂單歷史 | 新增唯讀訂單清單、詳情、分頁與本機範例資料，並驗證時間欄位；實際下單、登入及訂單寫入尚未串接。 | seanwuuuu | [23fb238](https://github.com/young20010601/FoodPanda/commit/23fb23802f2899e45b638634ef20d4136614ae95) |
