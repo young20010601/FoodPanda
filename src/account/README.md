@@ -1,0 +1,49 @@
+# account 模組：帳號註冊、登入、登出
+
+前台右上角的 👤（`ui::Feature::Register`）。顧客用台大學號註冊，之後登入；其他模組用 `account::currentUser()` 知道現在是誰在點餐。
+
+namespace 是 `account`。
+
+## 怎麼用
+
+`main` 一開始呼叫一次，就會把帳號畫面接到前台：
+
+```cpp
+#include "account/screen.h"
+
+account::registerAccountFeature();  // 帳號資料存在 data/accounts.txt
+```
+
+其他模組要知道目前登入的人：
+
+```cpp
+#include "account/account.h"
+
+if (const common::User* user = account::currentUser()) {
+    // user->studentId、user->nickname、user->department
+} else {
+    // 還沒登入，可以提示使用者先到 👤 登入
+}
+```
+
+示範帳號：學號 `B12902001`、密碼 `demo1234`。`data/accounts.txt` 不存在時會自動建立。
+
+## 對外 API
+
+| 檔案 | 函式 | 用途 |
+| --- | --- | --- |
+| `screen.h` | `registerAccountFeature(path = DEFAULT_PATH)` | 把帳號畫面接到介面上 |
+| `screen.h` | `runAccountScreen(io, store)` | 直接開啟帳號畫面（測試用） |
+| `account.h` | `currentUser()` | 目前登入的使用者，沒登入回傳 `nullptr` |
+| `account.h` | `setCurrentUser(user)`、`logout()` | 設定／清除登入狀態 |
+| `account.h` | `AccountStore::load(path)`、`save()` | 讀寫帳號資料檔 |
+| `account.h` | `AccountStore::registerUser(user, password)` | 註冊，回傳 `RegisterResult` |
+| `account.h` | `AccountStore::login(studentId, password)` | 學號密碼都對才回傳 `common::User` |
+| `account.h` | `normalizeStudentId`、`isValidStudentId`、`isValidNickname`、`isValidPassword` | 格式檢查 |
+| `account.h` | `colleges()` | 台大各學院與大學部學系（簡稱），註冊畫面依學院分行顯示 |
+| `account.h` | `departments()`、`isValidDepartment` | 所有學系攤平成一份清單（共 54 個，系所排行榜請用同一份名稱） |
+| `account.h` | `hashPassword(password, salt)`、`makeSalt()` | 密碼雜湊 |
+
+使用者資料結構 `common::User` 在 `src/common/user.h`。
+
+依賴：`common/input.h`、`common/user.h`、`ui/widgets.h`、`ui/features.h`。

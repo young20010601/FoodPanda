@@ -1,0 +1,269 @@
+#include <filesystem>
+#include <algorithm>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "account/account.h"
+#include "account/screen.h"
+#include "ui/widgets.h"
+
+namespace {
+
+// 每個測試用自己的暫存資料夾，跑完刪掉，不會碰到 repo 裡的 data/
+class AccountFileTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        dir_ = std::filesystem::temp_directory_path() /
+               ("foodpanda_account_" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
+        std::filesystem::remove_all(dir_);
+        path_ = dir_ / "data" / "accounts.txt";
+        account::logout();
+    }
+    void TearDown() override {
+        std::filesystem::remove_all(dir_);
+        account::logout();
+    }
+
+    void writeFile(const std::string& content) {
+        std::filesystem::create_directories(path_.parent_path());
+        std::ofstream(path_) << content;
+    }
+
+    std::filesystem::path dir_;
+    std::filesystem::path path_;
+};
+
+const common::User NEW_USER{"B11902099", "小明", "電機系"};
+
+}  // namespace
+
+TEST(StudentIdTest, NormalizesAndValidates) {
+    EXPECT_EQ(account::normalizeStudentId("  b12902001 \r"), "B12902001");
+    EXPECT_EQ(account::normalizeStudentId("   "), "");
+    EXPECT_TRUE(account::isValidStudentId("B12902001"));
+    EXPECT_TRUE(account::isValidStudentId("R13921005"));
+    EXPECT_FALSE(account::isValidStudentId(""));
+    EXPECT_FALSE(account::isValidStudentId("b12902001"));   // 要先轉大寫
+    EXPECT_FALSE(account::isValidStudentId("B1290200"));    // 少一位
+    EXPECT_FALSE(account::isValidStudentId("B129020011"));  // 多一位
+    EXPECT_FALSE(account::isValidStudentId("112902001"));   // 開頭不是字母
+    EXPECT_FALSE(account::isValidStudentId("B1290200A"));
+}
+
+TEST(NicknameTest, Validates) {
+    EXPECT_TRUE(account::isValidNickname("小明"));
+    EXPECT_TRUE(account::isValidNickname("Amy Chen"));
+    EXPECT_TRUE(account::isValidNickname("一二三四五六七八"));   // 寬度 16，剛好
+    EXPECT_FALSE(account::isValidNickname("一二三四五六七八九"));  // 寬度 18
+    EXPECT_FALSE(account::isValidNickname(""));
+    EXPECT_FALSE(account::isValidNickname("   "));
+    EXPECT_FALSE(account::isValidNickname("a|b"));  // 資料檔分隔符號
+    EXPECT_FALSE(account::isValidNickname("a\tb"));
+}
+
+TEST(PasswordTest, Validates) {
+    EXPECT_TRUE(account::isValidPassword("abc123"));
+    EXPECT_TRUE(account::isValidPassword("P@ss!word#2026"));
+    EXPECT_TRUE(account::isValidPassword(std::string(32, 'a')));
+    EXPECT_FALSE(account::isValidPassword("abc12"));  // 太短
+    EXPECT_FALSE(account::isValidPassword(std::string(33, 'a')));
+    EXPECT_FALSE(account::isValidPassword("abc 123"));  // 有空白
+    EXPECT_FALSE(account::isValidPassword("密碼密碼密碼"));  // 非 ASCII
+}
+
+TEST(DepartmentTest, ListIsValid) {
+    ASSERT_FALSE(account::departments().empty());
+    for (const auto& d : account::departments()) {
+        EXPECT_TRUE(account::isValidDepartment(d));
+    }
+    EXPECT_TRUE(account::isValidDepartment("資工系"));
+    EXPECT_TRUE(account::isValidDepartment("生機系"));
+    EXPECT_FALSE(account::isValidDepartment("資訊工程"));
+    EXPECT_FALSE(account::isValidDepartment("其他"));  // 只收台大的學系
+    EXPECT_FALSE(account::isValidDepartment(""));
+}
+
+TEST(DepartmentTest, FlatListMatchesColleges) {
+    std::vector<std::string> flat;
+    for (const auto& college : account::colleges()) {
+        EXPECT_FALSE(college.name.empty());
+        EXPECT_FALSE(college.departments.empty());
+        flat.insert(flat.end(), college.departments.begin(), college.departments.end());
+    }
+    EXPECT_EQ(flat, account::departments());  // 號碼順序要跟畫面上一致
+    EXPECT_EQ(flat.size(), 54u);
+    const std::set<std::string> unique(flat.begin(), flat.end());
+    EXPECT_EQ(unique.size(), flat.size());  // 不可重複
+    for (const auto& d : flat) {
+        EXPECT_TRUE(d.ends_with("系"));
+        EXPECT_FALSE(d.contains('|'));
+    }
+}
+
+TEST(HashTest, DeterministicAndSaltSensitive) {
+    const std::string h = account::hashPassword("secret1", "0123456789abcdef");
+    EXPECT_EQ(h.size(), 16u);
+    EXPECT_EQ(h, account::hashPassword("secret1", "0123456789abcdef"));
+    EXPECT_NE(h, account::hashPassword("secret2", "0123456789abcdef"));
+    EXPECT_NE(h, account::hashPassword("secret1", "fedcba9876543210"));
+    EXPECT_NE(h, "secret1");
+}
+
+TEST(HashTest, SaltIsHexAndRandom) {
+    const std::string a = account::makeSalt();
+    const std::string b = account::makeSalt();
+    EXPECT_EQ(a.size(), 16u);
+    EXPECT_EQ(a.find_first_not_of("0123456789abcdef"), std::string::npos);
+    EXPECT_NE(a, b);
+}
+
+TEST_F(AccountFileTest, MissingFileCreatesDemoAccount) {
+    account::AccountStore store;
+    EXPECT_EQ(store.load(path_), 0);
+    EXPECT_TRUE(std::filesystem::exists(path_));
+    EXPECT_EQ(store.size(), 1u);
+    const auto user = store.login("B12902001", "demo1234");
+    ASSERT_TRUE(user.has_value());
+    EXPECT_EQ(user->nickname, "示範同學");
+}
+
+TEST_F(AccountFileTest, FileDoesNotContainPlainPassword) {
+    account::AccountStore store;
+    store.load(path_);
+    ASSERT_EQ(store.registerUser(NEW_USER, "secret1"), account::RegisterResult::Ok);
+    std::ifstream file(path_);
+    const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(content.find("secret1"), std::string::npos);
+    EXPECT_EQ(content.find("demo1234"), std::string::npos);
+    EXPECT_NE(content.find("B11902099|小明|電機系|"), std::string::npos);
+}
+
+TEST_F(AccountFileTest, RegisterThenReloadAndLogin) {
+    {
+        account::AccountStore store;
+        store.load(path_);
+        common::User lower = NEW_USER;
+        lower.studentId = " b11902099 ";
+        EXPECT_EQ(store.registerUser(lower, "secret1"), account::RegisterResult::Ok);
+    }
+    account::AccountStore reloaded;
+    EXPECT_EQ(reloaded.load(path_), 0);
+    EXPECT_EQ(reloaded.size(), 2u);
+    const auto user = reloaded.login("b11902099", "secret1");
+    ASSERT_TRUE(user.has_value());
+    EXPECT_EQ(user->studentId, "B11902099");
+    EXPECT_EQ(user->department, "電機系");
+    EXPECT_FALSE(reloaded.login("B11902099", "secret2").has_value());
+    EXPECT_FALSE(reloaded.login("B00000000", "secret1").has_value());
+}
+
+TEST_F(AccountFileTest, RegisterRejectsInvalidData) {
+    account::AccountStore store;
+    store.load(path_);
+    common::User u = NEW_USER;
+    EXPECT_EQ(store.registerUser(u, "123"), account::RegisterResult::InvalidPassword);
+    u.studentId = "B12902001";
+    EXPECT_EQ(store.registerUser(u, "secret1"), account::RegisterResult::DuplicateStudentId);
+    u.studentId = "XYZ";
+    EXPECT_EQ(store.registerUser(u, "secret1"), account::RegisterResult::InvalidStudentId);
+    u = NEW_USER;
+    u.nickname = "";
+    EXPECT_EQ(store.registerUser(u, "secret1"), account::RegisterResult::InvalidNickname);
+    u = NEW_USER;
+    u.department = "不存在系";
+    EXPECT_EQ(store.registerUser(u, "secret1"), account::RegisterResult::InvalidDepartment);
+    EXPECT_EQ(store.size(), 1u);  // 都沒有建立
+}
+
+TEST_F(AccountFileTest, RegisterWithoutFileFails) {
+    account::AccountStore store;  // 沒有 load，不知道要存到哪裡
+    EXPECT_EQ(store.registerUser(NEW_USER, "secret1"), account::RegisterResult::SaveFailed);
+    EXPECT_EQ(store.size(), 0u);
+}
+
+TEST_F(AccountFileTest, SkipsBrokenLines) {
+    const std::string salt = "0123456789abcdef";
+    const std::string hash = account::hashPassword("secret1", salt);
+    writeFile("B11902099|小明|電機系|" + salt + "|" + hash + "\r\n" +  // Windows 換行也要能讀
+              "\n" +                                                 // 空行不算錯
+              "壞掉的一行\n" +
+              "B11902098|少欄位|電機系|" + salt + "\n" +
+              "BAD|阿華|電機系|" + salt + "|" + hash + "\n" +
+              "B11902097|阿華|電機系|nothex|" + hash + "\n" +
+              "B11902099|重複|電機系|" + salt + "|" + hash + "\n");
+    account::AccountStore store;
+    EXPECT_EQ(store.load(path_), 5);
+    EXPECT_EQ(store.size(), 1u);
+    EXPECT_TRUE(store.login("B11902099", "secret1").has_value());
+}
+
+TEST_F(AccountFileTest, EmptyFileStaysEmpty) {
+    writeFile("");
+    account::AccountStore store;
+    EXPECT_EQ(store.load(path_), 0);
+    EXPECT_EQ(store.size(), 0u);  // 檔案存在就不補示範帳號
+}
+
+TEST(CurrentUserTest, LoginAndLogout) {
+    account::logout();
+    EXPECT_EQ(account::currentUser(), nullptr);
+    account::setCurrentUser(NEW_USER);
+    ASSERT_NE(account::currentUser(), nullptr);
+    EXPECT_EQ(account::currentUser()->nickname, "小明");
+    account::logout();
+    EXPECT_EQ(account::currentUser(), nullptr);
+}
+
+TEST_F(AccountFileTest, ScreenRegisterWithRetries) {
+    account::AccountStore store;
+    store.load(path_);
+    // 電機系在清單裡的號碼（從 1 開始），清單順序改了測試也不會壞
+    const auto& depts = account::departments();
+    const auto eeNumber = std::find(depts.begin(), depts.end(), "電機系") - depts.begin() + 1;
+    // 註冊：學號錯一次、重複一次；系所號碼錯兩次（0、超出範圍）；密碼太短一次、確認不一致一次；最後 0 離開
+    std::istringstream in("2\nabc\nB12902001\nb11902099\n小明\n0\n99\n" + std::to_string(eeNumber) +
+                          "\n123\nsecret1\nsecret2\nsecret1\nsecret1\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    account::runAccountScreen(io, store);
+
+    ASSERT_NE(account::currentUser(), nullptr);
+    EXPECT_EQ(account::currentUser()->studentId, "B11902099");
+    EXPECT_EQ(account::currentUser()->department, "電機系");
+    EXPECT_TRUE(store.login("B11902099", "secret1").has_value());
+    EXPECT_NE(out.str().find("註冊成功"), std::string::npos);
+}
+
+TEST_F(AccountFileTest, ScreenLoginFailThenSucceedThenLogout) {
+    account::AccountStore store;
+    store.load(path_);
+    std::istringstream in("1\nB12902001\nwrong1\n1\nB12902001\ndemo1234\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    account::runAccountScreen(io, store);
+    EXPECT_NE(out.str().find("學號或密碼錯誤"), std::string::npos);
+    ASSERT_NE(account::currentUser(), nullptr);
+    EXPECT_EQ(account::currentUser()->nickname, "示範同學");
+
+    std::istringstream in2("1\n0\n");  // 登入後 1 是登出
+    ui::Io io2{in2, out};
+    account::runAccountScreen(io2, store);
+    EXPECT_EQ(account::currentUser(), nullptr);
+}
+
+TEST_F(AccountFileTest, ScreenCancelAndEofDoNotHang) {
+    account::AccountStore store;
+    store.load(path_);
+    // 註冊途中直接按 Enter 取消，回到帳號畫面；之後輸入結束（EOF）要能離開
+    std::istringstream in("2\nB11902099\n\n1\nB12902001\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    account::runAccountScreen(io, store);
+    EXPECT_EQ(account::currentUser(), nullptr);
+    EXPECT_EQ(store.size(), 1u);
+}

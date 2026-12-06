@@ -22,3 +22,15 @@ if (!choice) {
     return;  // 輸入結束，離開
 }
 ```
+
+## user.h
+
+使用者（台大學生）的資料結構，購物車、訂單、系所排行榜等模組都用它認人。由 account 模組建立與登入，用 `account::currentUser()` 取得目前登入的人。
+
+| 欄位 | 說明 |
+| --- | --- |
+| `std::string studentId` | 學號，一律大寫，例如 `B12902001`，每個人不重複 |
+| `std::string nickname` | 暱稱，畫面上顯示用 |
+| `std::string department` | 系所，台大大學部學系簡稱，例如 `資工系`、`生機系`，名稱來自 `account::departments()` |
+
+密碼雜湊不放在這裡，只存在 account 模組裡。
