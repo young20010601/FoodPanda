@@ -8,8 +8,8 @@
 
 | API | 用途 |
 | --- | --- |
-| `admin::loadOrders(path, orders, error)` | 讀取訂單 CSV；檔案不存在時建立預設範例資料。回傳 `false` 時 `error` 說明原因，格式錯誤會包含行號且不回傳部分資料。 |
-| `admin::registerOrderHistoryFeature()` | 將訂單歷史畫面註冊至 `ui::Feature::StoreOrders`。 |
+| `order_history::loadOrders(path, orders, error)` | 讀取訂單 CSV；檔案不存在時建立預設範例資料。回傳 `false` 時 `error` 說明原因，格式錯誤會包含行號且不回傳部分資料。 |
+| `order_history::registerOrderHistoryFeature()` | 將訂單歷史畫面註冊至 `ui::Feature::StoreOrders`。 |
 
 `OrderRecord` 包含訂單編號、顧客、外送員、餐點文字、訂餐時間、狀態與總金額。金額單位為新台幣元；時間為台灣本地時間。
 
