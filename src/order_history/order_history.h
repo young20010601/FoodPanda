@@ -1,11 +1,11 @@
-#ifndef ADMIN_ORDER_HISTORY_H
-#define ADMIN_ORDER_HISTORY_H
+#ifndef ORDER_HISTORY_ORDER_HISTORY_H
+#define ORDER_HISTORY_ORDER_HISTORY_H
 
 #include <filesystem>
 #include <string>
 #include <vector>
 
-namespace admin {
+namespace order_history {
 
 enum class OrderStatus {
     Pending,
@@ -31,6 +31,6 @@ bool loadOrders(const std::filesystem::path& path, std::vector<OrderRecord>& ord
 
 void registerOrderHistoryFeature();
 
-}  // namespace admin
+}  // namespace order_history
 
 #endif

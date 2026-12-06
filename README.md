@@ -35,7 +35,7 @@
 │   ├── account/         帳號註冊、登入、登出（前台 👤）
 │   ├── common/          多個模組共用的程式（輸入工具 input.h、使用者 user.h）
 │   ├── ui/              前台首頁、後台儀表板與共用畫面元件
-│   ├── admin/           店家後台訂單歷史紀錄
+│   ├── order_history/   店家後台訂單歷史紀錄
 │   └── （模組資料夾）    一個模組一個資料夾，例如 cart/、menu/
 ├── tests/               gtest 測試，一個模組一個檔案，例如 common_test.cpp、order_history_test.cpp
 └── data/                程式執行時讀寫的資料，不進版控，程式會自動建立
