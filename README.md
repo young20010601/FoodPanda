@@ -30,7 +30,8 @@
 ├── 期末專題評分規則：產品募資市場.md
 ├── src/
 │   ├── main.cpp         程式進入點，只放 main 和主選單
-│   ├── common/          多個模組共用的程式（目前有讀取輸入的 input.h）
+│   ├── account/         帳號註冊、登入、登出（前台 👤）
+│   ├── common/          多個模組共用的程式（輸入工具 input.h、使用者 user.h）
 │   ├── ui/              前台首頁、後台儀表板與共用畫面元件
 │   └── （模組資料夾）    一個模組一個資料夾，例如 cart/、menu/
 ├── tests/               gtest 測試，一個模組一個檔案，例如 common_test.cpp
