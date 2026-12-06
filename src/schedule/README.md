@@ -1,0 +1,47 @@
+# schedule 模組：預約訂餐
+
+前台首頁的「⏰ 預約訂餐」（`ui::Feature::ScheduledOrder`）。登入的顧客可以先選好店家、餐點和取餐時間（今天起 7 天內、至少 30 分鐘後），預約會存起來，可以查看和取消；時間到了，首頁 🔔 旁會顯示已經到時間的預約數。
+
+namespace 是 `schedule`。
+
+## 怎麼用
+
+`main` 一開始呼叫一次，要放在 `menu::registerMenuFeature()` 之後（預約要查店家和餐點）：
+
+```cpp
+#include "schedule/screen.h"
+
+schedule::registerScheduleFeature();  // 預約存在 data/schedules.txt
+```
+
+其他模組查某人的預約（例如之後下單功能要把到時間的預約送出）：
+
+```cpp
+#include "schedule/screen.h"
+
+for (const schedule::Reservation* r : schedule::reservations().of(user.studentId)) {
+    // r->time（台灣時間）、r->storeId、r->lines（每種餐點的 itemId 和 quantity）
+    // 店名、餐點名稱、價格用 menu::catalog().findStore(r->storeId) 查
+}
+```
+
+## 操作
+
+1. 沒登入時，畫面會請你先登入，按 1 開啟帳號畫面
+2. 按 1「新增預約」：依序選種類 → 店家 → 餐點和份數（可以選好幾種，選好了直接按 Enter）→ 日期 → 輸入時間（例如 `12:30`，全形冒號也可以）→ 輸入 1 確認
+3. 任何一步直接按 Enter 就取消，不會存任何東西；輸入錯誤會提示重新輸入
+4. 「我的預約」依時間排列，按號碼看內容，可以取消
+
+## 對外 API
+
+| 檔案 | 函式 | 用途 |
+| --- | --- | --- |
+| `screen.h` | `registerScheduleFeature(path = DEFAULT_PATH)` | 讀入預約、接上首頁按鈕和 🔔 提醒數 |
+| `screen.h` | `reservations()` | 全域的預約資料 |
+| `screen.h` | `runSchedule(io, store, catalog, clock)` | 預約畫面；`clock` 回傳「現在」，測試可以用固定時間 |
+| `schedule.h` | `ScheduleStore::load(path)`、`save()`、`add(r)`、`remove(id)` | 讀寫預約；`add`、`remove` 會自動存檔 |
+| `schedule.h` | `ScheduleStore::of(studentId)`、`find(id)`、`dueCount(studentId, now)` | 查詢某人的預約（依時間排序）、到時間的筆數 |
+| `schedule.h` | `nowTaipei()`、`formatTime`、`parseTime`、`parseClock`、`checkTime` | 台灣時間與預約時間的檢查 |
+| `schedule.h` | `totalPrice(r, store)` | 依目前菜單算總價，已下架的餐點不算錢 |
+
+依賴：`account/account.h`（`currentUser`）、`menu/menu.h`、`menu/screen.h`（`catalog`）、`common/store.h`、`common/user.h`、`common/input.h`、`ui/app.h`（`setReminderCounter`）、`ui/widgets.h`、`ui/features.h`。

@@ -6,6 +6,7 @@
 #include "menu/screen.h"
 #include "order_history/order_history.h"
 #include "ranking/ranking.h"
+#include "schedule/screen.h"
 
 int main() {
     // 主選單（選擇前台或後台）由 ui 模組負責；各模組用 ui::registerFeature 接上功能
@@ -13,6 +14,7 @@ int main() {
     menu::registerMenuFeature();
     order_history::registerOrderHistoryFeature();
     ranking::registerRankingFeature();
+    schedule::registerScheduleFeature();  // 要在 menu 之後：預約要查店家和餐點
     ui::Io io{std::cin, std::cout};
     ui::runApp(io);
     std::cout << "再見！\n";

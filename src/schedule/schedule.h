@@ -1,0 +1,82 @@
+#ifndef SCHEDULE_SCHEDULE_H
+#define SCHEDULE_SCHEDULE_H
+
+#include <chrono>
+#include <cstddef>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "common/store.h"
+
+namespace schedule {
+
+// 預約資料檔的預設位置（相對於執行程式時所在的資料夾）
+inline const std::filesystem::path DEFAULT_PATH = "data/schedules.txt";
+
+constexpr int MIN_LEAD_MINUTES = 30;   // 預約時間至少要在 30 分鐘後，讓店家有時間備餐
+constexpr int DAYS_TO_CHOOSE = 7;      // 可以選今天起 7 天內（今天到第 6 天後）
+constexpr int MAX_QUANTITY = 20;       // 同一道餐點最多 20 份
+constexpr std::size_t MAX_LINES = 10;  // 一筆預約最多 10 種餐點
+
+// 台灣時間（UTC+8，台灣沒有日光節約時間）的「牆上時間」，精確到分鐘
+using Minutes = std::chrono::local_time<std::chrono::minutes>;
+
+// 現在的台灣時間
+Minutes nowTaipei();
+// "2026-12-08 12:00"
+std::string formatTime(Minutes time);
+// 解析 formatTime 的格式；格式不對或日期不存在（例如 2 月 30 日）回傳 nullopt
+std::optional<Minutes> parseTime(const std::string& text);
+// 解析「12:00」「9:30」這種時刻（冒號可以是全形「：」），回傳當天第幾分鐘；不合法回傳 nullopt
+std::optional<int> parseClock(const std::string& text);
+// 檢查預約時間：至少 MIN_LEAD_MINUTES 分鐘後、在可選的 7 天內。通過回傳空字串，否則回傳錯誤訊息
+std::string checkTime(Minutes time, Minutes now);
+
+// 預約裡的一種餐點
+struct Line {
+    int itemId = 0;
+    int quantity = 0;
+};
+
+// 一筆預約。只記店家和餐點的編號，顯示時再到 menu 查最新的店名、餐點名稱和價格
+struct Reservation {
+    int id = 0;
+    std::string studentId;
+    Minutes time{};
+    int storeId = 0;
+    std::vector<Line> lines;
+};
+
+// 依目前菜單算總價；找不到的餐點（已下架）不算錢。store 是 nullptr 時回傳 0
+int totalPrice(const Reservation& reservation, const common::Store* store);
+
+class ScheduleStore {
+public:
+    // 讀入預約；檔案不存在時當作沒有預約（第一次存檔時才建立）。格式錯誤的行會略過，回傳略過的行數
+    int load(const std::filesystem::path& path);
+    // 寫回 load 時的檔案；寫不進去回傳 false
+    bool save() const;
+
+    // 新增一筆預約（編號由這裡給），並存檔；回傳新的編號
+    int add(Reservation reservation);
+    // 刪除一筆預約並存檔；找不到回傳 false
+    bool remove(int id);
+
+    // 某位使用者的預約，依時間由早到晚
+    std::vector<const Reservation*> of(const std::string& studentId) const;
+    // 找不到回傳 nullptr
+    const Reservation* find(int id) const;
+    // 某位使用者已經到時間的預約有幾筆（首頁 🔔 顯示用）
+    int dueCount(const std::string& studentId, Minutes now) const;
+
+private:
+    std::filesystem::path path_;
+    std::vector<Reservation> reservations_;
+    int nextId_ = 1;
+};
+
+}  // namespace schedule
+
+#endif
