@@ -36,6 +36,7 @@ const auto hotpot = menu::catalog().storesIn("火鍋");  // 某個種類的店�
 | `screen.h` | `registerMenuFeature(path = DEFAULT_PATH)` | 讀入店家資料、接上菜單畫面 |
 | `screen.h` | `catalog()` | 全域的店家資料 |
 | `screen.h` | `runMenu(io, data, storeName)` | 開啟菜單；找不到店名就先列出所有店家 |
+| `screen.h` | `homeCards(data)` | 首頁「為你推薦」的店家卡（便當、麵食、飲料各一家），`registerMenuFeature` 會用 `ui::setRecommended` 放上首頁 |
 | `screen.h` | `renderStoreList(data, keys, notFound)`、`renderMenu(store, keys)` | 店家列表、單一店家菜單的畫面內容 |
 | `menu.h` | `StoreCatalog::load(path)`、`save()` | 讀寫資料檔 |
 | `menu.h` | `StoreCatalog::stores()`、`findStore(name / id)`、`storesIn(category)` | 查詢店家 |
@@ -45,4 +46,4 @@ const auto hotpot = menu::catalog().storesIn("火鍋");  // 某個種類的店�
 
 資料結構 `common::Store`、`common::MenuItem` 在 `src/common/store.h`。
 
-依賴：`common/store.h`、`common/input.h`、`ui/widgets.h`、`ui/features.h`。
+依賴：`common/store.h`、`common/input.h`、`ui/app.h`（`setRecommended`）、`ui/widgets.h`、`ui/features.h`。

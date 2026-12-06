@@ -115,8 +115,36 @@ void runMenu(ui::Io& io, const StoreCatalog& data, const std::string& storeName)
     ui::runScreen(io, [&data, notFound](ui::Hotkeys& keys) { return renderStoreList(data, keys, notFound); });
 }
 
+std::vector<ui::StoreCard> homeCards(const StoreCatalog& data) {
+    // 各商圈到台大總圖的大約距離（公尺），用來估算送達時間和外送費；不在表上的商圈算 1000 公尺
+    struct AreaDistance {
+        std::string area;
+        int meters;
+    };
+    static const std::vector<AreaDistance> distances = {{"溫州街", 600}, {"公館", 700}, {"118巷", 900}};
+    std::vector<ui::StoreCard> cards;
+    for (const std::string category : {"便當", "麵食", "飲料"}) {
+        const auto stores = data.storesIn(category);
+        if (stores.empty()) {
+            continue;
+        }
+        const common::Store& s = *stores.front();
+        int meters = 1000;
+        for (const auto& d : distances) {
+            if (d.area == s.area) {
+                meters = d.meters;
+            }
+        }
+        const int minutes = 15 + meters / 100;      // 備餐 15 分鐘，再加上每 100 公尺 1 分鐘
+        const int fee = meters <= 700 ? 15 : 25;    // 700 公尺內外送費 15 元，再遠 25 元
+        cards.push_back({icon(s.category), s.name, 0, 0, minutes, fee, meters, ""});
+    }
+    return cards;
+}
+
 void registerMenuFeature(const std::filesystem::path& path) {
     catalog().load(path);
+    ui::setRecommended(homeCards(catalog()));
     ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) { runMenu(io, catalog(), ui::selectedItem()); });
 }
 

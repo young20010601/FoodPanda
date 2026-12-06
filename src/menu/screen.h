@@ -3,8 +3,10 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "menu/menu.h"
+#include "ui/app.h"
 #include "ui/widgets.h"
 
 namespace menu {
@@ -22,6 +24,11 @@ ui::Block renderMenu(const common::Store& store, ui::Hotkeys& keys);
 
 // 開啟菜單：storeName 找得到就顯示那家店的菜單，否則顯示店家列表
 void runMenu(ui::Io& io, const StoreCatalog& data, const std::string& storeName);
+
+// 首頁「為你推薦」的店家卡：便當、麵食、飲料各取編號最小的一家（registerMenuFeature 會放上首頁）。
+// 還沒有評論功能，所以不顯示星等；送達時間、外送費、距離是依商圈估算的。
+// 真正的推薦規則（優惠、地點近）由負責「推薦店家」的模組之後用 ui::setRecommended 換掉。
+std::vector<ui::StoreCard> homeCards(const StoreCatalog& data);
 
 }  // namespace menu
 
