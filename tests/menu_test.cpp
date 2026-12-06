@@ -10,6 +10,7 @@
 
 #include "menu/menu.h"
 #include "menu/screen.h"
+#include "ui/app.h"
 #include "ui/features.h"
 #include "ui/widgets.h"
 
@@ -25,7 +26,10 @@ protected:
         path_ = dir_ / "data" / "stores.txt";
         ui::setLang(ui::Lang::Zh);
     }
-    void TearDown() override { std::filesystem::remove_all(dir_); }
+    void TearDown() override {
+        std::filesystem::remove_all(dir_);
+        ui::setLang(ui::Lang::Zh);  // 有些測試會切到英文，測完切回來，免得影響其他測試
+    }
 
     void writeFile(const std::string& content) {
         std::filesystem::create_directories(path_.parent_path());
@@ -335,6 +339,56 @@ TEST_F(MenuFileTest, EofDoesNotHang) {
     ui::Io io{in, out};
     menu::runMenu(io, catalog, "");
     EXPECT_NE(out.str().find("所有店家"), std::string::npos);
+}
+
+TEST_F(MenuFileTest, HomeCardsUseRealStores) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    const auto cards = menu::homeCards(catalog);
+    ASSERT_EQ(cards.size(), 3u);
+    for (const auto& card : cards) {
+        EXPECT_NE(catalog.findStore(card.name), nullptr) << card.name;  // 點下去一定找得到菜單
+        EXPECT_EQ(card.reviews, 0);                                      // 還沒有評論功能，不放假星等
+        EXPECT_GT(card.minutes, 0);
+        EXPECT_GT(card.distanceM, 0);
+    }
+    EXPECT_EQ(catalog.findStore(cards[0].name)->category, "便當");
+    EXPECT_EQ(catalog.findStore(cards[1].name)->category, "麵食");
+    EXPECT_EQ(catalog.findStore(cards[2].name)->category, "飲料");
+}
+
+TEST_F(MenuFileTest, HomeCardsSkipMissingCategories) {
+    writeFile("#defaults|50\nS|1|麵店|麵食|溫州街\nI|1|101|麻醬麵|60|-1\n");
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    const auto cards = menu::homeCards(catalog);
+    ASSERT_EQ(cards.size(), 1u);
+    EXPECT_EQ(cards[0].name, "麵店");
+    EXPECT_EQ(cards[0].distanceM, 600);
+}
+
+TEST_F(MenuFileTest, HomeShowsRealStoresAndOpensMenu) {
+    menu::registerMenuFeature(path_);
+    ui::Hotkeys keys;
+    bool found = false;
+    for (const auto& line : ui::renderFrontend(keys)) {
+        if (line.find("悟饕池上飯包") != std::string::npos) {
+            found = true;
+            EXPECT_EQ(line.find("椰林雞腿便當"), std::string::npos);
+        }
+    }
+    EXPECT_TRUE(found);
+    ui::Hotkeys keys2;
+    EXPECT_TRUE(contains(ui::renderFrontend(keys2), "尚無評論"));
+    EXPECT_FALSE(contains(ui::renderFrontend(keys2), "0.0"));
+
+    // 入口 → 前台 → 按 16（第一張推薦卡）→ 直接看到菜單，不會出現「找不到」
+    std::istringstream in("1\n16\n0\n0\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runApp(io);
+    EXPECT_NE(out.str().find("池上飯包"), std::string::npos);
+    EXPECT_EQ(out.str().find("找不到"), std::string::npos);
 }
 
 TEST_F(MenuFileTest, FeatureRegisteredFromHome) {
