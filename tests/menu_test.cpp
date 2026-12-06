@@ -391,6 +391,18 @@ TEST_F(MenuFileTest, HomeShowsRealStoresAndOpensMenu) {
     EXPECT_EQ(out.str().find("找不到"), std::string::npos);
 }
 
+TEST_F(MenuFileTest, HomeAdOpensXiaoxixiMenu) {
+    menu::registerMenuFeature(path_);
+    // 入口 → 前台 → 按 33（廣告）→ 直接看到笑嘻嘻的菜單 → 一路返回
+    std::istringstream in("1\n33\n0\n0\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runApp(io);
+    EXPECT_NE(out.str().find("📍 118巷 · 麵食"), std::string::npos);  // 笑嘻嘻菜單的第一行（框線有顏色碼，不能直接找標題）
+    EXPECT_NE(out.str().find("招牌乾麵"), std::string::npos);
+    EXPECT_EQ(out.str().find("找不到"), std::string::npos);
+}
+
 TEST_F(MenuFileTest, FeatureRegisteredFromHome) {
     menu::registerMenuFeature(path_);
     EXPECT_TRUE(ui::isRegistered(ui::Feature::Menu));
