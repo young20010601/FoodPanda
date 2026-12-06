@@ -29,7 +29,7 @@ HomeData demoHome() {
     };
     d.ranking = {{"資工系", 128}, {"電機系", 96}, {"經濟系", 71}};
     d.adTitle = "笑嘻嘻";  // 標題要跟 menu 的店名一樣，點廣告才會直接開那家店的菜單
-    d.adDetail = "118巷在地麵店・招牌乾麵 $50";
+    d.adDetail = "118巷港式撈麵・牛肉撈麵 $130";
     d.cartCount = 2;
     d.cartTotal = 230;
     d.deliveryMinutes = 12;

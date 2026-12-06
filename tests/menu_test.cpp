@@ -399,7 +399,7 @@ TEST_F(MenuFileTest, HomeAdOpensXiaoxixiMenu) {
     ui::Io io{in, out};
     ui::runApp(io);
     EXPECT_NE(out.str().find("📍 118巷 · 麵食"), std::string::npos);  // 笑嘻嘻菜單的第一行（框線有顏色碼，不能直接找標題）
-    EXPECT_NE(out.str().find("招牌乾麵"), std::string::npos);
+    EXPECT_NE(out.str().find("牛肉撈麵"), std::string::npos);
     EXPECT_EQ(out.str().find("找不到"), std::string::npos);
 }
 
