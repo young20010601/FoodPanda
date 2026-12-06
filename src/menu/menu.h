@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,22 @@ const std::vector<common::Store>& defaultStores();
 // 資料檔第一行會記下建立或同步時的指紋，讀檔時發現不一樣就自動同步預設店家
 std::string defaultsFingerprint();
 
+// 修改菜單的結果
+enum class EditResult {
+    Ok,
+    NoSuchStore,    // 店家編號不存在
+    NoSuchItem,     // 餐點編號不存在
+    BadName,        // 名稱空白、含 '|' 或太長（見 isValidName）
+    BadPrice,       // 價格不是 1～MAX_PRICE
+    BadStock,       // 庫存小於 -1
+    DuplicateName,  // 同一家店已經有同名的餐點
+    Full,           // 這家店的餐點編號用完了（最多 MAX_ITEMS_PER_STORE 道）
+};
+// 給畫面顯示的說明（中英文跟著介面語言）
+std::string editMessage(EditResult result);
+
+constexpr int MAX_ITEMS_PER_STORE = 99;  // 餐點編號是店家編號 × 100 + 序號，序號最多到 99
+
 class StoreCatalog {
 public:
     // 從檔案讀入所有店家和餐點。檔案不存在時用 defaultStores() 建立預設檔案。
@@ -45,16 +62,36 @@ public:
     const common::Store* findStore(int id) const;
     // 某個種類的店家，依編號順序
     std::vector<const common::Store*> storesIn(const std::string& category) const;
+    // 用餐點編號找餐點；找不到回傳 nullptr
+    const common::MenuItem* findItem(int itemId) const;
+
+    // ── 修改菜單（給後台「菜單與庫存」用）──
+    // 成功時立刻存檔，前台下次畫菜單就看得到；失敗時什麼都不改，回傳原因（可以用 editMessage 顯示）。
+    // 改過的店會記成「店家改過」，之後預設店家自動同步時不會被蓋回預設值。
+    // 新增餐點：名稱同一家店裡不能重複；新餐點排在那家店的最後面，編號自動給（店家編號 × 100 + 序號）
+    EditResult addItem(int storeId, const std::string& name, int price, int stock = -1);
+    EditResult renameItem(int itemId, const std::string& name);
+    EditResult setPrice(int itemId, int price);
+    // stock：-1 不限量、0 售完、正數是剩幾份
+    EditResult setStock(int itemId, int stock);
+    EditResult removeItem(int itemId);
+    // 這家店是不是在後台改過（改過的店不會被預設店家自動同步蓋掉）
+    bool isEdited(int storeId) const;
 
 private:
     // 把 defaultStores() 裡第 importedDefaults_ 家以後的店家補進來；回傳補了幾家
     int addNewDefaults();
-    // 把檔案裡已匯入的預設店家（前 importedDefaults_ 家）換成最新的預設資料；回傳換了幾家
+    // 把檔案裡已匯入、而且沒在後台改過的預設店家（前 importedDefaults_ 家）換成最新的預設資料；回傳換了幾家
     int syncDefaults();
+    // 找到餐點所在的店家和位置；找不到回傳 nullptr
+    common::Store* storeOfItem(int itemId, std::size_t& index);
+    // 修改成功後呼叫：記下這家店改過，並存檔
+    EditResult markEdited(int storeId);
 
     std::filesystem::path path_;
     std::vector<common::Store> stores_;
     std::size_t importedDefaults_ = 0;  // 已經匯入過 defaultStores() 的前幾家，存在資料檔第一行
+    std::set<int> edited_;              // 在後台改過的店家編號，存在資料檔的 E 行
 };
 
 }  // namespace menu
