@@ -1,0 +1,36 @@
+#ifndef ADMIN_ORDER_HISTORY_H
+#define ADMIN_ORDER_HISTORY_H
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace admin {
+
+enum class OrderStatus {
+    Pending,
+    Preparing,
+    Delivering,
+    Completed,
+    Cancelled,
+    Refunded,
+};
+
+struct OrderRecord {
+    std::string id;
+    std::string customer;
+    std::string courier;
+    std::string items;
+    std::string orderedAt;
+    OrderStatus status = OrderStatus::Pending;
+    int totalPrice = 0;
+};
+
+// 載入單一店家的歷史訂單；檔案不存在時建立預設範例資料。
+bool loadOrders(const std::filesystem::path& path, std::vector<OrderRecord>& orders, std::string& error);
+
+void registerOrderHistoryFeature();
+
+}  // namespace admin
+
+#endif
