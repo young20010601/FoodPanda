@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <istream>
 #include <ostream>
+#include <thread>
 #include <utility>
 
 #include "common/input.h"
@@ -230,7 +232,48 @@ void waitEnter(Io& io) {
 
 std::string Hotkeys::add(Action action) {
     actions_.push_back(std::move(action));
-    return paint(std::to_string(actions_.size()), color::KEY);
+    const int number = static_cast<int>(actions_.size());
+    // 兩種顏色都只是包住同樣的數字，顏色碼不佔寬度，所以按下時排版不會位移
+    return paint(std::to_string(number), isPressed(number) ? color::KEY_PRESSED : color::KEY);
+}
+
+std::string pressedStyle(const std::string& text) {
+    const std::string base = color::BASE;
+    std::string result = color::PRESSED_BASE;
+    std::size_t start = 0;
+    for (auto pos = text.find(base); pos != std::string::npos; pos = text.find(base, start)) {
+        result.append(text, start, pos - start);
+        result += color::PRESSED_BASE;
+        start = pos + base.size();
+    }
+    result.append(text, start, std::string::npos);
+    return result + color::BASE;
+}
+
+Block card(Hotkeys& keys, Action action, const Block& content, std::size_t width, const char* borderColor,
+           const std::string& title) {
+    // 先看下一個號碼是不是被按下的那個，再登記
+    const bool pressed = keys.isPressed(keys.nextNumber());
+    const std::string number = keys.add(std::move(action)) + " ";
+    Block lines = content;
+    std::string label = title;
+    if (!title.empty()) {
+        label = number + title;
+    } else {
+        const auto first = std::find_if(lines.begin(), lines.end(), [](const std::string& s) { return !s.empty(); });
+        if (first != lines.end()) {
+            *first = number + *first;
+        } else {
+            lines.insert(lines.begin(), number);
+        }
+    }
+    Block result = box(lines, width, pressed ? color::KEY : borderColor, label);
+    if (pressed) {
+        for (auto& line : result) {
+            line = pressedStyle(line);
+        }
+    }
+    return result;
 }
 
 bool Hotkeys::press(Io& io, int number) const {
@@ -241,19 +284,33 @@ bool Hotkeys::press(Io& io, int number) const {
     return true;
 }
 
+namespace {
+
+std::chrono::milliseconds currentPressDelay{150};
+
+// 清畫面後印出整個畫面和底部說明列
+void drawScreen(Io& io, const Block& screen) {
+    clearScreen(io.out);
+    for (const auto& line : screen) {
+        io.out << line << "\x1b[K\n";  // \x1b[K：把這行剩下的部分也塗成白底
+    }
+    io.out << '\n'
+           << paint("0", color::KEY) << ' ' << t("返回／離開", "Back / Exit") << "   "
+           << paint("L", color::KEY) << ' ' << t("English", "中文") << "   "
+           << paint(t("橘色數字就是按鈕", "Orange numbers are buttons"), color::GRAY) << '\n';
+}
+
+}  // namespace
+
+void setPressDelay(std::chrono::milliseconds delay) { currentPressDelay = delay; }
+
+std::chrono::milliseconds pressDelay() { return currentPressDelay; }
+
 void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render) {
     std::string error;
     while (true) {
         Hotkeys keys;
-        const Block screen = render(keys);
-        clearScreen(io.out);
-        for (const auto& line : screen) {
-            io.out << line << "\x1b[K\n";  // \x1b[K：把這行剩下的部分也塗成白底
-        }
-        io.out << '\n'
-               << paint("0", color::KEY) << ' ' << t("返回／離開", "Back / Exit") << "   "
-               << paint("L", color::KEY) << ' ' << t("English", "中文") << "   "
-               << paint(t("橘色數字就是按鈕", "Orange numbers are buttons"), color::GRAY) << '\n';
+        drawScreen(io, render(keys));
         if (!error.empty()) {
             io.out << paint(error, color::RED) << '\n';
             error.clear();
@@ -272,9 +329,20 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render) {
         if (choice && *choice == 0) {
             return;
         }
-        if (!choice || !keys.press(io, *choice)) {
+        if (!choice || *choice < 1 || *choice > static_cast<int>(keys.size())) {
             error = t("畫面上沒有這個號碼，請再試一次。", "That number isn't on screen, please try again.");
+            continue;
         }
+        // 按下回饋：用新的 Hotkeys 重畫一次，被按的號碼／卡片會呈現按下的樣子，停一下再執行。
+        // 動作一律從第一次畫的 keys 執行，第二次畫只是給人看的
+        Hotkeys pressedKeys;
+        pressedKeys.setPressed(*choice);
+        drawScreen(io, render(pressedKeys));
+        io.out << std::flush;
+        if (currentPressDelay.count() > 0) {
+            std::this_thread::sleep_for(currentPressDelay);
+        }
+        keys.press(io, *choice);
     }
 }
 

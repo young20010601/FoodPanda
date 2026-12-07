@@ -1,6 +1,7 @@
 #ifndef UI_WIDGETS_H
 #define UI_WIDGETS_H
 
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <iosfwd>
@@ -40,6 +41,8 @@ constexpr const char* GRAY = "\x1b[38;5;244m";               // 次要文字
 constexpr const char* LINE = "\x1b[38;5;250m";               // 卡片框線：淡灰
 constexpr const char* DARK_BAR = "\x1b[1;38;5;231;48;5;16m"; // 黑底白字：標題列、主要按鈕
 constexpr const char* NAVY_BAR = "\x1b[1;38;5;231;48;5;24m"; // 深藍底白字：後台標題列
+constexpr const char* KEY_PRESSED = "\x1b[1;38;5;231;48;5;166m";  // 按下的號碼：橘底白字
+constexpr const char* PRESSED_BASE = "\x1b[0;38;5;235;48;5;223m"; // 按下的卡片底色：深灰字、淡橘底
 }  // namespace color
 
 std::string paint(const std::string& text, const char* code);
@@ -84,19 +87,40 @@ void waitEnter(Io& io);
 using Action = std::function<void(Io&)>;
 class Hotkeys {
 public:
-    // 登記一個動作，回傳上了色的號碼，直接放進畫面文字裡
+    // 登記一個動作，回傳上了色的號碼，直接放進畫面文字裡；
+    // 號碼等於 setPressed 設定的號碼時改用 color::KEY_PRESSED（顯示寬度不變）
     std::string add(Action action);
     std::size_t size() const { return actions_.size(); }
     // 執行第 number 個動作（從 1 開始），號碼不存在回傳 false
     bool press(Io& io, int number) const;
+    // 「按下」回饋用：標記哪個號碼正被按下，0 表示沒有
+    void setPressed(int number) { pressed_ = number; }
+    // 下一次 add 會拿到的號碼
+    int nextNumber() const { return static_cast<int>(actions_.size()) + 1; }
+    bool isPressed(int number) const { return pressed_ != 0 && number == pressed_; }
 
 private:
     std::vector<Action> actions_;
+    int pressed_ = 0;
 };
 
+// 把一段文字改成「按下」的淡橘底：裡面的 color::BASE 都換成 color::PRESSED_BASE，
+// 開頭加 PRESSED_BASE、結尾加 BASE（避免底色延伸到後面的區塊）；顯示寬度不變
+std::string pressedStyle(const std::string& text);
+
+// 一張卡片對應一個號碼：登記 action，並把號碼放在跟原本手寫時一樣的位置——
+// 有 title 時放在 title 前面（「號碼 title」），沒有 title 時放在第一個非空白行前面（「號碼 內容」）。
+// 這張卡片被按下時，框線改成 color::KEY、整張卡片底色變淡橘（pressedStyle）
+Block card(Hotkeys& keys, Action action, const Block& content, std::size_t width, const char* borderColor,
+           const std::string& title = "");
+
 // 畫面迴圈：每次呼叫 render 重畫，讀「號碼 + Enter」執行對應動作；
-// 0 返回、L 切換語言（號碼用 color::KEY 標示），輸入結束（EOF）也會返回
+// 0 返回、L 切換語言（號碼用 color::KEY 標示），輸入結束（EOF）也會返回。
+// 輸入有效號碼時，先用 setPressed 重畫一次「按下」的樣子，停 pressDelay() 再執行動作
 void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render);
+// 按下回饋停留的時間，預設 150 毫秒；測試設成 0
+void setPressDelay(std::chrono::milliseconds delay);
+std::chrono::milliseconds pressDelay();
 
 }  // namespace ui
 
