@@ -41,6 +41,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | --- | --- | --- |
 | `app.h` | `runApp(io)` | 程式入口畫面，`main` 呼叫這個就好 |
 | `app.h` | `setHomeData(data)`、`setDashboard(data)` | 換掉首頁／後台的示範資料 |
+| `app.h` | `setHomeAdvertisement(title, detail)` | 只更新首頁廣告版位；標題為店名，兩欄皆空表示沒有廣告 |
 | `app.h` | `setRanking(ranking)` | 只更新首頁的系所排行榜，其他資料不變（ranking 模組使用） |
 | `app.h` | `setRecommended(stores)` | 只更新首頁的「為你推薦」店家卡，其他資料不變（menu 模組使用）；`reviews` 為 0 時卡片顯示「尚無評論」 |
 | `app.h` | `setReminderCounter(counter)` | 首頁 🔔 旁的數字改由 `counter()` 提供，每次畫首頁時呼叫；沒設定時顯示 `HomeData::reminders`（schedule 模組用來顯示已經到時間的預約數） |
