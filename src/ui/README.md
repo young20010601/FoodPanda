@@ -56,6 +56,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `widgets.h` | `Hotkeys::nextNumber()`、`isPressed(n)`、`setPressed(n)` | 判斷下一個號碼是不是正被按下（自己畫按下樣子時用；`setPressed` 由 `runScreen` 呼叫） |
 | `widgets.h` | `setPressDelay(ms)`、`pressDelay()` | 按下回饋停留的時間，預設 150 毫秒；測試設成 0 |
 | `widgets.h` | `setAnimationsEnabled(on)`、`animationsEnabled()` | 所有動畫（頁面轉場、按下回饋）的總開關，預設開；`tests/ui_test.cpp` 一啟動就關掉，所有模組的測試都不會變慢 |
+| `widgets.h` | `setSleeper(fn)` | 動畫要等待時呼叫的函式，預設 `std::this_thread::sleep_for`；測試換成只記錄等待時間的假函式，不用真的等。傳 `nullptr` 恢復預設 |
 | `widgets.h` | `renderTable(headers, rows)` | 中文也能對齊的表格 |
 | `widgets.h` | `readLine(io, prompt)`、`waitEnter(io)` | 顯示提示再讀一行（內部用 `common::readLine`）；按 Enter 繼續 |
 | `widgets.h` | `displayWidth`、`padRight`、`center`、`fit` | 中文／emoji 寬度計算與對齊 |
@@ -70,7 +71,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 下面這些是同一個畫面重畫，**不播**轉場：輸入錯誤、按 `L` 切換語言、按下回饋那次重畫、動作沒有清畫面（例如購物車移除一項後重畫）。
 
 **你的畫面只要用 `runScreen` 就自動有轉場**，不用改程式。轉場只是在每行之間停一下，輸出的文字跟沒動畫時一個位元都不差。
-動畫用 `ui::setAnimationsEnabled(false)` 一次全部關掉（按下回饋也會一起關掉）。測試程式已經在 `tests/ui_test.cpp` 關掉了；要測動畫的測試自己暫時打開再關回去。
+動畫用 `ui::setAnimationsEnabled(false)` 一次全部關掉（按下回饋也會一起關掉）。測試程式已經在 `tests/ui_test.cpp` 關掉了；要測動畫的測試自己暫時打開再關回去，並用 `setSleeper` 換成假的等待函式，測試不會真的等。
 
 ## 按鈕按下回饋
 
