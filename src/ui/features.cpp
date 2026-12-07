@@ -15,6 +15,50 @@ std::map<Feature, Handler>& registry() {
     return handlers;
 }
 
+BackendAuthenticator& backendAuthenticator() {
+    static BackendAuthenticator handler;
+    return handler;
+}
+
+BackendLogoutHandler& backendLogoutHandler() {
+    static BackendLogoutHandler handler;
+    return handler;
+}
+
+bool& backendSessionActive() {
+    static bool active = false;
+    return active;
+}
+
+bool isBackendFeature(Feature feature) {
+    switch (feature) {
+        case Feature::AcceptOrders:
+        case Feature::StoreOrders:
+        case Feature::PrepTime:
+        case Feature::OrderNotes:
+        case Feature::MenuEdit:
+        case Feature::ReplyReviews:
+        case Feature::CustomerChat:
+        case Feature::RefundReview:
+        case Feature::Blacklist:
+        case Feature::Ads:
+        case Feature::FinanceReport:
+        case Feature::UserLog:
+            return true;
+        default:
+            return false;
+    }
+}
+
+void showMissingBackendAuthenticator(Io& io) {
+    clearScreen(io.out);
+    for (const auto& line : box({paint(t("後台登入功能尚未設定。", "Store login is not configured."), color::RED)},
+                                48, color::LINE)) {
+        io.out << line << '\n';
+    }
+    readLine(io, t("按 Enter 返回 > ", "Press Enter to go back > "));
+}
+
 }  // namespace
 
 FeatureName featureName(Feature feature) {
@@ -63,8 +107,55 @@ void registerFeature(Feature feature, Handler handler) {
 
 bool isRegistered(Feature feature) { return registry().contains(feature); }
 
+void setBackendAccessHandlers(BackendAuthenticator authenticate, BackendLogoutHandler logout) {
+    backendAuthenticator() = std::move(authenticate);
+    backendLogoutHandler() = std::move(logout);
+}
+
+void runWithBackendAccess(Io& io, Handler handler) {
+    const bool ownsSession = !backendSessionActive();
+    if (ownsSession) {
+        if (!backendAuthenticator()) {
+            showMissingBackendAuthenticator(io);
+            return;
+        }
+        if (!backendAuthenticator()(io)) {
+            return;
+        }
+        backendSessionActive() = true;
+    }
+
+    handler(io);
+
+    if (ownsSession) {
+        backendSessionActive() = false;
+        if (backendLogoutHandler()) {
+            backendLogoutHandler()();
+        }
+    }
+}
+
 void openFeature(Io& io, Feature feature, const std::string& item) {
     currentItem = item;
+    if (isBackendFeature(feature)) {
+        runWithBackendAccess(io, [feature, item](Io& authorizedIo) {
+            const auto it = registry().find(feature);
+            if (it != registry().end()) {
+                it->second(authorizedIo);
+                return;
+            }
+            const FeatureName name = featureName(feature);
+            clearScreen(authorizedIo.out);
+            const std::string title = t(name.zh, name.en) + (item.empty() ? "" : "：" + item);
+            for (const auto& line :
+                 box({"", paint(t("這個功能還沒開放，敬請期待！", "This feature is coming soon."), color::YELLOW), ""},
+                     48, color::LINE, title)) {
+                authorizedIo.out << line << '\n';
+            }
+            readLine(authorizedIo, t("按 Enter 返回 > ", "Press Enter to go back > "));
+        });
+        return;
+    }
     const auto it = registry().find(feature);
     if (it != registry().end()) {
         it->second(io);

@@ -70,6 +70,11 @@ StoreDashboard& dashboard() {
     return data;
 }
 
+std::string& backendStoreName() {
+    static std::string name;
+    return name;
+}
+
 // 12340 → "$12,340"
 std::string money(int amount) {
     std::string digits = std::to_string(amount < 0 ? -amount : amount);
@@ -293,6 +298,8 @@ void setHomeData(const HomeData& data) { home() = data; }
 
 void setDashboard(const StoreDashboard& data) { dashboard() = data; }
 
+void setBackendStoreName(const std::string& name) { backendStoreName() = name; }
+
 void setRanking(const std::vector<RankEntry>& ranking) { home().ranking = ranking; }
 
 void setRecommended(const std::vector<StoreCard>& stores) { home().recommended = stores; }
@@ -314,7 +321,8 @@ Block renderFrontend(Hotkeys& keys) {
 
 Block renderBackend(Hotkeys& keys) {
     const StoreDashboard& d = dashboard();
-    Block screen = {titleBar("🏪 " + t("台大點餐｜店家後台", "NTU Eats | Store admin"), d.storeName, color::NAVY_BAR), ""};
+    const std::string storeName = backendStoreName().empty() ? d.storeName : backendStoreName();
+    Block screen = {titleBar("🏪 " + t("台大點餐｜店家後台", "NTU Eats | Store admin"), storeName, color::NAVY_BAR), ""};
     screen = append(screen, beside({
                                 statCard(keys, Feature::FinanceReport, "💵 " + t("今日營收", "Revenue"),
                                          money(d.todayRevenue), t("財務報表 →", "Finance →")),
@@ -347,7 +355,9 @@ Block renderBackend(Hotkeys& keys) {
 
 void runFrontend(Io& io) { runScreen(io, renderFrontend); }
 
-void runBackend(Io& io) { runScreen(io, renderBackend); }
+void runBackend(Io& io) {
+    runWithBackendAccess(io, [](Io& backendIo) { runScreen(backendIo, renderBackend); });
+}
 
 void runApp(Io& io) {
     runScreen(io, [](Hotkeys& keys) {

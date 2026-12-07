@@ -14,6 +14,7 @@
 
 | 時間（台灣） | 模組／項目 | 簡短摘要 | 合併者（GitHub） | PR／commit |
 | --- | --- | --- | --- | --- |
+| 2026-12-07 14:40 | store_account／店家後台帳號 | 新增店家帳號建立、登入、登出，後台入口及所有後台功能都須登入；帳號存於 data/store_accounts.txt，密碼以 account 模組既有 salt 與雜湊保存。尚未完成：忘記密碼與隱藏密碼輸入；後台報表、訂單等仍是示範資料，尚未依登入店家隔離。 | seanwuuuu | [5f47bb2](https://github.com/young20010601/FoodPanda/commit/5f47bb2432d232149f920d187418e08ac86cd493) |
 | 2026-12-07 04:07 | menu／後台修改菜單函式 | menu 新增 addItem、renameItem、setPrice、setStock、removeItem、findItem、editMessage，改完立刻存檔，前台共用 menu::catalog()，下次畫菜單就看得到；改過的店在資料檔記 E 行，預設店家自動同步時不會被蓋回預設值；新增 6 個測試。尚未完成：後台「菜單與庫存」畫面（由後台組員串接）、新增／刪除店家與改店名的函式。 | joy234jy | [#13](https://github.com/young20010601/FoodPanda/pull/13) |
 | 2026-12-07 03:46 | schedule、ui／預約訂餐 | 新增前台「⏰ 預約訂餐」：登入後選種類、店家、餐點與份數、日期（7 天內）、時間（至少 30 分鐘後），存在 data/schedules.txt，可查看、取消；預約只存店家與餐點編號，顯示時查最新菜單；ui 新增 setReminderCounter，首頁 🔔 改顯示目前登入者已到時間的預約數（取代示範數字）；新增 20 個測試。尚未完成：時間到只提醒、不會自動下單（購物車與下單尚未完成），也不會通知店家後台。 | joy234jy | [#12](https://github.com/young20010601/FoodPanda/pull/12) |
 | 2026-12-07 03:22 | menu／預設店家自動同步 | 資料檔第一行記錄預設店家表的指紋，改了 default_stores.cpp（價格、餐點、店名、新增餐點）後啟動會自動同步已匯入的預設店家，組員 pull 後不用再刪 data/stores.txt；舊檔案（沒有指紋）會同步一次；刪掉的店不補回、自己新增的店不動；新增 6 個測試。尚未完成：後台菜單編輯還沒做，做好時要替店家改過的店加標記，避免被同步蓋掉。 | joy234jy | [#11](https://github.com/young20010601/FoodPanda/pull/11) |
@@ -45,6 +46,7 @@
 │   ├── menu/            店家與菜單（台大周邊 50 家餐廳）
 │   ├── ranking/         系所排行榜（依各系累計訂單數即時排名）
 │   ├── schedule/        預約訂餐（選好餐點和取餐時間，時間到首頁 🔔 提醒）
+│   ├── store_account/   店家後台帳號與登入
 │   ├── ui/              前台首頁、後台儀表板與共用畫面元件
 │   ├── order_history/   店家後台訂單歷史紀錄
 │   └── （模組資料夾）    一個模組一個資料夾，例如 cart/、menu/
