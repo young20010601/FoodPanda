@@ -14,6 +14,7 @@
 
 | 時間（台灣） | 模組／項目 | 簡短摘要 | 合併者（GitHub） | PR／commit |
 | --- | --- | --- | --- | --- |
+| 2026-12-07 22:08 | cart／購物車與優惠試算 | 新增顧客購物車、庫存數量檢查及單一優惠最低實付試算（百分比折扣、買 X 送 Y、逐店滿額免運）；結帳目前僅試算，購物車與棄單券未持久化，實際送單、付款及優惠管理尚未串接。 | mattmope | [29cd0fb](https://github.com/young20010601/FoodPanda/commit/29cd0fb378ce412f1e68b140930b1f7ac157bf49) |
 | 2026-12-07 21:51 | docs／AGENTS.md 規則 | AGENTS.md「Git 與 GitHub」新增規則：每次 git pull 或 merge origin/main 後，如果 AGENTS.md 有變動，AI 要先重新讀一次再繼續工作，避免照舊規則做事。只改文件，沒有改程式。 | joy234jy | [#20](https://github.com/young20010601/FoodPanda/pull/20) |
 | 2026-12-07 21:12 | docs／AGENTS.md 規則 | AGENTS.md「協作」新增規則：AI 開始任何工作前，一定要先讀根目錄 README.md「目前進度」和各模組資料夾的 README.md，了解已經有的功能，有現成函式就直接用，不要重複實作（附 account、menu、pickup 的常用入口）。只改文件，沒有改程式。 | joy234jy | [#19](https://github.com/young20010601/FoodPanda/pull/19) |
 | 2026-12-07 20:55 | pickup、schedule／取餐提醒 | 新增前台 🔔「取餐提醒」：列出到時間的預約和最近的取餐通知，看過就標成已讀；🔔 數字改由 pickup 計算（未讀通知 + 到時間的預約），從 schedule 搬過來；提供 pickup::notify 給之後的下單、接單功能送取餐通知，存在 data/pickups.txt；新增 11 個測試。尚未完成：下單、接單還沒做，目前沒有功能會實際送出取餐通知。 | joy234jy | [#18](https://github.com/young20010601/FoodPanda/pull/18) |
