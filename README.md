@@ -14,6 +14,7 @@
 
 | 時間（台灣） | 模組／項目 | 簡短摘要 | 合併者（GitHub） | PR／commit |
 | --- | --- | --- | --- | --- |
+| 2026-12-08 01:18 | account／學號判斷系所 | 註冊不用再選系所，改由學號第 4～6 碼（台大學系代碼前 3 碼，例如 B10611018 的 611 是生機系）自動判斷並顯示；學系清單每系附代碼並補上醫工系（共 55 系）；修正法律系學號（代碼 A01 有字母）無法註冊；新增 departmentOf 與測試。尚未完成：院學士、校學士、學位學程與研究所學號查不到學系，目前無法註冊；之前已註冊的帳號系所維持原本手動選的。 | joy234jy | [#24](https://github.com/young20010601/FoodPanda/pull/24) |
 | 2026-12-08 00:32 | ui／按鈕按下回饋 | 在 runScreen 畫面輸入有效號碼後，先重畫一次讓被按的號碼變橘底白字、整張卡片變淡橘底，停約 150 毫秒再執行動作；無效號碼、0、L 不播。新增 `card()` 元件與 `pressedStyle()`，前台／後台／入口的卡片都改用它，沒按下時畫面與原本逐字相同；新增 8 個測試。尚未完成：account、store_account 登入入口、cart 結帳明細、schedule 預約步驟是各模組自己寫的迴圈，還沒有按下效果（清單見 src/ui/README.md）。 | wangsteven-B15611010 | [#22](https://github.com/young20010601/FoodPanda/pull/22) |
 | 2026-12-07 22:08 | cart／購物車與優惠試算 | 新增顧客購物車、庫存數量檢查及單一優惠最低實付試算（百分比折扣、買 X 送 Y、逐店滿額免運）；結帳目前僅試算，購物車與棄單券未持久化，實際送單、付款及優惠管理尚未串接。 | mattmope | [29cd0fb](https://github.com/young20010601/FoodPanda/commit/29cd0fb378ce412f1e68b140930b1f7ac157bf49) |
 | 2026-12-07 21:51 | docs／AGENTS.md 規則 | AGENTS.md「Git 與 GitHub」新增規則：每次 git pull 或 merge origin/main 後，如果 AGENTS.md 有變動，AI 要先重新讀一次再繼續工作，避免照舊規則做事。只改文件，沒有改程式。 | joy234jy | [#20](https://github.com/young20010601/FoodPanda/pull/20) |
