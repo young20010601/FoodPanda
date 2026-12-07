@@ -116,11 +116,19 @@ Block card(Hotkeys& keys, Action action, const Block& content, std::size_t width
 
 // 畫面迴圈：每次呼叫 render 重畫，讀「號碼 + Enter」執行對應動作；
 // 0 返回、L 切換語言（號碼用 color::KEY 標示），輸入結束（EOF）也會返回。
+// 換到新畫面時（剛進來、或從別的畫面回來）一行一行由上往下輸出（頁面轉場）；
 // 輸入有效號碼時，先用 setPressed 重畫一次「按下」的樣子，停 pressDelay() 再執行動作
 void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render);
 // 按下回饋停留的時間，預設 150 毫秒；測試設成 0
 void setPressDelay(std::chrono::milliseconds delay);
 std::chrono::milliseconds pressDelay();
+// 所有動畫（頁面轉場、按下回饋）的總開關，預設開；測試程式啟動時關掉
+void setAnimationsEnabled(bool enabled);
+bool animationsEnabled();
+// 動畫要等待時呼叫的函式，預設是 std::this_thread::sleep_for；
+// 測試可以換成只記錄等待時間的假函式，不用真的等。傳空的函式（nullptr）恢復預設
+using Sleeper = std::function<void(std::chrono::microseconds)>;
+void setSleeper(Sleeper sleeper);
 
 }  // namespace ui
 
