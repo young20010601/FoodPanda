@@ -55,9 +55,22 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `widgets.h` | `pressedStyle(text)` | 把一段文字改成按下時的淡橘底（一個框裡有好幾個按鈕、只想反白其中一段時用） |
 | `widgets.h` | `Hotkeys::nextNumber()`、`isPressed(n)`、`setPressed(n)` | 判斷下一個號碼是不是正被按下（自己畫按下樣子時用；`setPressed` 由 `runScreen` 呼叫） |
 | `widgets.h` | `setPressDelay(ms)`、`pressDelay()` | 按下回饋停留的時間，預設 150 毫秒；測試設成 0 |
+| `widgets.h` | `setAnimationsEnabled(on)`、`animationsEnabled()` | 所有動畫（頁面轉場、按下回饋）的總開關，預設開；`tests/ui_test.cpp` 一啟動就關掉，所有模組的測試都不會變慢 |
 | `widgets.h` | `renderTable(headers, rows)` | 中文也能對齊的表格 |
 | `widgets.h` | `readLine(io, prompt)`、`waitEnter(io)` | 顯示提示再讀一行（內部用 `common::readLine`）；按 Enter 繼續 |
 | `widgets.h` | `displayWidth`、`padRight`、`center`、`fit` | 中文／emoji 寬度計算與對齊 |
+
+## 頁面轉場
+
+`runScreen` **換到新畫面**時，畫面會一行一行由上往下出現（每行約 8 毫秒，整頁最多 200 毫秒）。「新畫面」是指：
+
+- 剛進入這個 `runScreen`（例如從首頁點進你的功能）
+- 按了某個號碼、動作裡**清過畫面**（打開別的畫面、`clearScreen`），回來時重畫
+
+下面這些是同一個畫面重畫，**不播**轉場：輸入錯誤、按 `L` 切換語言、按下回饋那次重畫、動作沒有清畫面（例如購物車移除一項後重畫）。
+
+**你的畫面只要用 `runScreen` 就自動有轉場**，不用改程式。轉場只是在每行之間停一下，輸出的文字跟沒動畫時一個位元都不差。
+動畫用 `ui::setAnimationsEnabled(false)` 一次全部關掉（按下回饋也會一起關掉）。測試程式已經在 `tests/ui_test.cpp` 關掉了；要測動畫的測試自己暫時打開再關回去。
 
 ## 按鈕按下回饋
 
@@ -76,7 +89,7 @@ ui::card(keys, action, {"2 則未讀"}, 33, ui::color::LINE, "📩 顧客訊息"
 
 注意：按下時 `render` 會被**多呼叫一次**（只拿來顯示，動作還是用第一次畫的）。`render` 裡不要做有副作用的事；如果在 `render` 裡清除一次性的提示訊息（目前 account 的 `renderAccount`、schedule 的 `renderSchedule` 會這樣做），按下那一瞬間提示會先消失、下面的內容往上移幾行，不影響功能。
 
-### 目前沒有用 runScreen、不會有按下效果的組員畫面
+### 目前沒有用 runScreen、不會有按下效果和頁面轉場的組員畫面
 
 這些畫面自己寫迴圈讀號碼，要有效果得改成 `runScreen`（由各模組負責人決定，ui 沒有動它們）：
 
