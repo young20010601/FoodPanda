@@ -1,3 +1,4 @@
+#include <chrono>
 #include <set>
 #include <sstream>
 #include <string>
@@ -362,4 +363,158 @@ TEST(AppTest, NavigatesAndExitsOnEof) {
     ui::Io io{in, out};
     ui::runApp(io);
     EXPECT_NE(out.str().find("OPEN 椰林雞腿便當"), std::string::npos);
+}
+
+// ── 按下回饋 ──
+
+namespace {
+
+// 整個測試程式（包含組員模組的測試）都不要真的停 150 毫秒
+const bool noPressDelay = [] {
+    ui::setPressDelay(std::chrono::milliseconds{0});
+    return true;
+}();
+
+bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+std::vector<std::size_t> lineWidths(const ui::Block& screen) {
+    std::vector<std::size_t> widths;
+    for (const auto& line : screen) {
+        widths.push_back(ui::displayWidth(line));
+    }
+    return widths;
+}
+
+}  // namespace
+
+TEST(PressFeedbackTest, DelayCanBeChanged) {
+    EXPECT_TRUE(noPressDelay);
+    ui::setPressDelay(std::chrono::milliseconds{150});
+    EXPECT_EQ(ui::pressDelay(), std::chrono::milliseconds{150});
+    ui::setPressDelay(std::chrono::milliseconds{0});
+    EXPECT_EQ(ui::pressDelay(), std::chrono::milliseconds{0});
+}
+
+TEST(PressFeedbackTest, HotkeysMarksOnlyPressedNumberWithSameWidth) {
+    ui::Hotkeys keys;
+    keys.setPressed(2);
+    EXPECT_EQ(keys.nextNumber(), 1);
+    const std::string first = keys.add([](ui::Io&) {});
+    EXPECT_EQ(keys.nextNumber(), 2);
+    const std::string second = keys.add([](ui::Io&) {});
+    EXPECT_FALSE(keys.isPressed(1));
+    EXPECT_TRUE(keys.isPressed(2));
+    EXPECT_FALSE(contains(first, ui::color::KEY_PRESSED));
+    EXPECT_TRUE(contains(second, ui::color::KEY_PRESSED));
+    EXPECT_EQ(ui::displayWidth(first), 1u);
+    EXPECT_EQ(ui::displayWidth(second), 1u);
+    ui::Hotkeys none;
+    EXPECT_FALSE(none.isPressed(0));
+}
+
+TEST(PressFeedbackTest, ShowsPressedNumberBeforeRunningAction) {
+    std::istringstream in("1\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    std::string seenByAction;
+    ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        return ui::Block{keys.add([&](ui::Io&) { seenByAction = out.str(); }) + " 按我"};
+    });
+    // 動作執行的那一刻，畫面上已經畫過按下的號碼
+    EXPECT_TRUE(contains(seenByAction, ui::color::KEY_PRESSED));
+}
+
+TEST(PressFeedbackTest, PressingCardTintsWholeCard) {
+    std::istringstream in("1\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    std::string seenByAction;
+    ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        return ui::card(keys, [&](ui::Io&) { seenByAction = out.str(); }, {"", "🙋 卡片"}, 20, ui::color::LINE);
+    });
+    EXPECT_TRUE(contains(seenByAction, ui::color::PRESSED_BASE));
+}
+
+TEST(PressFeedbackTest, NoFeedbackForInvalidZeroOrL) {
+    for (const std::string input : {"9\n0\n", "abc\n0\n", "\n0\n", "-1\n0\n", "0\n", "L\nL\n0\n"}) {
+        std::istringstream in(input);
+        std::ostringstream out;
+        ui::Io io{in, out};
+        int pressed = 0;
+        ui::runScreen(io, [&](ui::Hotkeys& keys) {
+            return ui::card(keys, [&](ui::Io&) { ++pressed; }, {"一"}, 20, ui::color::LINE);
+        });
+        EXPECT_EQ(pressed, 0) << input;
+        EXPECT_FALSE(contains(out.str(), ui::color::KEY_PRESSED)) << input;
+        EXPECT_FALSE(contains(out.str(), ui::color::PRESSED_BASE)) << input;
+    }
+    ui::setLang(ui::Lang::Zh);
+}
+
+TEST(PressFeedbackTest, CardPutsNumberWhereItWasAndKeepsWidth) {
+    ui::Hotkeys keys;
+    const ui::Block titled = ui::card(keys, [](ui::Io&) {}, {"內容"}, 20, ui::color::LINE, "標題");
+    EXPECT_TRUE(contains(titled[0], ui::paint("1", ui::color::KEY) + " 標題"));
+    const ui::Block plain = ui::card(keys, [](ui::Io&) {}, {"", "第一行"}, 20, ui::color::LINE);
+    EXPECT_TRUE(contains(plain[2], ui::paint("2", ui::color::KEY) + " 第一行"));
+
+    ui::Hotkeys pressedKeys;
+    pressedKeys.setPressed(1);
+    const ui::Block pressed = ui::card(pressedKeys, [](ui::Io&) {}, {"內容"}, 20, ui::color::LINE, "標題");
+    EXPECT_EQ(lineWidths(pressed), lineWidths(titled));
+    for (const auto& line : pressed) {
+        EXPECT_EQ(line.rfind(ui::color::PRESSED_BASE, 0), 0u) << line;  // 行首就是淡橘底
+        EXPECT_TRUE(line.ends_with(ui::color::BASE)) << line;            // 結尾回到白底，不會延伸到旁邊
+    }
+}
+
+TEST(PressFeedbackTest, PressedScreensKeepLayout) {
+    for (const auto lang : {ui::Lang::Zh, ui::Lang::En}) {
+        ui::setLang(lang);
+        for (const auto render : {ui::renderFrontend, ui::renderBackend}) {
+            ui::Hotkeys keys;
+            const ui::Block normal = render(keys);
+            for (const auto& line : normal) {
+                EXPECT_LE(ui::displayWidth(line), 92u) << line;
+                EXPECT_FALSE(contains(line, ui::color::KEY_PRESSED)) << line;
+                EXPECT_FALSE(contains(line, ui::color::PRESSED_BASE)) << line;
+            }
+            // 按下任何一個號碼，每一行的寬度都跟沒按時一樣，畫面不會位移
+            for (int n = 1; n <= static_cast<int>(keys.size()); ++n) {
+                ui::Hotkeys pressedKeys;
+                pressedKeys.setPressed(n);
+                const ui::Block pressed = render(pressedKeys);
+                EXPECT_EQ(lineWidths(pressed), lineWidths(normal)) << n;
+                std::string all;
+                for (const auto& line : pressed) {
+                    all += line;
+                }
+                EXPECT_TRUE(contains(all, ui::color::KEY_PRESSED)) << n;
+            }
+        }
+    }
+    ui::setLang(ui::Lang::Zh);
+}
+
+TEST(PressFeedbackTest, StoreCardTurnsPaleOrangeWhenPressed) {
+    ui::setRecommended({{"🍱", "椰林雞腿便當", 48, 320, 15, 10, 350, "滿 $150 折 $20"}});
+    // 找出店家卡的號碼：按下它時畫面要出現 PRESSED_BASE
+    ui::Hotkeys keys;
+    const ui::Block screen = ui::renderFrontend(keys);
+    int cardNumber = 0;
+    for (const auto& line : screen) {
+        if (contains(line, "椰林雞腿便當") && contains(line, ui::color::KEY)) {
+            const auto pos = line.find(ui::color::KEY) + std::string(ui::color::KEY).size();
+            cardNumber = std::stoi(line.substr(pos));
+            break;
+        }
+    }
+    ASSERT_GT(cardNumber, 0);
+    ui::Hotkeys pressedKeys;
+    pressedKeys.setPressed(cardNumber);
+    std::string all;
+    for (const auto& line : ui::renderFrontend(pressedKeys)) {
+        all += line;
+    }
+    EXPECT_TRUE(contains(all, ui::color::PRESSED_BASE));
 }
