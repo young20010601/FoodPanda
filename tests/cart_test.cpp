@@ -1,6 +1,7 @@
 #include "cart/cart.h"
 
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -202,7 +203,7 @@ TEST(CartScreenTest, MenuSelectionAddsItemAndCheckoutShowsPriceBreakdown) {
 
     ui::setLang(ui::Lang::Zh);
     menu::registerMenuFeature(dir / "stores.txt");
-    cart::registerCartFeatures();
+    cart::registerCartFeatures(dir / "cart_data.txt");
     account::setCurrentUser({"B12902001", "測試顧客", "資工系"});
 
     ASSERT_FALSE(menu::catalog().stores().empty());
@@ -224,6 +225,125 @@ TEST(CartScreenTest, MenuSelectionAddsItemAndCheckoutShowsPriceBreakdown) {
     EXPECT_NE(checkoutOutput.str().find("原價"), std::string::npos);
     EXPECT_NE(checkoutOutput.str().find("折後應付"), std::string::npos);
     EXPECT_NE(checkoutOutput.str().find("棄單 8 折券已加入可用優惠"), std::string::npos);
+}
+
+TEST(CartScreenTest, PersistsCartChangesPerCustomerAcrossReloads) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_cart_persistence_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            account::logout();
+            std::filesystem::remove_all(path);
+            ui::setLang(ui::Lang::Zh);
+        }
+    } cleanup{dir};
+
+    ui::setLang(ui::Lang::Zh);
+    menu::registerMenuFeature(dir / "stores.txt");
+    const std::filesystem::path cartPath = dir / "cart_data.txt";
+    cart::registerCartFeatures(cartPath);
+    EXPECT_TRUE(std::filesystem::exists(cartPath));
+
+    const common::Store* selectedStore = nullptr;
+    const common::MenuItem* selectedItem = nullptr;
+    for (const common::Store& store : menu::catalog().stores()) {
+        for (const common::MenuItem& item : store.items) {
+            if (item.stock != 0) {
+                selectedStore = &store;
+                selectedItem = &item;
+                break;
+            }
+        }
+        if (selectedItem != nullptr) {
+            break;
+        }
+    }
+    ASSERT_NE(selectedStore, nullptr);
+    ASSERT_NE(selectedItem, nullptr);
+    const std::string selection = selectedStore->name + "｜" + selectedItem->name;
+
+    account::setCurrentUser({"B12902001", "顧客甲", "資工系"});
+    std::istringstream addInput("0\n");
+    std::ostringstream addOutput;
+    ui::Io addIo{addInput, addOutput};
+    ui::openFeature(addIo, ui::Feature::Cart, selection);
+    EXPECT_NE(addOutput.str().find("已加入購物車"), std::string::npos);
+
+    account::setCurrentUser({"B12902002", "顧客乙", "資工系"});
+    std::istringstream otherUserInput("0\n");
+    std::ostringstream otherUserOutput;
+    ui::Io otherUserIo{otherUserInput, otherUserOutput};
+    ui::openFeature(otherUserIo, ui::Feature::Cart);
+    EXPECT_EQ(otherUserOutput.str().find(selectedItem->name), std::string::npos);
+
+    cart::registerCartFeatures(cartPath);
+    account::setCurrentUser({"B12902001", "顧客甲", "資工系"});
+    std::istringstream changeInput("1\n2\n0\n");
+    std::ostringstream changeOutput;
+    ui::Io changeIo{changeInput, changeOutput};
+    ui::openFeature(changeIo, ui::Feature::Cart);
+    EXPECT_NE(changeOutput.str().find("×2"), std::string::npos);
+
+    cart::registerCartFeatures(cartPath);
+    std::istringstream reloadInput("0\n");
+    std::ostringstream reloadOutput;
+    ui::Io reloadIo{reloadInput, reloadOutput};
+    ui::openFeature(reloadIo, ui::Feature::Cart);
+    EXPECT_NE(reloadOutput.str().find("×2"), std::string::npos);
+
+    std::istringstream removeInput("2\n0\n");
+    std::ostringstream removeOutput;
+    ui::Io removeIo{removeInput, removeOutput};
+    ui::openFeature(removeIo, ui::Feature::Cart);
+    EXPECT_NE(removeOutput.str().find("購物車目前是空的"), std::string::npos);
+
+    cart::registerCartFeatures(cartPath);
+    std::istringstream emptyInput("0\n");
+    std::ostringstream emptyOutput;
+    ui::Io emptyIo{emptyInput, emptyOutput};
+    ui::openFeature(emptyIo, ui::Feature::Cart);
+    EXPECT_EQ(emptyOutput.str().find(selectedItem->name), std::string::npos);
+}
+
+TEST(CartScreenTest, SkipsInvalidRowsAndReportsTheLoadWarning) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_cart_invalid_data_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            account::logout();
+            std::filesystem::remove_all(path);
+            ui::setLang(ui::Lang::Zh);
+        }
+    } cleanup{dir};
+
+    ui::setLang(ui::Lang::Zh);
+    menu::registerMenuFeature(dir / "stores.txt");
+    ASSERT_FALSE(menu::catalog().stores().empty());
+    const common::Store& store = menu::catalog().stores().front();
+    ASSERT_FALSE(store.items.empty());
+    const common::MenuItem& item = store.items.front();
+    const std::filesystem::path cartPath = dir / "cart_data.txt";
+    std::filesystem::create_directories(dir);
+    std::ofstream file(cartPath);
+    ASSERT_TRUE(file);
+    file << "CART|1\n"
+         << "I|B12902001|" << store.id << '|' << item.id << "|1\n"
+         << "I|INVALID|1|1|1\n";
+    file.close();
+
+    cart::registerCartFeatures(cartPath);
+    account::setCurrentUser({"B12902001", "測試顧客", "資工系"});
+    std::istringstream input("0\n");
+    std::ostringstream output;
+    ui::Io io{input, output};
+    ui::openFeature(io, ui::Feature::Cart);
+
+    EXPECT_NE(output.str().find(item.name), std::string::npos);
+    EXPECT_NE(output.str().find("無效或已不可購買的餐點，已略過"), std::string::npos);
 }
 
 }  // namespace
