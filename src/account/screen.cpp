@@ -200,10 +200,10 @@ ui::Block renderAccount(ui::Hotkeys& keys, AccountStore& store, Notice& notice) 
         content.push_back(ui::paint(ui::t("學號  ", "ID    "), ui::color::GRAY) + user->studentId);
         content.push_back(ui::paint(ui::t("系所  ", "Dept  "), ui::color::GRAY) + user->department);
         content.push_back("");
-        content.push_back(keys.add([&notice](ui::Io&) {
-            logout();
-            notice = {ui::t("已經登出。", "Logged out."), ui::color::GREEN};
-        }) + " 🚪 " + ui::t("登出", "Log out"));
+        // 前台一定要登入才進得來，所以這裡不放登出按鈕；跟後台一樣，離開前台就自動登出
+        content.push_back(ui::paint(ui::t("回到開始畫面（在首頁按 0）就會自動登出。",
+                                          "Go back to the start screen (0 on home) to log out."),
+                                    ui::color::GRAY));
     } else {
         content.push_back(ui::paint(ui::t("還沒登入", "Not logged in"), ui::color::GRAY));
         content.push_back("");
@@ -222,17 +222,57 @@ void runAccountScreen(ui::Io& io, AccountStore& store) {
     ui::runScreen(io, [&](ui::Hotkeys& keys) { return renderAccount(keys, store, notice); });
 }
 
+bool runLoginGate(ui::Io& io, AccountStore& store) {
+    Notice notice;
+    while (currentUser() == nullptr) {
+        ui::clearScreen(io.out);
+        ui::Block content;
+        if (!notice.text.empty()) {
+            content.push_back(ui::paint(notice.text, notice.color));
+            content.push_back("");
+            notice.text.clear();
+        }
+        content.push_back(ui::t("請先登入學生帳號，才能使用前台點餐。", "Please log in with your student account first."));
+        content.push_back("");
+        content.push_back(ui::paint("1", ui::color::KEY) + " 🔑 " + ui::t("登入", "Log in"));
+        content.push_back(ui::paint("2", ui::color::KEY) + " 📝 " + ui::t("註冊新帳號", "Sign up"));
+        content.push_back(ui::paint("0", ui::color::KEY) + " " + ui::t("返回", "Back"));
+        printBlock(io, ui::box(content, BOX_WIDTH, ui::color::LINE, "👤 " + ui::t("顧客登入", "Customer login")));
+
+        // 輸入結束（EOF）當作返回，避免無限迴圈
+        const auto line = ui::readLine(io, ui::t("輸入號碼後按 Enter > ", "Enter a number > "));
+        if (!line) {
+            return false;
+        }
+        const auto choice = common::parseInt(*line);
+        if (choice && *choice == 0) {
+            return false;
+        }
+        if (choice && *choice == 1) {
+            doLogin(io, store, notice);
+        } else if (choice && *choice == 2) {
+            doRegister(io, store, notice);
+        } else {
+            notice = {ui::t("請輸入 0、1 或 2。", "Please enter 0, 1 or 2."), ui::color::RED};
+        }
+    }
+    return true;
+}
+
 void registerAccountFeature(const std::filesystem::path& path) {
-    ui::registerFeature(ui::Feature::Register, [path](ui::Io& io) {
-        // 第一次開啟才讀檔，之後共用同一份資料
+    // 帳號畫面和前台登入共用同一份資料，第一次用到才讀檔
+    const auto loadedStore = [path]() -> AccountStore& {
         static AccountStore store;
         static bool loaded = false;
         if (!loaded) {
             store.load(path);
             loaded = true;
         }
-        runAccountScreen(io, store);
-    });
+        return store;
+    };
+    ui::registerFeature(ui::Feature::Register, [loadedStore](ui::Io& io) { runAccountScreen(io, loadedStore()); });
+    ui::setFrontendAccessHandlers([loadedStore](ui::Io& io) { return runLoginGate(io, loadedStore()); },
+                                  [] { logout(); });
 }
 
 }  // namespace account

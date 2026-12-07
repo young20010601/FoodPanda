@@ -6,7 +6,7 @@ namespace 是 `account`。
 
 ## 怎麼用
 
-`main` 一開始呼叫一次，就會把帳號畫面接到前台：
+`main` 一開始呼叫一次，就會把帳號畫面接到前台，並且讓前台一定要先登入（選「我是顧客」後先登入，離開前台自動登出）：
 
 ```cpp
 #include "account/screen.h"
@@ -32,8 +32,9 @@ if (const common::User* user = account::currentUser()) {
 
 | 檔案 | 函式 | 用途 |
 | --- | --- | --- |
-| `screen.h` | `registerAccountFeature(path = DEFAULT_PATH)` | 把帳號畫面接到介面上 |
+| `screen.h` | `registerAccountFeature(path = DEFAULT_PATH)` | 把帳號畫面接到介面上，並設定前台登入 |
 | `screen.h` | `runAccountScreen(io, store)` | 直接開啟帳號畫面（測試用） |
+| `screen.h` | `runLoginGate(io, store)` | 前台登入畫面；`registerAccountFeature` 會用 `ui::setFrontendAccessHandlers` 接到「我是顧客」 |
 | `account.h` | `currentUser()` | 目前登入的使用者，沒登入回傳 `nullptr` |
 | `account.h` | `setCurrentUser(user)`、`logout()` | 設定／清除登入狀態 |
 | `account.h` | `AccountStore::load(path)`、`save()` | 讀寫帳號資料檔 |
