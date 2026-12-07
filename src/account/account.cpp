@@ -84,10 +84,19 @@ std::string normalizeStudentId(const std::string& text) {
 }
 
 bool isValidStudentId(const std::string& studentId) {
-    if (studentId.size() != 9 || studentId[0] < 'A' || studentId[0] > 'Z') {
+    const auto isDigit = [](char c) { return c >= '0' && c <= '9'; };
+    const auto isUpper = [](char c) { return c >= 'A' && c <= 'Z'; };
+    if (studentId.size() != 9 || !isUpper(studentId[0])) {
         return false;
     }
-    return std::all_of(studentId.begin() + 1, studentId.end(), [](char c) { return c >= '0' && c <= '9'; });
+    // 字母｜入學年 2 位｜學系代碼 3 碼（可有字母，例如法律系 A01）｜流水號 3 位
+    for (std::size_t i = 1; i < 9; ++i) {
+        const bool codePart = i >= 3 && i <= 5;
+        if (!isDigit(studentId[i]) && !(codePart && isUpper(studentId[i]))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool isValidNickname(const std::string& nickname) {
@@ -112,94 +121,96 @@ bool isValidPassword(const std::string& password) {
 }
 
 const std::vector<College>& colleges() {
-    // 註解是學系全名；只列大學部學系，不含研究所與學位學程
+    // 代碼是學號第 4～6 碼（台大學系代碼的前 3 碼，第 4 碼是分組，例如法律系 A011～A013 都是 A01）；
+    // 註解是學系全名。只列大學部學系，不含院學士、學位學程和研究所。
     static const std::vector<College> list = {
         {"文學院",
          {
-             "中文系",  // 中國文學系
-             "外文系",  // 外國語文學系
-             "歷史系",  // 歷史學系
-             "哲學系",  // 哲學系
-             "人類系",  // 人類學系
-             "圖資系",  // 圖書資訊學系
-             "日文系",  // 日本語文學系
-             "戲劇系",  // 戲劇學系
+             {"101", "中文系"},  // 中國文學系（含國際學生學士班 1011）
+             {"102", "外文系"},  // 外國語文學系
+             {"103", "歷史系"},  // 歷史學系
+             {"104", "哲學系"},  // 哲學系
+             {"105", "人類系"},  // 人類學系
+             {"106", "圖資系"},  // 圖書資訊學系
+             {"107", "日文系"},  // 日本語文學系
+             {"109", "戲劇系"},  // 戲劇學系
          }},
         {"理學院",
          {
-             "數學系",  // 數學系
-             "物理系",  // 物理學系
-             "化學系",  // 化學系
-             "地質系",  // 地質科學系
-             "心理系",  // 心理學系
-             "地理系",  // 地理環境資源學系
-             "大氣系",  // 大氣科學系
+             {"201", "數學系"},  // 數學系
+             {"202", "物理系"},  // 物理學系
+             {"203", "化學系"},  // 化學系
+             {"204", "地質系"},  // 地質科學系
+             {"207", "心理系"},  // 心理學系
+             {"208", "地理系"},  // 地理環境資源學系
+             {"209", "大氣系"},  // 大氣科學系
          }},
         {"社科院",
          {
-             "政治系",  // 政治學系
-             "經濟系",  // 經濟學系
-             "社會系",  // 社會學系
-             "社工系",  // 社會工作學系
+             {"302", "政治系"},  // 政治學系（含三組 3021～3023）
+             {"303", "經濟系"},  // 經濟學系
+             {"305", "社會系"},  // 社會學系
+             {"310", "社工系"},  // 社會工作學系
          }},
         {"醫學院",
          {
-             "醫學系",  // 醫學系
-             "牙醫系",  // 牙醫學系
-             "藥學系",  // 藥學系
-             "醫技系",  // 醫學檢驗暨生物技術學系
-             "護理系",  // 護理學系
-             "物治系",  // 物理治療學系
-             "職治系",  // 職能治療學系
+             {"401", "醫學系"},  // 醫學系
+             {"402", "牙醫系"},  // 牙醫學系
+             {"403", "藥學系"},  // 藥學系
+             {"404", "醫技系"},  // 醫學檢驗暨生物技術學系
+             {"406", "護理系"},  // 護理學系
+             {"408", "物治系"},  // 物理治療學系（4080、4081）
+             {"409", "職治系"},  // 職能治療學系
          }},
         {"工學院",
          {
-             "土木系",      // 土木工程學系
-             "機械系",      // 機械工程學系
-             "化工系",      // 化學工程學系
-             "工科海洋系",  // 工程科學及海洋工程學系
-             "材料系",      // 材料科學與工程學系
+             {"501", "土木系"},      // 土木工程學系
+             {"502", "機械系"},      // 機械工程學系
+             {"504", "化工系"},      // 化學工程學系
+             {"505", "工科海洋系"},  // 工程科學及海洋工程學系
+             {"507", "材料系"},      // 材料科學與工程學系
+             {"508", "醫工系"},      // 醫學工程學系
          }},
         {"生農學院",
          {
-             "農藝系",  // 農藝學系
-             "生工系",  // 生物環境系統工程學系
-             "農化系",  // 農業化學系
-             "森林系",  // 森林環境暨資源學系
-             "動科系",  // 動物科學技術學系
-             "農經系",  // 農業經濟學系
-             "園藝系",  // 園藝暨景觀學系
-             "獸醫系",  // 獸醫學系
-             "生傳系",  // 生物產業傳播暨發展學系
-             "生機系",  // 生物機電工程學系
-             "昆蟲系",  // 昆蟲學系
-             "植微系",  // 植物病理與微生物學系
+             {"601", "農藝系"},  // 農藝學系
+             {"602", "生工系"},  // 生物環境系統工程學系
+             {"603", "農化系"},  // 農業化學系
+             {"605", "森林系"},  // 森林環境暨資源學系
+             {"606", "動科系"},  // 動物科學技術學系
+             {"607", "農經系"},  // 農業經濟學系
+             {"608", "園藝系"},  // 園藝暨景觀學系
+             {"609", "獸醫系"},  // 獸醫學系
+             {"610", "生傳系"},  // 生物產業傳播暨發展學系
+             {"611", "生機系"},  // 生物機電工程學系
+             {"612", "昆蟲系"},  // 昆蟲學系
+             {"613", "植微系"},  // 植物病理與微生物學系
          }},
         {"管理學院",
          {
-             "工管系",  // 工商管理學系
-             "會計系",  // 會計學系
-             "財金系",  // 財務金融學系
-             "國企系",  // 國際企業學系
-             "資管系",  // 資訊管理學系
+             {"701", "工管系"},  // 工商管理學系（含兩組 7011、7012）
+             {"702", "會計系"},  // 會計學系
+             {"703", "財金系"},  // 財務金融學系
+             {"704", "國企系"},  // 國際企業學系
+             {"705", "資管系"},  // 資訊管理學系
          }},
         {"公衛學院",
          {
-             "公衛系",  // 公共衛生學系
+             {"801", "公衛系"},  // 公共衛生學系
          }},
         {"電資學院",
          {
-             "電機系",  // 電機工程學系
-             "資工系",  // 資訊工程學系
+             {"901", "電機系"},  // 電機工程學系
+             {"902", "資工系"},  // 資訊工程學系
          }},
         {"法律學院",
          {
-             "法律系",  // 法律學系
+             {"A01", "法律系"},  // 法律學系（含三組 A011～A013）
          }},
         {"生科院",
          {
-             "生科系",  // 生命科學系
-             "生技系",  // 生化科技學系
+             {"B01", "生科系"},  // 生命科學系
+             {"B02", "生技系"},  // 生化科技學系
          }},
     };
     return list;
@@ -209,7 +220,9 @@ const std::vector<std::string>& departments() {
     static const std::vector<std::string> list = [] {
         std::vector<std::string> all;
         for (const auto& college : colleges()) {
-            all.insert(all.end(), college.departments.begin(), college.departments.end());
+            for (const auto& d : college.departments) {
+                all.push_back(d.name);
+            }
         }
         return all;
     }();
@@ -219,6 +232,21 @@ const std::vector<std::string>& departments() {
 bool isValidDepartment(const std::string& department) {
     const auto& list = departments();
     return std::find(list.begin(), list.end(), department) != list.end();
+}
+
+std::optional<std::string> departmentOf(const std::string& studentId) {
+    if (!isValidStudentId(studentId)) {
+        return std::nullopt;
+    }
+    const std::string code = studentId.substr(3, 3);
+    for (const auto& college : colleges()) {
+        for (const auto& d : college.departments) {
+            if (d.code == code) {
+                return d.name;
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 std::string hashPassword(const std::string& password, const std::string& salt) {
@@ -301,9 +329,11 @@ RegisterResult AccountStore::registerUser(const common::User& user, const std::s
     if (!isValidNickname(u.nickname)) {
         return RegisterResult::InvalidNickname;
     }
-    if (!isValidDepartment(u.department)) {
+    const auto department = departmentOf(u.studentId);
+    if (!department) {
         return RegisterResult::InvalidDepartment;
     }
+    u.department = *department;
     if (!isValidPassword(password)) {
         return RegisterResult::InvalidPassword;
     }

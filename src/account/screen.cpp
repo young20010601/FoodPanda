@@ -13,9 +13,6 @@ namespace account {
 namespace {
 
 constexpr std::size_t BOX_WIDTH = 60;
-constexpr std::size_t DEPT_PER_ROW = 5;
-constexpr std::size_t DEPT_CELL_WIDTH = 14;  // 兩位數號碼加最長的「工科海洋系」寬 13
-constexpr std::size_t COLLEGE_WIDTH = 10;    // 最長的「生農學院」寬 8
 
 // 給畫面最上方顯示一次的訊息（例如「註冊成功」），顯示後清空
 struct Notice {
@@ -57,25 +54,6 @@ void showTitle(ui::Io& io, const std::string& title) {
     printBlock(io, ui::box({cancelHint()}, BOX_WIDTH, ui::color::LINE, title));
 }
 
-// 依學院分行列出學系，號碼跟 departments() 的順序一樣（從 1 開始）：
-// 文學院    1 中文系      2 外文系      3 歷史系 ...
-ui::Block departmentTable() {
-    ui::Block rows;
-    std::size_t number = 1;
-    for (const auto& college : colleges()) {
-        for (std::size_t i = 0; i < college.departments.size(); i += DEPT_PER_ROW) {
-            // 同一個學院換行時，學院名稱只在第一行顯示
-            std::string row = ui::padRight(i == 0 ? ui::paint(college.name, ui::color::GRAY) : "", COLLEGE_WIDTH);
-            for (std::size_t j = i; j < college.departments.size() && j < i + DEPT_PER_ROW; ++j) {
-                row += ui::padRight(ui::paint(std::to_string(number++), ui::color::KEY) + " " + college.departments[j],
-                                    DEPT_CELL_WIDTH);
-            }
-            rows.push_back(row);
-        }
-    }
-    return rows;
-}
-
 void doLogin(ui::Io& io, AccountStore& store, Notice& notice) {
     showTitle(io, "🔑 " + ui::t("登入", "Log in"));
     const auto id = askUntil(io, ui::t("學號 > ", "Student ID > "), [](const std::string&) { return std::string(); });
@@ -103,8 +81,12 @@ void doRegister(ui::Io& io, AccountStore& store, Notice& notice) {
                              [&store](const std::string& text) {
                                  const std::string normalized = normalizeStudentId(text);
                                  if (!isValidStudentId(normalized)) {
-                                     return ui::t("學號格式是 1 個英文字母加 8 位數字，請再輸入一次。",
-                                                  "A student ID is 1 letter + 8 digits. Please try again.");
+                                     return ui::t("學號格式不對（例如 B12902001），請再輸入一次。",
+                                                  "Invalid student ID (e.g. B12902001). Please try again.");
+                                 }
+                                 if (!departmentOf(normalized)) {
+                                     return ui::t("學號第 4～6 碼的學系代碼查不到台大大學部學系，請確認學號。",
+                                                  "Digits 4-6 don't match an NTU undergraduate department.");
                                  }
                                  if (store.contains(normalized)) {
                                      return ui::t("這個學號已經註冊過了，請直接登入。",
@@ -115,6 +97,10 @@ void doRegister(ui::Io& io, AccountStore& store, Notice& notice) {
     if (!id) {
         return;
     }
+    // 系所從學號推出來，不用另外選
+    const std::string department = *departmentOf(normalizeStudentId(*id));
+    io.out << ui::paint(ui::t("系所：", "Department: "), ui::color::GRAY) << department
+           << ui::paint(ui::t("（依學號判斷）", " (from student ID)"), ui::color::GRAY) << '\n';
 
     const auto nickname = askUntil(io, ui::t("暱稱 > ", "Nickname > "), [](const std::string& text) {
         if (!isValidNickname(text)) {
@@ -126,22 +112,6 @@ void doRegister(ui::Io& io, AccountStore& store, Notice& notice) {
     if (!nickname) {
         return;
     }
-
-    printBlock(io, departmentTable());
-    const auto deptCount = static_cast<int>(departments().size());
-    const auto deptChoice =
-        askUntil(io, ui::t("系所號碼 > ", "Department number > "), [deptCount](const std::string& text) {
-            const auto n = common::parseInt(text);
-            if (!n || *n < 1 || *n > deptCount) {
-                return ui::t("請輸入 1 到 ", "Please enter 1 to ") + std::to_string(deptCount) +
-                       ui::t(" 之間的號碼。", ".");
-            }
-            return std::string();
-        });
-    if (!deptChoice) {
-        return;
-    }
-    const std::string department = departments()[static_cast<std::size_t>(*common::parseInt(*deptChoice) - 1)];
 
     // 標準函式庫沒辦法隱藏輸入的字（需要作業系統 API），所以先提醒使用者
     io.out << ui::paint(ui::t("注意：輸入密碼時字會顯示在畫面上。", "Note: your password will be visible as you type."),

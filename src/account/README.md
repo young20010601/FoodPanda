@@ -41,8 +41,9 @@ if (const common::User* user = account::currentUser()) {
 | `account.h` | `AccountStore::registerUser(user, password)` | 註冊，回傳 `RegisterResult` |
 | `account.h` | `AccountStore::login(studentId, password)` | 學號密碼都對才回傳 `common::User` |
 | `account.h` | `normalizeStudentId`、`isValidStudentId`、`isValidNickname`、`isValidPassword` | 格式檢查 |
-| `account.h` | `colleges()` | 台大各學院與大學部學系（簡稱），註冊畫面依學院分行顯示 |
-| `account.h` | `departments()`、`isValidDepartment` | 所有學系攤平成一份清單（共 54 個，系所排行榜請用同一份名稱） |
+| `account.h` | `colleges()` | 台大各學院與大學部學系（`Department` 有學號代碼 `code` 和簡稱 `name`） |
+| `account.h` | `departments()`、`isValidDepartment` | 所有學系名稱攤平成一份清單（共 55 個，系所排行榜請用同一份名稱） |
+| `account.h` | `departmentOf(studentId)` | 從學號第 4～6 碼查出學系名稱，例如 `"B10611018"` → `"生機系"`；查不到回傳 `nullopt`。註冊時系所就是用這個自動帶入 |
 | `account.h` | `hashPassword(password, salt)`、`makeSalt()` | 密碼雜湊 |
 
 使用者資料結構 `common::User` 在 `src/common/user.h`。

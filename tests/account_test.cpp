@@ -38,7 +38,7 @@ protected:
     std::filesystem::path path_;
 };
 
-const common::User NEW_USER{"B11902099", "小明", "電機系"};
+const common::User NEW_USER{"B11901099", "小明", "電機系"};
 
 }  // namespace
 
@@ -53,6 +53,23 @@ TEST(StudentIdTest, NormalizesAndValidates) {
     EXPECT_FALSE(account::isValidStudentId("B129020011"));  // 多一位
     EXPECT_FALSE(account::isValidStudentId("112902001"));   // 開頭不是字母
     EXPECT_FALSE(account::isValidStudentId("B1290200A"));
+    EXPECT_TRUE(account::isValidStudentId("B12A01001"));   // 法律系代碼有字母
+    EXPECT_FALSE(account::isValidStudentId("B1A902001"));  // 入學年不能有字母
+    EXPECT_FALSE(account::isValidStudentId("B12902A01"));  // 流水號不能有字母
+}
+
+TEST(DepartmentTest, DepartmentOfStudentId) {
+    EXPECT_EQ(account::departmentOf("B10611018"), "生機系");
+    EXPECT_EQ(account::departmentOf("B12902001"), "資工系");
+    EXPECT_EQ(account::departmentOf("B11901099"), "電機系");
+    EXPECT_EQ(account::departmentOf("B12902101"), "資工系");  // 流水號超過 100 也看前 3 碼
+    EXPECT_EQ(account::departmentOf("B12A01001"), "法律系");
+    EXPECT_EQ(account::departmentOf("B12508001"), "醫工系");
+    EXPECT_EQ(account::departmentOf("B12B02001"), "生技系");
+    EXPECT_EQ(account::departmentOf("B1210A001"), std::nullopt);  // 文學院院學士不在清單
+    EXPECT_EQ(account::departmentOf("R13921005"), std::nullopt);  // 研究所
+    EXPECT_EQ(account::departmentOf("b10611018"), std::nullopt);  // 要先 normalizeStudentId
+    EXPECT_EQ(account::departmentOf(""), std::nullopt);
 }
 
 TEST(NicknameTest, Validates) {
@@ -90,13 +107,20 @@ TEST(DepartmentTest, ListIsValid) {
 
 TEST(DepartmentTest, FlatListMatchesColleges) {
     std::vector<std::string> flat;
+    std::set<std::string> codes;
     for (const auto& college : account::colleges()) {
         EXPECT_FALSE(college.name.empty());
         EXPECT_FALSE(college.departments.empty());
-        flat.insert(flat.end(), college.departments.begin(), college.departments.end());
+        for (const auto& d : college.departments) {
+            flat.push_back(d.name);
+            codes.insert(d.code);
+            EXPECT_EQ(d.code.size(), 3u) << d.name;
+            EXPECT_EQ(account::departmentOf("B12" + d.code + "001"), d.name);  // 每一系都查得到
+        }
     }
-    EXPECT_EQ(flat, account::departments());  // 號碼順序要跟畫面上一致
-    EXPECT_EQ(flat.size(), 54u);
+    EXPECT_EQ(flat, account::departments());  // 排行榜同單數時依這個順序
+    EXPECT_EQ(flat.size(), 55u);
+    EXPECT_EQ(codes.size(), flat.size());  // 代碼不可重複
     const std::set<std::string> unique(flat.begin(), flat.end());
     EXPECT_EQ(unique.size(), flat.size());  // 不可重複
     for (const auto& d : flat) {
@@ -140,7 +164,7 @@ TEST_F(AccountFileTest, FileDoesNotContainPlainPassword) {
     const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     EXPECT_EQ(content.find("secret1"), std::string::npos);
     EXPECT_EQ(content.find("demo1234"), std::string::npos);
-    EXPECT_NE(content.find("B11902099|小明|電機系|"), std::string::npos);
+    EXPECT_NE(content.find("B11901099|小明|電機系|"), std::string::npos);
 }
 
 TEST_F(AccountFileTest, RegisterThenReloadAndLogin) {
@@ -148,17 +172,17 @@ TEST_F(AccountFileTest, RegisterThenReloadAndLogin) {
         account::AccountStore store;
         store.load(path_);
         common::User lower = NEW_USER;
-        lower.studentId = " b11902099 ";
+        lower.studentId = " b11901099 ";
         EXPECT_EQ(store.registerUser(lower, "secret1"), account::RegisterResult::Ok);
     }
     account::AccountStore reloaded;
     EXPECT_EQ(reloaded.load(path_), 0);
     EXPECT_EQ(reloaded.size(), 2u);
-    const auto user = reloaded.login("b11902099", "secret1");
+    const auto user = reloaded.login("b11901099", "secret1");
     ASSERT_TRUE(user.has_value());
-    EXPECT_EQ(user->studentId, "B11902099");
+    EXPECT_EQ(user->studentId, "B11901099");
     EXPECT_EQ(user->department, "電機系");
-    EXPECT_FALSE(reloaded.login("B11902099", "secret2").has_value());
+    EXPECT_FALSE(reloaded.login("B11901099", "secret2").has_value());
     EXPECT_FALSE(reloaded.login("B00000000", "secret1").has_value());
 }
 
@@ -175,9 +199,19 @@ TEST_F(AccountFileTest, RegisterRejectsInvalidData) {
     u.nickname = "";
     EXPECT_EQ(store.registerUser(u, "secret1"), account::RegisterResult::InvalidNickname);
     u = NEW_USER;
-    u.department = "不存在系";
+    u.studentId = "B1210A001";  // 格式對，但學系代碼不在清單
     EXPECT_EQ(store.registerUser(u, "secret1"), account::RegisterResult::InvalidDepartment);
     EXPECT_EQ(store.size(), 1u);  // 都沒有建立
+}
+
+TEST_F(AccountFileTest, RegisterUsesDepartmentFromStudentId) {
+    account::AccountStore store;
+    store.load(path_);
+    common::User u = NEW_USER;
+    u.studentId = "B10611018";
+    u.department = "資工系";  // 傳錯也沒關係，以學號為準
+    ASSERT_EQ(store.registerUser(u, "secret1"), account::RegisterResult::Ok);
+    EXPECT_EQ(store.login("B10611018", "secret1")->department, "生機系");
 }
 
 TEST_F(AccountFileTest, RegisterWithoutFileFails) {
@@ -189,17 +223,17 @@ TEST_F(AccountFileTest, RegisterWithoutFileFails) {
 TEST_F(AccountFileTest, SkipsBrokenLines) {
     const std::string salt = "0123456789abcdef";
     const std::string hash = account::hashPassword("secret1", salt);
-    writeFile("B11902099|小明|電機系|" + salt + "|" + hash + "\r\n" +  // Windows 換行也要能讀
+    writeFile("B11901099|小明|電機系|" + salt + "|" + hash + "\r\n" +  // Windows 換行也要能讀
               "\n" +                                                 // 空行不算錯
               "壞掉的一行\n" +
               "B11902098|少欄位|電機系|" + salt + "\n" +
               "BAD|阿華|電機系|" + salt + "|" + hash + "\n" +
               "B11902097|阿華|電機系|nothex|" + hash + "\n" +
-              "B11902099|重複|電機系|" + salt + "|" + hash + "\n");
+              "B11901099|重複|電機系|" + salt + "|" + hash + "\n");
     account::AccountStore store;
     EXPECT_EQ(store.load(path_), 5);
     EXPECT_EQ(store.size(), 1u);
-    EXPECT_TRUE(store.login("B11902099", "secret1").has_value());
+    EXPECT_TRUE(store.login("B11901099", "secret1").has_value());
 }
 
 TEST_F(AccountFileTest, EmptyFileStaysEmpty) {
@@ -222,20 +256,16 @@ TEST(CurrentUserTest, LoginAndLogout) {
 TEST_F(AccountFileTest, ScreenRegisterWithRetries) {
     account::AccountStore store;
     store.load(path_);
-    // 電機系在清單裡的號碼（從 1 開始），清單順序改了測試也不會壞
-    const auto& depts = account::departments();
-    const auto eeNumber = std::find(depts.begin(), depts.end(), "電機系") - depts.begin() + 1;
-    // 註冊：學號錯一次、重複一次；系所號碼錯兩次（0、超出範圍）；密碼太短一次、確認不一致一次；最後 0 離開
-    std::istringstream in("2\nabc\nB12902001\nb11902099\n小明\n0\n99\n" + std::to_string(eeNumber) +
-                          "\n123\nsecret1\nsecret2\nsecret1\nsecret1\n0\n");
+    // 註冊：學號格式錯一次、重複一次、學系代碼查不到一次；密碼太短一次、確認不一致一次；最後 0 離開
+    std::istringstream in("2\nabc\nB12902001\nB1210A001\nb11901099\n小明\n123\nsecret1\nsecret2\nsecret1\nsecret1\n0\n");
     std::ostringstream out;
     ui::Io io{in, out};
     account::runAccountScreen(io, store);
 
     ASSERT_NE(account::currentUser(), nullptr);
-    EXPECT_EQ(account::currentUser()->studentId, "B11902099");
+    EXPECT_EQ(account::currentUser()->studentId, "B11901099");
     EXPECT_EQ(account::currentUser()->department, "電機系");
-    EXPECT_TRUE(store.login("B11902099", "secret1").has_value());
+    EXPECT_TRUE(store.login("B11901099", "secret1").has_value());
     EXPECT_NE(out.str().find("註冊成功"), std::string::npos);
 }
 
@@ -285,12 +315,12 @@ TEST_F(AccountFileTest, LoginGateRetriesWrongPasswordAndBadInput) {
 TEST_F(AccountFileTest, LoginGateRegisterLogsIn) {
     account::AccountStore store;
     store.load(path_);
-    std::istringstream in("2\nB11902099\n小明\n1\nsecret1\nsecret1\n");
+    std::istringstream in("2\nB11901099\n小明\nsecret1\nsecret1\n");
     std::ostringstream out;
     ui::Io io{in, out};
     EXPECT_TRUE(account::runLoginGate(io, store));
     ASSERT_NE(account::currentUser(), nullptr);
-    EXPECT_EQ(account::currentUser()->studentId, "B11902099");
+    EXPECT_EQ(account::currentUser()->studentId, "B11901099");
 }
 
 TEST_F(AccountFileTest, LoginGateBackAndEofReturnFalse) {
@@ -319,7 +349,7 @@ TEST_F(AccountFileTest, ScreenCancelAndEofDoNotHang) {
     account::AccountStore store;
     store.load(path_);
     // 註冊途中直接按 Enter 取消，回到帳號畫面；之後輸入結束（EOF）要能離開
-    std::istringstream in("2\nB11902099\n\n1\nB12902001\n");
+    std::istringstream in("2\nB11901099\n\n1\nB12902001\n");
     std::ostringstream out;
     ui::Io io{in, out};
     account::runAccountScreen(io, store);
