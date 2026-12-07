@@ -125,6 +125,10 @@ std::chrono::milliseconds pressDelay();
 // 所有動畫（頁面轉場、按下回饋）的總開關，預設開；測試程式啟動時關掉
 void setAnimationsEnabled(bool enabled);
 bool animationsEnabled();
+// 動畫要等待時呼叫的函式，預設是 std::this_thread::sleep_for；
+// 測試可以換成只記錄等待時間的假函式，不用真的等。傳空的函式（nullptr）恢復預設
+using Sleeper = std::function<void(std::chrono::microseconds)>;
+void setSleeper(Sleeper sleeper);
 
 }  // namespace ui
 

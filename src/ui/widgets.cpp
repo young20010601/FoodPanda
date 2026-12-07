@@ -296,6 +296,15 @@ namespace {
 
 std::chrono::milliseconds currentPressDelay{150};
 bool animationsOn = true;
+Sleeper sleeper;  // 空的表示用 std::this_thread::sleep_for
+
+void sleepFor(std::chrono::microseconds duration) {
+    if (sleeper) {
+        sleeper(duration);
+    } else {
+        std::this_thread::sleep_for(duration);
+    }
+}
 
 // 頁面轉場：每行間隔約 8 毫秒，整頁最多 200 毫秒
 constexpr std::chrono::milliseconds TRANSITION_LINE_DELAY{8};
@@ -321,7 +330,7 @@ void drawScreen(Io& io, const Block& screen, bool transition = false) {
         io.out << line << '\n';
         if (transition) {
             io.out << std::flush;
-            std::this_thread::sleep_for(lineDelay);
+            sleepFor(lineDelay);
         }
     }
 }
@@ -335,6 +344,8 @@ std::chrono::milliseconds pressDelay() { return currentPressDelay; }
 void setAnimationsEnabled(bool enabled) { animationsOn = enabled; }
 
 bool animationsEnabled() { return animationsOn; }
+
+void setSleeper(Sleeper newSleeper) { sleeper = std::move(newSleeper); }
 
 void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render) {
     std::string error;
@@ -373,7 +384,7 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render) {
             drawScreen(io, render(pressedKeys));
             io.out << std::flush;
             if (currentPressDelay.count() > 0) {
-                std::this_thread::sleep_for(currentPressDelay);
+                sleepFor(currentPressDelay);
             }
         }
         const auto clearsBefore = clearCount;

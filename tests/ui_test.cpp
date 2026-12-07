@@ -1,4 +1,5 @@
 #include <chrono>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -376,10 +377,20 @@ const bool noPressDelay = [] {
     return true;
 }();
 
-// 測試動畫時暫時打開總開關，離開時關回去
+// 動畫被要求等待的時間（假的等待函式記在這裡，不會真的等）
+std::vector<std::chrono::microseconds> waits;
+
+// 測試動畫時暫時打開總開關，並換成只記錄等待時間的假函式；離開時都恢復
 struct AnimationsOn {
-    AnimationsOn() { ui::setAnimationsEnabled(true); }
-    ~AnimationsOn() { ui::setAnimationsEnabled(false); }
+    AnimationsOn() {
+        waits.clear();
+        ui::setSleeper([](std::chrono::microseconds duration) { waits.push_back(duration); });
+        ui::setAnimationsEnabled(true);
+    }
+    ~AnimationsOn() {
+        ui::setAnimationsEnabled(false);
+        ui::setSleeper(nullptr);
+    }
     AnimationsOn(const AnimationsOn&) = delete;
     AnimationsOn& operator=(const AnimationsOn&) = delete;
 };
@@ -554,13 +565,15 @@ struct ScreenRun {
 
 // 用 input 跑一次 runScreen，畫面是 3 行文字加一個按鈕（畫面總共 3 + 2 行說明列 = 5 行）
 ScreenRun runThreeLines(const std::string& input, bool animations, const ui::Action& action = [](ui::Io&) {}) {
-    ui::setAnimationsEnabled(animations);
+    std::optional<AnimationsOn> on;
+    if (animations) {
+        on.emplace();
+    }
     std::istringstream in(input);
     CountingBuf buf;
     std::ostream out(&buf);
     ui::Io io{in, out};
     ui::runScreen(io, [&](ui::Hotkeys& keys) { return ui::Block{"第一行", "第二行", keys.add(action) + " 按鈕"}; });
-    ui::setAnimationsEnabled(false);
     return {buf.str(), buf.flushes};
 }
 
@@ -614,15 +627,65 @@ TEST(PageTransitionTest, SwitchAlsoTurnsOffPressFeedback) {
     EXPECT_TRUE(contains(on.output, ui::color::KEY_PRESSED));
 }
 
-TEST(PageTransitionTest, LongScreenTakesAtMost200Milliseconds) {
+std::chrono::microseconds totalWait() {
+    std::chrono::microseconds total{0};
+    for (const auto wait : waits) {
+        total += wait;
+    }
+    return total;
+}
+
+TEST(PageTransitionTest, EachLineWaitsAbout8Milliseconds) {
+    runThreeLines("0\n", true);
+    // runThreeLines 結束時 AnimationsOn 已恢復，但記錄還在
+    EXPECT_EQ(waits, std::vector<std::chrono::microseconds>(SCREEN_LINES, std::chrono::milliseconds{8}));
+}
+
+TEST(PageTransitionTest, LongScreenWaitsAtMost200MillisecondsInTotal) {
     const AnimationsOn on;
     std::istringstream in("0\n");
     std::ostringstream out;
     ui::Io io{in, out};
-    const auto start = std::chrono::steady_clock::now();
-    // 200 行若每行都停 8 毫秒要 1.6 秒；上限 200 毫秒，留寬裕避免機器忙時誤判
     ui::runScreen(io, [](ui::Hotkeys&) { return ui::Block(200, "行"); });
-    const auto elapsed = std::chrono::steady_clock::now() - start;
-    EXPECT_GE(elapsed, std::chrono::milliseconds{150});  // 行數多也還是有轉場（每行停的時間變短）
-    EXPECT_LT(elapsed, std::chrono::milliseconds{800});
+    ASSERT_EQ(waits.size(), 202u);  // 200 行 + 空白行 + 底部說明列
+    for (const auto wait : waits) {
+        EXPECT_GT(wait, std::chrono::microseconds{0});  // 行數多也還有轉場，只是每行停得比較短
+        EXPECT_LE(wait, std::chrono::milliseconds{8});
+    }
+    EXPECT_LE(totalWait(), std::chrono::milliseconds{200});
+    EXPECT_GE(totalWait(), std::chrono::milliseconds{190});
+}
+
+TEST(PageTransitionTest, WrongNumberRedrawWaitsZero) {
+    const AnimationsOn on;
+    std::istringstream in("9\nabc\n\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    int renders = 0;
+    ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        if (++renders == 2) {
+            waits.clear();  // 第一次進來的轉場不算，只看輸入錯誤之後的重畫
+        }
+        return ui::Block{"第一行", keys.add([](ui::Io&) {}) + " 按鈕"};
+    });
+    EXPECT_EQ(renders, 4);
+    EXPECT_EQ(totalWait(), std::chrono::microseconds{0});
+}
+
+TEST(PressFeedbackTest, PressWaitsPressDelayWithoutRealSleep) {
+    const AnimationsOn on;
+    ui::setPressDelay(std::chrono::milliseconds{150});
+    std::istringstream in("1\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    int renders = 0;
+    ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        if (++renders == 2) {
+            waits.clear();  // 第二次 render 就是按下回饋那次重畫
+        }
+        return ui::Block{keys.add([](ui::Io&) {}) + " 按鈕"};
+    });
+    ui::setPressDelay(std::chrono::milliseconds{0});
+    // 按下回饋停 150 毫秒；動作沒換畫面，之後的重畫不播轉場
+    EXPECT_EQ(waits, std::vector<std::chrono::microseconds>{std::chrono::milliseconds{150}});
 }
