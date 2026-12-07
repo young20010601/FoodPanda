@@ -271,6 +271,51 @@ TEST(BackendAccessTest, NestedBackendFeatureUsesExistingSession) {
     ui::setBackendAccessHandlers({}, {});
 }
 
+TEST(FrontendAccessTest, CustomerEntryAuthenticatesAndLogsOut) {
+    int authenticationCalls = 0;
+    int logoutCalls = 0;
+    ui::setFrontendAccessHandlers(
+        [&](ui::Io&) {
+            ++authenticationCalls;
+            return true;
+        },
+        [&] { ++logoutCalls; });
+
+    std::istringstream input("1\n0\n0\n");  // 我是顧客 → 首頁 → 返回 → 離開
+    std::ostringstream output;
+    ui::Io io{input, output};
+    ui::runApp(io);
+
+    EXPECT_EQ(authenticationCalls, 1);
+    EXPECT_EQ(logoutCalls, 1);
+    EXPECT_NE(output.str().find("前台"), std::string::npos);
+    ui::setFrontendAccessHandlers({}, {});
+}
+
+TEST(FrontendAccessTest, CancelledAuthenticationDoesNotOpenFrontend) {
+    int logoutCalls = 0;
+    bool frontendShown = false;
+    ui::setFrontendAccessHandlers([](ui::Io&) { return false; }, [&] { ++logoutCalls; });
+
+    std::istringstream input;
+    std::ostringstream output;
+    ui::Io io{input, output};
+    ui::runWithFrontendAccess(io, [&](ui::Io&) { frontendShown = true; });
+
+    EXPECT_FALSE(frontendShown);
+    EXPECT_EQ(logoutCalls, 0);
+    ui::setFrontendAccessHandlers({}, {});
+}
+
+TEST(FrontendAccessTest, NoHandlersMeansNoLogin) {
+    bool frontendShown = false;
+    std::istringstream input;
+    std::ostringstream output;
+    ui::Io io{input, output};
+    ui::runWithFrontendAccess(io, [&](ui::Io&) { frontendShown = true; });
+    EXPECT_TRUE(frontendShown);
+}
+
 TEST(LayoutTest, EveryNumberOnceAndLeftToRight) {
     for (const auto render : {ui::renderFrontend, ui::renderBackend}) {
         ui::Hotkeys keys;

@@ -46,6 +46,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `app.h` | `setReminderCounter(counter)` | 首頁 🔔 旁的數字改由 `counter()` 提供，每次畫首頁時呼叫；沒設定時顯示 `HomeData::reminders`（schedule 模組用來顯示已經到時間的預約數） |
 | `features.h` | `registerFeature(feature, handler)` | 把功能接到介面上 |
 | `features.h` | `openFeature(io, feature, item)`、`selectedItem()` | 從程式跳到某功能／讀使用者點的對象 |
+| `features.h` | `setFrontendAccessHandlers(authenticate, logout)`、`runWithFrontendAccess(io, handler)` | 前台（顧客）登入：進前台前呼叫 authenticate，回傳 false 就不進；離開前台呼叫 logout。account 模組會設定；沒設定時不用登入 |
 | `widgets.h` | `t(zh, en)` | 依目前語言回傳文字，顯示文字都用它包 |
 | `widgets.h` | `box(lines, width, color, title)` | 圓角框 |
 | `widgets.h` | `beside(blocks, gap)` | 多個區塊左右並排 |
