@@ -36,7 +36,7 @@ for (const schedule::Reservation* r : schedule::reservations().of(user.studentId
 
 | 檔案 | 函式 | 用途 |
 | --- | --- | --- |
-| `screen.h` | `registerScheduleFeature(path = DEFAULT_PATH)` | 讀入預約、接上首頁按鈕和 🔔 提醒數 |
+| `screen.h` | `registerScheduleFeature(path = DEFAULT_PATH)` | 讀入預約、接上首頁按鈕（🔔 提醒數改由 pickup 模組設定） |
 | `screen.h` | `reservations()` | 全域的預約資料 |
 | `screen.h` | `runSchedule(io, store, catalog, clock)` | 預約畫面；`clock` 回傳「現在」，測試可以用固定時間 |
 | `schedule.h` | `ScheduleStore::load(path)`、`save()`、`add(r)`、`remove(id)` | 讀寫預約；`add`、`remove` 會自動存檔 |
@@ -44,4 +44,4 @@ for (const schedule::Reservation* r : schedule::reservations().of(user.studentId
 | `schedule.h` | `nowTaipei()`、`formatTime`、`parseTime`、`parseClock`、`checkTime` | 台灣時間與預約時間的檢查 |
 | `schedule.h` | `totalPrice(r, store)` | 依目前菜單算總價，已下架的餐點不算錢 |
 
-依賴：`account/account.h`（`currentUser`）、`menu/menu.h`、`menu/screen.h`（`catalog`）、`common/store.h`、`common/user.h`、`common/input.h`、`ui/app.h`（`setReminderCounter`）、`ui/widgets.h`、`ui/features.h`。
+依賴：`account/account.h`（`currentUser`）、`menu/menu.h`、`menu/screen.h`（`catalog`）、`common/store.h`、`common/user.h`、`common/input.h`、`ui/widgets.h`、`ui/features.h`。

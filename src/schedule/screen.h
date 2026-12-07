@@ -20,7 +20,7 @@ ScheduleStore& reservations();
 void runSchedule(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog, const Clock& clock);
 
 // main 一開始呼叫一次（要在 menu::registerMenuFeature 之後）：
-// 讀入預約、接上首頁「⏰ 預約訂餐」，並讓首頁 🔔 顯示已經到時間的預約數
+// 讀入預約、接上首頁「⏰ 預約訂餐」（首頁 🔔 的數字由 pickup 模組算，會用到 dueCount）
 void registerScheduleFeature(const std::filesystem::path& path = DEFAULT_PATH);
 
 }  // namespace schedule
