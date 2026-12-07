@@ -14,6 +14,7 @@
 
 | 時間（台灣） | 模組／項目 | 簡短摘要 | 合併者（GitHub） | PR／commit |
 | --- | --- | --- | --- | --- |
+| 2026-12-07 20:23 | menu／後台菜單編輯 | 新增受後台登入保護的「菜單與庫存」畫面，限定登入店家可新增餐點、改名稱／價格／庫存及確認永久刪除；修改即時存檔，前台重新開啟可見。尚未完成：新增／刪除店家及修改店家資料；預設餐點與價格仍為示範資料。 | seanwuuuu | [967b78a](https://github.com/young20010601/FoodPanda/commit/967b78a6e22a4d9286063ae07960dbe7f7892eac) |
 | 2026-12-07 14:40 | store_account／店家後台帳號 | 新增店家帳號建立、登入、登出，後台入口及所有後台功能都須登入；帳號存於 data/store_accounts.txt，密碼以 account 模組既有 salt 與雜湊保存。尚未完成：忘記密碼與隱藏密碼輸入；後台報表、訂單等仍是示範資料，尚未依登入店家隔離。 | seanwuuuu | [5f47bb2](https://github.com/young20010601/FoodPanda/commit/5f47bb2432d232149f920d187418e08ac86cd493) |
 | 2026-12-07 04:07 | menu／後台修改菜單函式 | menu 新增 addItem、renameItem、setPrice、setStock、removeItem、findItem、editMessage，改完立刻存檔，前台共用 menu::catalog()，下次畫菜單就看得到；改過的店在資料檔記 E 行，預設店家自動同步時不會被蓋回預設值；新增 6 個測試。尚未完成：後台「菜單與庫存」畫面（由後台組員串接）、新增／刪除店家與改店名的函式。 | joy234jy | [#13](https://github.com/young20010601/FoodPanda/pull/13) |
 | 2026-12-07 03:46 | schedule、ui／預約訂餐 | 新增前台「⏰ 預約訂餐」：登入後選種類、店家、餐點與份數、日期（7 天內）、時間（至少 30 分鐘後），存在 data/schedules.txt，可查看、取消；預約只存店家與餐點編號，顯示時查最新菜單；ui 新增 setReminderCounter，首頁 🔔 改顯示目前登入者已到時間的預約數（取代示範數字）；新增 20 個測試。尚未完成：時間到只提醒、不會自動下單（購物車與下單尚未完成），也不會通知店家後台。 | joy234jy | [#12](https://github.com/young20010601/FoodPanda/pull/12) |
