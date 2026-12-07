@@ -132,9 +132,9 @@ Block topBar(Hotkeys& keys) {
                              (reminders > 0 ? paint(std::to_string(reminders), color::RED) : "");
     const std::string place = keys.add(opener(Feature::Distance, d.location)) + " 📍 " + d.location + " ▾";
     const Block left = {"", bell + "   " + place, ""};
-    const Block search = box({keys.add(opener(Feature::Search)) + " 🔍 " +
-                              paint(t("搜尋店家、餐點…", "Search stores or dishes..."), color::GRAY)},
-                             36, color::LINE);
+    const Block search = card(keys, opener(Feature::Search),
+                              {"🔍 " + paint(t("搜尋店家、餐點…", "Search stores or dishes..."), color::GRAY)}, 36,
+                              color::LINE);
     // 號碼要照畫面順序登記，所以每個 keys.add 分開寫（同一個運算式裡的呼叫順序不保證）
     std::string icons = keys.add(opener(Feature::Filter)) + " 🎯   ";
     icons += keys.add(opener(Feature::Favorites)) + " 💖   ";
@@ -172,7 +172,7 @@ Block categories(Hotkeys& keys) {
 Block storeCard(Hotkeys& keys, const StoreCard& s, std::size_t width) {
     const std::size_t inner = width - 4;
     Block content = {
-        keys.add(opener(Feature::Menu, s.name)) + " " + s.icon + " " + paint(fit(s.name, inner - 6), color::BOLD),
+        s.icon + " " + paint(fit(s.name, inner - 6), color::BOLD),
         // 還沒有評論（reviews 是 0）就不顯示星等，免得出現「⭐ 0.0 (0)」
         (s.reviews > 0 ? "⭐ " + rating(s.rating10) + paint(" (" + std::to_string(s.reviews) + ")", color::GRAY)
                        : paint(t("尚無評論", "No reviews"), color::GRAY)) +
@@ -180,7 +180,7 @@ Block storeCard(Hotkeys& keys, const StoreCard& s, std::size_t width) {
         paint(t("外送 ", "Fee ") + money(s.fee) + " · " + std::to_string(s.distanceM) + " m", color::GRAY),
         s.promo.empty() ? "" : paint("🎁 " + fit(s.promo, inner - 3), color::RED),
     };
-    return box(content, width, color::LINE);
+    return card(keys, opener(Feature::Menu, s.name), content, width, color::LINE);
 }
 
 Block recommended(Hotkeys& keys) {
@@ -213,9 +213,9 @@ Block history(Hotkeys& keys) {
     std::vector<Block> cards;
     for (std::size_t i = 0; i < home().history.size() && i < 4; ++i) {
         const PastOrder& o = home().history[i];
-        cards.push_back(box({keys.add(opener(Feature::Menu, o.store)) + " " + fit(o.store, 14),
-                             paint(fit(o.item, 11) + " " + money(o.price), color::GRAY)},
-                            22, color::LINE));
+        cards.push_back(card(keys, opener(Feature::Menu, o.store),
+                             {fit(o.store, 14), paint(fit(o.item, 11) + " " + money(o.price), color::GRAY)}, 22,
+                             color::LINE));
     }
     return append(result, beside(cards, 1));
 }
@@ -226,9 +226,16 @@ Block adAndRanking(Hotkeys& keys) {
     if (d.adTitle.empty()) {
         ad = box({"", paint(t("廣告版位招租中", "Ad space available"), color::GRAY), ""}, 58, color::GREEN, "AD");
     } else {
+        // 廣告的 title 是「AD」、號碼在第一行，所以號碼另外放，按下時一樣整張變色
+        const bool pressed = keys.isPressed(keys.nextNumber());
         ad = box({keys.add(opener(Feature::Menu, d.adTitle)) + " " + paint(d.adTitle, color::BOLD),
                   paint(d.adDetail, color::GREEN), paint(t("立即搶優惠 →", "Grab the deal →"), color::GRAY)},
-                 58, color::GREEN, "AD");
+                 58, pressed ? color::KEY : color::GREEN, "AD");
+        if (pressed) {
+            for (auto& line : ad) {
+                line = pressedStyle(line);
+            }
+        }
     }
     const std::vector<std::string> medals = {"🥇", "🥈", "🥉"};
     Block ranks;
@@ -239,56 +246,71 @@ Block adAndRanking(Hotkeys& keys) {
                                              : "");
     }
     const Block rank =
-        box(ranks, 33, color::YELLOW, keys.add(opener(Feature::DeptRanking)) + " 🏆 " + t("系所排行榜", "Dept. ranking"));
+        card(keys, opener(Feature::DeptRanking), ranks, 33, color::YELLOW, "🏆 " + t("系所排行榜", "Dept. ranking"));
     return beside({ad, rank}, 1);
 }
 
 Block bottomBar(Hotkeys& keys) {
     const HomeData& d = home();
+    // 底列是一個框裡放三個號碼：外送進度一段、購物車＋結帳一段，按下時只把那一段變淡橘底
+    const bool deliveryPressed = keys.isPressed(keys.nextNumber());
     const std::string delivery =
         keys.add(opener(Feature::DeliveryMap)) + " 🛵 " +
         (d.deliveryMinutes > 0
              ? paint(t("外送中・約 ", "On the way · ") + std::to_string(d.deliveryMinutes) + t(" 分鐘抵達", " min"),
                      color::GREEN)
              : paint(t("目前沒有外送中的訂單", "No active delivery"), color::GRAY));
+    const int cartNumber = keys.nextNumber();
     std::string cart = keys.add(opener(Feature::Cart)) + " 🛒 " + std::to_string(d.cartCount) +
                        t(" 件 ", " items ") + paint(money(d.cartTotal), color::BOLD) + "   ";
     cart += keys.add(opener(Feature::PlaceOrder)) + " " + paint(t(" 去結帳 → ", " Checkout → "), color::DARK_BAR);
+    const bool cartPressed = keys.isPressed(cartNumber) || keys.isPressed(cartNumber + 1);
     const std::size_t inner = SCREEN_WIDTH - 4;
-    return box({padRight(delivery, inner - displayWidth(cart)) + cart}, SCREEN_WIDTH, color::LINE);
+    const std::string left = padRight(delivery, inner - displayWidth(cart));
+    return box({(deliveryPressed ? pressedStyle(left) : left) + (cartPressed ? pressedStyle(cart) : cart)},
+               SCREEN_WIDTH, deliveryPressed || cartPressed ? color::KEY : color::LINE);
 }
 
 // ── 後台各區塊 ──
 
 Block statCard(Hotkeys& keys, Feature feature, const std::string& title, const std::string& value,
                const std::string& sub) {
-    return box({paint(value, color::BOLD), paint(sub, color::GRAY)}, 22, color::LINE,
-               keys.add(opener(feature)) + " " + title);
+    return card(keys, opener(feature), {paint(value, color::BOLD), paint(sub, color::GRAY)}, 22, color::LINE, title);
 }
 
 Block pendingOrders(Hotkeys& keys) {
     const StoreDashboard& d = dashboard();
+    constexpr std::size_t WIDTH = 58;
     Block rows;
+    bool anyPressed = false;
     for (const auto& o : d.pending) {
+        // 每筆訂單（號碼那行＋備註那行）是一個按鈕，按下時這兩行變淡橘底
+        const bool pressed = keys.isPressed(keys.nextNumber());
+        anyPressed = anyPressed || pressed;
         const std::string mode = o.delivery ? t("🛵 外送", "🛵 Delivery") : t("🥡 自取", "🥡 Pickup");
-        rows.push_back(keys.add(opener(Feature::AcceptOrders, o.id)) + " " + paint(o.id, color::BOLD) + "  " +
-                       padRight(fit(o.items, 18), 18) + " " + padRight(money(o.price), 6) + "  " + mode);
-        rows.push_back(paint("     " + (o.note.empty() ? t("（無備註）", "(no note)") : t("備註：", "Note: ") + o.note),
-                             color::GRAY));
+        const Block order = {keys.add(opener(Feature::AcceptOrders, o.id)) + " " + paint(o.id, color::BOLD) + "  " +
+                                 padRight(fit(o.items, 18), 18) + " " + padRight(money(o.price), 6) + "  " + mode,
+                             paint("     " + (o.note.empty() ? t("（無備註）", "(no note)") : t("備註：", "Note: ") + o.note),
+                             color::GRAY)};
+        for (const auto& line : order) {
+            rows.push_back(pressed ? pressedStyle(padRight(line, WIDTH - 4)) : line);
+        }
     }
     if (d.pending.empty()) {
         rows.push_back(paint(t("目前沒有待接訂單", "No pending orders"), color::GRAY));
     }
-    return box(rows, 58, color::LINE,
+    return box(rows, WIDTH, anyPressed ? color::KEY : color::LINE,
                "📥 " + t("待接訂單", "New orders") + " (" + std::to_string(d.pending.size()) + ")");
 }
 
 Block inbox(Hotkeys& keys) {
     const StoreDashboard& d = dashboard();
-    const Block messages = box({paint(std::to_string(d.unreadMessages) + t(" 則未讀", " unread"), color::BOLD)}, 33,
-                               color::LINE, keys.add(opener(Feature::CustomerChat)) + " 📩 " + t("顧客訊息", "Messages"));
-    const Block refunds = box({paint(std::to_string(d.pendingRefunds) + t(" 件待審核", " to review"), color::BOLD)},
-                              33, color::RED, keys.add(opener(Feature::RefundReview)) + " 💵 " + t("客訴退款", "Refunds"));
+    const Block messages = card(keys, opener(Feature::CustomerChat),
+                                {paint(std::to_string(d.unreadMessages) + t(" 則未讀", " unread"), color::BOLD)}, 33,
+                                color::LINE, "📩 " + t("顧客訊息", "Messages"));
+    const Block refunds = card(keys, opener(Feature::RefundReview),
+                               {paint(std::to_string(d.pendingRefunds) + t(" 件待審核", " to review"), color::BOLD)},
+                               33, color::RED, "💵 " + t("客訴退款", "Refunds"));
     return append(messages, refunds);
 }
 
@@ -345,8 +367,10 @@ Block renderBackend(Hotkeys& keys) {
         stock += (stock.empty() ? "" : "、") + item;
     }
     if (!stock.empty()) {
-        screen.push_back(keys.add(opener(Feature::MenuEdit)) + " " +
-                         paint("🥡 " + t("庫存不足：", "Low stock: ") + stock, color::RED));
+        const bool pressed = keys.isPressed(keys.nextNumber());
+        const std::string line =
+            keys.add(opener(Feature::MenuEdit)) + " " + paint("🥡 " + t("庫存不足：", "Low stock: ") + stock, color::RED);
+        screen.push_back(pressed ? pressedStyle(line) : line);
     }
     screen.push_back(rule(SCREEN_WIDTH));
     return append(screen, iconRow(keys, {
@@ -371,12 +395,14 @@ void runApp(Io& io) {
         Block screen = {titleBar("🍱 " + t("台大點餐", "NTU Eats"), t("台大專屬的訂餐平台", "Food ordering for NTU"),
                                  color::DARK_BAR),
                         ""};
-        const Block customer = box({"", keys.add(runFrontend) + " 🙋 " + paint(t("我是顧客", "I'm a customer"), color::BOLD),
-                                    paint(t("    找美食、點餐、追蹤外送", "    Explore, order, track"), color::GRAY), ""},
-                                   45, color::LINE);
-        const Block store = box({"", keys.add(runBackend) + " 🏪 " + paint(t("我是店家", "I'm a store"), color::BOLD),
-                                 paint(t("    接單、管理菜單、看報表", "    Orders, menu, reports"), color::GRAY), ""},
-                                45, color::LINE);
+        const Block customer = card(keys, runFrontend,
+                                    {"", "🙋 " + paint(t("我是顧客", "I'm a customer"), color::BOLD),
+                                     paint(t("    找美食、點餐、追蹤外送", "    Explore, order, track"), color::GRAY), ""},
+                                    45, color::LINE);
+        const Block store = card(keys, runBackend,
+                                 {"", "🏪 " + paint(t("我是店家", "I'm a store"), color::BOLD),
+                                  paint(t("    接單、管理菜單、看報表", "    Orders, menu, reports"), color::GRAY), ""},
+                                 45, color::LINE);
         return append(screen, beside({customer, store}, 2));
     });
     restoreTerminal(io.out);

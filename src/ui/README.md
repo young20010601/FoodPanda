@@ -52,8 +52,41 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `widgets.h` | `box(lines, width, color, title)` | 圓角框 |
 | `widgets.h` | `beside(blocks, gap)` | 多個區塊左右並排 |
 | `widgets.h` | `runScreen(io, render)`、`Hotkeys::add(action)` | 自己做一個「橘色號碼按鈕」畫面 |
+| `widgets.h` | `card(keys, action, content, width, borderColor, title)` | 一張卡片一個號碼：登記動作並畫框，按下時整張變淡橘底（見下方「按鈕按下回饋」） |
+| `widgets.h` | `pressedStyle(text)` | 把一段文字改成按下時的淡橘底（一個框裡有好幾個按鈕、只想反白其中一段時用） |
+| `widgets.h` | `Hotkeys::nextNumber()`、`isPressed(n)`、`setPressed(n)` | 判斷下一個號碼是不是正被按下（自己畫按下樣子時用；`setPressed` 由 `runScreen` 呼叫） |
+| `widgets.h` | `setPressDelay(ms)`、`pressDelay()` | 按下回饋停留的時間，預設 150 毫秒；測試設成 0 |
 | `widgets.h` | `renderTable(headers, rows)` | 中文也能對齊的表格 |
 | `widgets.h` | `readLine(io, prompt)`、`waitEnter(io)` | 顯示提示再讀一行（內部用 `common::readLine`）；按 Enter 繼續 |
 | `widgets.h` | `displayWidth`、`padRight`、`center`、`fit` | 中文／emoji 寬度計算與對齊 |
+
+## 按鈕按下回饋
+
+在 `runScreen` 畫面輸入**有效號碼**後，會先把畫面重畫一次：被按的號碼變成橘底白字（`color::KEY_PRESSED`），如果它是一整張卡片，整張卡片的框線變橘、底色變淡橘（`color::PRESSED_BASE`），停約 150 毫秒後才執行動作。輸入無效號碼、`0`、`L` 不會有動畫。
+
+**你的畫面只要用 `runScreen` + `keys.add` 就自動有效果**，不用改任何程式。想讓整張卡片一起變色，用 `card` 取代「`box` + 自己寫 `keys.add`」：
+
+```cpp
+// 以前：box({keys.add(action) + " 🍱 雞腿便當", "$100"}, 30, ui::color::LINE)
+ui::card(keys, action, {"🍱 雞腿便當", "$100"}, 30, ui::color::LINE);
+// 號碼放在 title 前面：以前 box(..., keys.add(action) + " 📩 顧客訊息")
+ui::card(keys, action, {"2 則未讀"}, 33, ui::color::LINE, "📩 顧客訊息");
+```
+
+號碼位置規則：有 `title` 時放在 title 前面，沒有時放在第一個非空白行前面，跟原本手寫的位置一樣，沒按下時畫面完全不變。
+
+注意：按下時 `render` 會被**多呼叫一次**（只拿來顯示，動作還是用第一次畫的）。`render` 裡不要做有副作用的事；如果在 `render` 裡清除一次性的提示訊息（目前 account 的 `renderAccount`、schedule 的 `renderSchedule` 會這樣做），按下那一瞬間提示會先消失、下面的內容往上移幾行，不影響功能。
+
+### 目前沒有用 runScreen、不會有按下效果的組員畫面
+
+這些畫面自己寫迴圈讀號碼，要有效果得改成 `runScreen`（由各模組負責人決定，ui 沒有動它們）：
+
+| 模組 | 位置 | 畫面 |
+| --- | --- | --- |
+| account | `src/account/screen.cpp` `runLoginGate` | 前台登入入口（1 登入、2 註冊、0 返回） |
+| account | `src/account/screen.cpp` 註冊流程 | 選系所的號碼清單 |
+| store_account | `src/store_account/screen.cpp` `runStoreAccountScreen`、`readChoice` | 後台登入入口（1 登入、2 建立帳號、0 返回）、選要認領的店家 |
+| cart | `src/cart/screen.cpp` `runCheckoutScreen` | 結帳明細（自己寫的 `Hotkeys` 迴圈，0 時會先問棄單券） |
+| schedule | `src/schedule/screen.cpp` 預約步驟 | 選種類、店家、餐點、日期、確認／取消預約（`askNumber`） |
 
 依賴：`common/input.h` 的 `common::parseInt`、`common::readLine`。讀數字請用 `common::readInt` / `common::parseInt`。
