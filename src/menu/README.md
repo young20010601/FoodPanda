@@ -98,7 +98,12 @@ data.removeItem(itemId);
 
 失敗時什麼都不會改。目前還沒有新增、刪除店家或改店名的函式，需要的話跟負責 menu 的組員說。
 
+## 後台操作
+
+登入店家後，在後台選擇「菜單與庫存」即可管理目前登入店家的菜單；不會列出或允許修改其他店家。可新增餐點，或選取既有餐點修改名稱、價格、庫存。價格限 1～100000 元；庫存 `-1` 是不限量、`0` 是售完、正數是剩餘份數。永久刪除會先要求確認，售完則保留餐點資料，只把庫存設為 0。
+
+每次成功修改都會立即寫入 `data/stores.txt`。前後台共用 `menu::catalog()`，因此顧客重新開啟該店菜單時會看到最新內容；重新啟動後修改也會保留。
 
 資料結構 `common::Store`、`common::MenuItem` 在 `src/common/store.h`。
 
-依賴：`common/store.h`、`common/input.h`、`ui/app.h`（`setRecommended`）、`ui/widgets.h`、`ui/features.h`。
+依賴：`common/store.h`、`common/input.h`、`store_account/screen.h`（取得登入店家）、`ui/app.h`（`setRecommended`）、`ui/widgets.h`、`ui/features.h`。

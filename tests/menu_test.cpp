@@ -1,5 +1,6 @@
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <set>
 #include <sstream>
@@ -10,6 +11,7 @@
 
 #include "menu/menu.h"
 #include "menu/screen.h"
+#include "store_account/screen.h"
 #include "ui/app.h"
 #include "ui/features.h"
 #include "ui/widgets.h"
@@ -76,6 +78,26 @@ std::vector<common::Store> firstDefaults(std::size_t n) {
 }
 
 const common::Store SAMPLE{7, "測試小館", "便當", "公館", {{701, "雞腿飯", 110, -1}, {702, "滷蛋", 15, 0}}};
+
+class StandardStreamRedirect {
+public:
+    StandardStreamRedirect(std::istream& input, std::ostream& output)
+        : inputBuffer_(std::cin.rdbuf(input.rdbuf())), outputBuffer_(std::cout.rdbuf(output.rdbuf())) {}
+
+    ~StandardStreamRedirect() {
+        std::cin.rdbuf(inputBuffer_);
+        std::cout.rdbuf(outputBuffer_);
+    }
+
+private:
+    std::streambuf* inputBuffer_;
+    std::streambuf* outputBuffer_;
+};
+
+class BackendAccessReset {
+public:
+    ~BackendAccessReset() { ui::setBackendAccessHandlers({}, {}); }
+};
 
 }  // namespace
 
@@ -378,6 +400,75 @@ TEST_F(MenuFileTest, EditPriceStockNameAndRemove) {
     reloaded.load(path_);
     EXPECT_EQ(reloaded.findItem(first)->name, "招牌飯包");
     EXPECT_EQ(reloaded.findItem(second), nullptr);
+}
+
+TEST_F(MenuFileTest, MenuEditFeatureAddsItemForStorefront) {
+    writeFile(headerLine(50) + "S|7|測試小館|便當|公館\nI|7|701|雞腿飯|110|-1\n"
+                               "S|8|別家店|麵食|溫州街\nI|8|801|他店餐點|80|-1\n");
+    BackendAccessReset reset;
+    menu::registerMenuFeature(path_);
+    store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
+
+    std::istringstream input("2\n1\nowner\nPass123!\nPass123!\n2\n120\n4\n新菜\n2\n1\n改名菜\n2\n125\n3\n0\n0\n0\n");
+    std::ostringstream output;
+    StandardStreamRedirect redirect(input, output);
+    ui::Io io{std::cin, std::cout};
+    ui::openFeature(io, ui::Feature::MenuEdit);
+
+    const common::MenuItem* added = menu::catalog().findItem(702);
+    ASSERT_NE(added, nullptr);
+    EXPECT_EQ(added->name, "改名菜");
+    EXPECT_EQ(added->price, 125);
+    EXPECT_EQ(added->stock, 0);
+    EXPECT_EQ(menu::catalog().findItem(801)->price, 80);
+    EXPECT_EQ(output.str().find("他店餐點"), std::string::npos);
+    ui::Hotkeys keys;
+    const ui::Block storefront = menu::renderMenu(*menu::catalog().findStore(7), keys);
+    EXPECT_TRUE(contains(storefront, "改名菜"));
+    EXPECT_TRUE(contains(storefront, "$125"));
+    EXPECT_TRUE(contains(storefront, "售完"));
+    EXPECT_EQ(keys.size(), 1u);
+
+    menu::StoreCatalog reloaded;
+    EXPECT_EQ(reloaded.load(path_), 0);
+    ASSERT_NE(reloaded.findItem(702), nullptr);
+    EXPECT_EQ(reloaded.findItem(702)->name, "改名菜");
+    EXPECT_EQ(reloaded.findItem(702)->price, 125);
+    EXPECT_EQ(reloaded.findItem(702)->stock, 0);
+}
+
+TEST_F(MenuFileTest, MenuEditCanCancelPermanentDeletion) {
+    writeFile(headerLine(50) + "S|7|測試小館|便當|公館\nI|7|701|雞腿飯|110|-1\n");
+    BackendAccessReset reset;
+    menu::registerMenuFeature(path_);
+    store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
+
+    std::istringstream input("2\n1\nowner\nPass123!\nPass123!\n1\n4\n0\n0\n0\n");
+    std::ostringstream output;
+    StandardStreamRedirect redirect(input, output);
+    ui::Io io{std::cin, std::cout};
+    ui::openFeature(io, ui::Feature::MenuEdit);
+
+    EXPECT_NE(menu::catalog().findItem(701), nullptr);
+    EXPECT_NE(output.str().find("已取消刪除"), std::string::npos);
+}
+
+TEST_F(MenuFileTest, MenuEditConfirmsPermanentDeletion) {
+    writeFile(headerLine(50) + "S|7|測試小館|便當|公館\nI|7|701|雞腿飯|110|-1\n");
+    BackendAccessReset reset;
+    menu::registerMenuFeature(path_);
+    store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
+
+    std::istringstream input("2\n1\nowner\nPass123!\nPass123!\n1\n4\n1\n0\n0\n");
+    std::ostringstream output;
+    StandardStreamRedirect redirect(input, output);
+    ui::Io io{std::cin, std::cout};
+    ui::openFeature(io, ui::Feature::MenuEdit);
+
+    EXPECT_EQ(menu::catalog().findItem(701), nullptr);
+    menu::StoreCatalog reloaded;
+    EXPECT_EQ(reloaded.load(path_), 0);
+    EXPECT_EQ(reloaded.findItem(701), nullptr);
 }
 
 TEST_F(MenuFileTest, InvalidEditsChangeNothing) {
