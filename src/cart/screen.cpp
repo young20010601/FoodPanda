@@ -1,10 +1,16 @@
 #include "cart/screen.h"
 
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <optional>
 #include <ostream>
+#include <set>
+#include <sstream>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -23,9 +29,185 @@ struct CustomerCart {
     bool abandonedCouponAvailable = false;
 };
 
+constexpr char SEPARATOR = '|';
+constexpr const char* FILE_HEADER = "CART|1";
+
 std::map<std::string, CustomerCart>& customerCarts() {
     static std::map<std::string, CustomerCart> carts;
     return carts;
+}
+
+std::filesystem::path& cartDataPath() {
+    static std::filesystem::path path = DEFAULT_PATH;
+    return path;
+}
+
+std::string& cartStorageNotice() {
+    static std::string notice;
+    return notice;
+}
+
+bool& cartStorageReady() {
+    static bool ready = true;
+    return ready;
+}
+
+std::vector<std::string> split(const std::string& line) {
+    std::vector<std::string> fields;
+    std::string field;
+    std::istringstream stream(line);
+    while (std::getline(stream, field, SEPARATOR)) {
+        fields.push_back(field);
+    }
+    if (!line.empty() && line.back() == SEPARATOR) {
+        fields.emplace_back();
+    }
+    return fields;
+}
+
+bool saveCustomerCarts() {
+    if (!cartStorageReady()) {
+        cartStorageNotice() =
+            ui::t("購物車資料檔無法讀取，這次變更只保留在執行期間。",
+                  "The cart data file could not be read; this change is only kept for this session.");
+        return false;
+    }
+
+    std::error_code error;
+    const std::filesystem::path& path = cartDataPath();
+    if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path(), error);
+        if (error) {
+            cartStorageNotice() =
+                ui::t("無法建立購物車資料夾，購物車尚未保存。",
+                      "Could not create the cart data directory; the cart was not saved.");
+            return false;
+        }
+    }
+
+    std::ofstream file(path);
+    if (!file) {
+        cartStorageNotice() =
+            ui::t("無法寫入購物車資料檔，購物車尚未保存。",
+                  "Could not write the cart data file; the cart was not saved.");
+        return false;
+    }
+
+    file << FILE_HEADER << '\n';
+    for (const auto& [studentId, customerCart] : customerCarts()) {
+        for (const CartLine& line : customerCart.cart.items()) {
+            file << 'I' << SEPARATOR << studentId << SEPARATOR << line.storeId << SEPARATOR << line.itemId
+                 << SEPARATOR << line.quantity << '\n';
+        }
+    }
+    file.flush();
+    if (!file) {
+        cartStorageNotice() =
+            ui::t("寫入購物車資料時發生錯誤，購物車尚未保存。",
+                  "An error occurred while writing cart data; the cart was not saved.");
+        return false;
+    }
+
+    cartStorageNotice().clear();
+    return true;
+}
+
+void loadCustomerCarts() {
+    customerCarts().clear();
+    cartStorageNotice().clear();
+    cartStorageReady() = true;
+
+    const std::filesystem::path& path = cartDataPath();
+    std::error_code error;
+    const bool exists = std::filesystem::exists(path, error);
+    if (error) {
+        cartStorageReady() = false;
+        cartStorageNotice() =
+            ui::t("無法檢查購物車資料檔，購物車資料未載入。",
+                  "Could not inspect the cart data file; cart data was not loaded.");
+        return;
+    }
+    if (!exists) {
+        saveCustomerCarts();
+        return;
+    }
+
+    std::ifstream file(path);
+    if (!file) {
+        cartStorageReady() = false;
+        cartStorageNotice() =
+            ui::t("無法讀取購物車資料檔，購物車資料未載入。",
+                  "Could not read the cart data file; cart data was not loaded.");
+        return;
+    }
+
+    const auto header = common::readLine(file);
+    if (!header || *header != FILE_HEADER) {
+        cartStorageReady() = false;
+        cartStorageNotice() =
+            ui::t("購物車資料格式無法辨識，原檔未覆寫。",
+                  "The cart data format is not recognized; the original file was not overwritten.");
+        return;
+    }
+
+    int skippedRows = 0;
+    std::set<std::pair<std::string, int>> seenItems;
+    while (const auto line = common::readLine(file)) {
+        if (line->empty()) {
+            continue;
+        }
+        const std::vector<std::string> fields = split(*line);
+        if (fields.size() != 5 || fields[0] != "I" || !account::isValidStudentId(fields[1])) {
+            ++skippedRows;
+            continue;
+        }
+
+        const auto storeId = common::parseInt(fields[2]);
+        const auto itemId = common::parseInt(fields[3]);
+        const auto quantity = common::parseInt(fields[4]);
+        if (!storeId || !itemId || !quantity || *storeId <= 0 || *itemId <= 0 || *quantity <= 0 ||
+            !seenItems.emplace(fields[1], *itemId).second) {
+            ++skippedRows;
+            continue;
+        }
+
+        const common::Store* store = menu::catalog().findStore(*storeId);
+        if (store == nullptr) {
+            ++skippedRows;
+            continue;
+        }
+        const auto item = std::find_if(store->items.begin(), store->items.end(),
+                                       [itemId](const common::MenuItem& candidate) {
+                                           return candidate.id == *itemId;
+                                       });
+        if (item == store->items.end()) {
+            ++skippedRows;
+            continue;
+        }
+
+        const CartLine cartLine{store->id, store->name, item->id, item->name, item->price, *quantity};
+        if (customerCarts()[fields[1]].cart.addItem(cartLine, item->stock) != CartChangeResult::Ok) {
+            ++skippedRows;
+        }
+    }
+
+    if (file.bad()) {
+        cartStorageReady() = false;
+        cartStorageNotice() =
+            ui::t("讀取購物車資料時發生錯誤，部分資料可能未載入。",
+                  "An error occurred while reading cart data; some data may not have loaded.");
+    } else if (skippedRows > 0) {
+        cartStorageNotice() =
+            ui::t("購物車資料有 ", "Cart data contained ") + std::to_string(skippedRows) +
+            ui::t(" 筆無效或已不可購買的餐點，已略過。",
+                  " invalid or unavailable item(s), which were skipped.");
+    }
+}
+
+std::string takeCartStorageNotice() {
+    std::string notice = std::move(cartStorageNotice());
+    cartStorageNotice().clear();
+    return notice;
 }
 
 CustomerCart* currentCart() {
@@ -103,7 +285,7 @@ std::string pricingErrorMessage(PricingError error) {
 
 std::string money(int amount) { return "$" + std::to_string(amount); }
 
-ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, const std::string& notice) {
+ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string& notice) {
     ui::Block content;
     if (!notice.empty()) {
         content.push_back(ui::paint(notice, ui::color::GRAY));
@@ -113,7 +295,7 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, const std::s
         content.push_back(ui::t("購物車目前是空的，請先從菜單選餐。", "Your cart is empty. Choose items from a menu."));
     } else {
         for (const CartLine& line : customerCart.cart.items()) {
-            const std::string changeKey = keys.add([&customerCart, itemId = line.itemId](ui::Io& io) {
+            const std::string changeKey = keys.add([&customerCart, &notice, itemId = line.itemId](ui::Io& io) {
                 const int stock = availableStock(itemId);
                 if (stock == 0) {
                     io.out << ui::paint(ui::t("餐點已售完，請移除後再選其他餐點。",
@@ -135,10 +317,16 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, const std::s
                                         ui::color::RED)
                            << '\n';
                     ui::waitEnter(io);
+                } else if (!saveCustomerCarts()) {
+                    notice = cartStorageNotice();
                 }
             });
-            const std::string removeKey = keys.add([&customerCart, itemId = line.itemId](ui::Io&) {
-                customerCart.cart.removeItem(itemId);
+            const std::string removeKey = keys.add([&customerCart, &notice, itemId = line.itemId](ui::Io&) {
+                if (customerCart.cart.removeItem(itemId)) {
+                    if (!saveCustomerCarts()) {
+                        notice = cartStorageNotice();
+                    }
+                }
             });
             content.push_back(changeKey + " " + line.storeName + "｜" + line.itemName + " ×" +
                               std::to_string(line.quantity) + "  " + money(line.unitPrice) + "／份  " +
@@ -160,7 +348,7 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, const std::s
     if (!customerCart.cart.empty()) {
         content.push_back(keys.add(ui::opener(ui::Feature::PlaceOrder)) + " " +
                           ui::t("查看結帳明細", "View checkout"));
-        content.push_back(keys.add([&customerCart](ui::Io& io) {
+        content.push_back(keys.add([&customerCart, &notice](ui::Io& io) {
                               const auto confirmed =
                                   readInt(io, ui::t("清空購物車？（1 確認，0 取消）> ",
                                                    "Clear the cart? (1 yes, 0 no) > "),
@@ -168,6 +356,9 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, const std::s
                               if (confirmed && *confirmed == 1) {
                                   customerCart.cart.clear();
                                   customerCart.abandonedCouponAvailable = false;
+                                  if (!saveCustomerCarts()) {
+                                      notice = cartStorageNotice();
+                                  }
                               }
                           }) +
                           " " + ui::t("清空購物車", "Clear cart"));
@@ -217,8 +408,7 @@ ui::Block renderCheckout(const CustomerCart& customerCart, ui::Hotkeys& keys, co
     return ui::box(content, 72, ui::color::LINE, ui::t("🧾 結帳明細", "🧾 Checkout"));
 }
 
-void runCartScreen(ui::Io& io, CustomerCart& customerCart) {
-    std::string notice;
+void runCartScreen(ui::Io& io, CustomerCart& customerCart, std::string notice = {}) {
     ui::runScreen(io, [&](ui::Hotkeys& keys) {
         return renderCart(customerCart, keys, notice);
     });
@@ -246,7 +436,7 @@ void showRetentionPrompt(ui::Io& io, CustomerCart& customerCart) {
     }
 }
 
-void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart) {
+void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notice = {}) {
     if (customerCart.cart.empty()) {
         ui::runScreen(io, [](ui::Hotkeys&) {
             return ui::box({ui::t("購物車目前是空的，請先從菜單選餐。", "Your cart is empty. Choose items from a menu.")},
@@ -255,7 +445,6 @@ void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart) {
         return;
     }
 
-    std::string notice;
     while (true) {
         ui::Hotkeys keys;
         const ui::Block screen = renderCheckout(customerCart, keys, notice);
@@ -295,6 +484,7 @@ void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart) {
 }
 
 void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::string& selection) {
+    const std::string storageNotice = takeCartStorageNotice();
     const common::Store* store = nullptr;
     std::size_t storePrefixSize = 0;
     for (const common::Store& candidate : menu::catalog().stores()) {
@@ -305,7 +495,7 @@ void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::stri
         }
     }
     if (store == nullptr) {
-        runCartScreen(io, customerCart);
+        runCartScreen(io, customerCart, storageNotice);
         return;
     }
     const std::string itemName = selection.substr(storePrefixSize);
@@ -315,19 +505,41 @@ void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::stri
         }
         const CartLine line{store->id, store->name, item.id, item.name, item.price, 1};
         const CartChangeResult result = customerCart.cart.addItem(line, item.stock);
-        std::string notice;
+        std::string notice = storageNotice;
         switch (result) {
-            case CartChangeResult::Ok: notice = ui::t("已加入購物車。", "Added to cart."); break;
-            case CartChangeResult::SoldOut: notice = ui::t("這道餐點已售完。", "This item is sold out."); break;
+            case CartChangeResult::Ok:
+                if (!notice.empty()) {
+                    notice += " ";
+                }
+                notice += ui::t("已加入購物車。", "Added to cart.");
+                if (!saveCustomerCarts()) {
+                    notice += " " + cartStorageNotice();
+                }
+                break;
+            case CartChangeResult::SoldOut:
+                if (!notice.empty()) {
+                    notice += " ";
+                }
+                notice += ui::t("這道餐點已售完。", "This item is sold out.");
+                break;
             case CartChangeResult::InsufficientStock:
-                notice = ui::t("份數已達目前庫存。", "The cart quantity has reached available stock.");
+                if (!notice.empty()) {
+                    notice += " ";
+                }
+                notice += ui::t("份數已達目前庫存。", "The cart quantity has reached available stock.");
                 break;
             case CartChangeResult::QuantityOverflow:
-                notice = ui::t("餐點數量超出可計算範圍。", "The item quantity exceeds the supported range.");
+                if (!notice.empty()) {
+                    notice += " ";
+                }
+                notice += ui::t("餐點數量超出可計算範圍。", "The item quantity exceeds the supported range.");
                 break;
             case CartChangeResult::InvalidItem:
             case CartChangeResult::ItemNotFound:
-                notice = ui::t("餐點資料無效，無法加入。", "Invalid item; unable to add it.");
+                if (!notice.empty()) {
+                    notice += " ";
+                }
+                notice += ui::t("餐點資料無效，無法加入。", "Invalid item; unable to add it.");
                 break;
         }
         ui::runScreen(io, [&customerCart, &notice](ui::Hotkeys& keys) {
@@ -335,7 +547,7 @@ void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::stri
         });
         return;
     }
-    runCartScreen(io, customerCart);
+    runCartScreen(io, customerCart, storageNotice);
 }
 
 void openCartFeature(ui::Io& io) {
@@ -359,7 +571,7 @@ void openCheckoutFeature(ui::Io& io) {
         ui::waitEnter(io);
         return;
     }
-    runCheckoutScreen(io, *customerCart);
+    runCheckoutScreen(io, *customerCart, takeCartStorageNotice());
 }
 
 void openAbandonedDeals(ui::Io& io) {
@@ -368,7 +580,9 @@ void openAbandonedDeals(ui::Io& io) {
 
 }  // namespace
 
-void registerCartFeatures() {
+void registerCartFeatures(const std::filesystem::path& path) {
+    cartDataPath() = path;
+    loadCustomerCarts();
     ui::registerFeature(ui::Feature::Cart, openCartFeature);
     ui::registerFeature(ui::Feature::Discount, openCheckoutFeature);
     ui::registerFeature(ui::Feature::PlaceOrder, openCheckoutFeature);
