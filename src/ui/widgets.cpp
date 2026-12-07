@@ -78,7 +78,15 @@ std::string paint(const std::string& text, const char* code) {
 
 // 先設定白底再清畫面，終端機會用目前的背景色填滿整個畫面；
 // 清畫面照 AGENTS.md 規定只用 \x1b[2J\x1b[H（清除畫面、游標移到左上角）
-void clearScreen(std::ostream& out) { out << color::BASE << "\x1b[2J\x1b[H"; }
+namespace {
+// 清過幾次畫面：runScreen 用它判斷動作有沒有換到別的畫面（有的話回來時要播轉場）
+unsigned long clearCount = 0;
+}  // namespace
+
+void clearScreen(std::ostream& out) {
+    ++clearCount;
+    out << color::BASE << "\x1b[2J\x1b[H";
+}
 
 void restoreTerminal(std::ostream& out) { out << "\x1b[0m\x1b[2J\x1b[H"; }
 
@@ -287,17 +295,35 @@ bool Hotkeys::press(Io& io, int number) const {
 namespace {
 
 std::chrono::milliseconds currentPressDelay{150};
+bool animationsOn = true;
 
-// 清畫面後印出整個畫面和底部說明列
-void drawScreen(Io& io, const Block& screen) {
-    clearScreen(io.out);
+// 頁面轉場：每行間隔約 8 毫秒，整頁最多 200 毫秒
+constexpr std::chrono::milliseconds TRANSITION_LINE_DELAY{8};
+constexpr std::chrono::milliseconds TRANSITION_MAX{200};
+
+// 清畫面後印出整個畫面和底部說明列；transition 為 true 時一行一行輸出（輸出的位元組完全一樣，只差停頓）
+void drawScreen(Io& io, const Block& screen, bool transition = false) {
+    Block lines;
     for (const auto& line : screen) {
-        io.out << line << "\x1b[K\n";  // \x1b[K：把這行剩下的部分也塗成白底
+        lines.push_back(line + "\x1b[K");  // \x1b[K：把這行剩下的部分也塗成白底
     }
-    io.out << '\n'
-           << paint("0", color::KEY) << ' ' << t("返回／離開", "Back / Exit") << "   "
-           << paint("L", color::KEY) << ' ' << t("English", "中文") << "   "
-           << paint(t("橘色數字就是按鈕", "Orange numbers are buttons"), color::GRAY) << '\n';
+    lines.push_back("");
+    lines.push_back(paint("0", color::KEY) + ' ' + t("返回／離開", "Back / Exit") + "   " + paint("L", color::KEY) +
+                    ' ' + t("English", "中文") + "   " +
+                    paint(t("橘色數字就是按鈕", "Orange numbers are buttons"), color::GRAY));
+
+    // 用微秒算：行數很多時，毫秒整數除法會變成 0、整頁沒有轉場
+    const std::chrono::microseconds lineDelay =
+        std::min<std::chrono::microseconds>(TRANSITION_LINE_DELAY, std::chrono::microseconds{TRANSITION_MAX} /
+                                                                       static_cast<long long>(lines.size()));
+    clearScreen(io.out);
+    for (const auto& line : lines) {
+        io.out << line << '\n';
+        if (transition) {
+            io.out << std::flush;
+            std::this_thread::sleep_for(lineDelay);
+        }
+    }
 }
 
 }  // namespace
@@ -306,11 +332,17 @@ void setPressDelay(std::chrono::milliseconds delay) { currentPressDelay = delay;
 
 std::chrono::milliseconds pressDelay() { return currentPressDelay; }
 
+void setAnimationsEnabled(bool enabled) { animationsOn = enabled; }
+
+bool animationsEnabled() { return animationsOn; }
+
 void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render) {
     std::string error;
+    bool newScreen = true;  // 剛進來算換到新畫面；之後只有動作換過畫面（清過畫面）才算
     while (true) {
         Hotkeys keys;
-        drawScreen(io, render(keys));
+        drawScreen(io, render(keys), newScreen && animationsOn);
+        newScreen = false;
         if (!error.empty()) {
             io.out << paint(error, color::RED) << '\n';
             error.clear();
@@ -335,14 +367,18 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render) {
         }
         // 按下回饋：用新的 Hotkeys 重畫一次，被按的號碼／卡片會呈現按下的樣子，停一下再執行。
         // 動作一律從第一次畫的 keys 執行，第二次畫只是給人看的
-        Hotkeys pressedKeys;
-        pressedKeys.setPressed(*choice);
-        drawScreen(io, render(pressedKeys));
-        io.out << std::flush;
-        if (currentPressDelay.count() > 0) {
-            std::this_thread::sleep_for(currentPressDelay);
+        if (animationsOn) {
+            Hotkeys pressedKeys;
+            pressedKeys.setPressed(*choice);
+            drawScreen(io, render(pressedKeys));
+            io.out << std::flush;
+            if (currentPressDelay.count() > 0) {
+                std::this_thread::sleep_for(currentPressDelay);
+            }
         }
+        const auto clearsBefore = clearCount;
         keys.press(io, *choice);
+        newScreen = clearCount != clearsBefore;
     }
 }
 

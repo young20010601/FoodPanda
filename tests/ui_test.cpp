@@ -369,11 +369,20 @@ TEST(AppTest, NavigatesAndExitsOnEof) {
 
 namespace {
 
-// 整個測試程式（包含組員模組的測試）都不要真的停 150 毫秒
+// 整個測試程式（包含組員模組的測試）都關掉動畫，不要真的停頓
 const bool noPressDelay = [] {
+    ui::setAnimationsEnabled(false);
     ui::setPressDelay(std::chrono::milliseconds{0});
     return true;
 }();
+
+// 測試動畫時暫時打開總開關，離開時關回去
+struct AnimationsOn {
+    AnimationsOn() { ui::setAnimationsEnabled(true); }
+    ~AnimationsOn() { ui::setAnimationsEnabled(false); }
+    AnimationsOn(const AnimationsOn&) = delete;
+    AnimationsOn& operator=(const AnimationsOn&) = delete;
+};
 
 bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 
@@ -413,6 +422,7 @@ TEST(PressFeedbackTest, HotkeysMarksOnlyPressedNumberWithSameWidth) {
 }
 
 TEST(PressFeedbackTest, ShowsPressedNumberBeforeRunningAction) {
+    const AnimationsOn on;
     std::istringstream in("1\n0\n");
     std::ostringstream out;
     ui::Io io{in, out};
@@ -425,6 +435,7 @@ TEST(PressFeedbackTest, ShowsPressedNumberBeforeRunningAction) {
 }
 
 TEST(PressFeedbackTest, PressingCardTintsWholeCard) {
+    const AnimationsOn on;
     std::istringstream in("1\n0\n");
     std::ostringstream out;
     ui::Io io{in, out};
@@ -436,6 +447,7 @@ TEST(PressFeedbackTest, PressingCardTintsWholeCard) {
 }
 
 TEST(PressFeedbackTest, NoFeedbackForInvalidZeroOrL) {
+    const AnimationsOn on;
     for (const std::string input : {"9\n0\n", "abc\n0\n", "\n0\n", "-1\n0\n", "0\n", "L\nL\n0\n"}) {
         std::istringstream in(input);
         std::ostringstream out;
@@ -517,4 +529,100 @@ TEST(PressFeedbackTest, StoreCardTurnsPaleOrangeWhenPressed) {
         all += line;
     }
     EXPECT_TRUE(contains(all, ui::color::PRESSED_BASE));
+}
+
+// ── 頁面轉場 ──
+
+namespace {
+
+// 記錄 flush 次數：轉場每輸出一行就 flush 一次，用它判斷有沒有播轉場
+class CountingBuf : public std::stringbuf {
+public:
+    int flushes = 0;
+
+protected:
+    int sync() override {
+        ++flushes;
+        return std::stringbuf::sync();
+    }
+};
+
+struct ScreenRun {
+    std::string output;
+    int flushes = 0;
+};
+
+// 用 input 跑一次 runScreen，畫面是 3 行文字加一個按鈕（畫面總共 3 + 2 行說明列 = 5 行）
+ScreenRun runThreeLines(const std::string& input, bool animations, const ui::Action& action = [](ui::Io&) {}) {
+    ui::setAnimationsEnabled(animations);
+    std::istringstream in(input);
+    CountingBuf buf;
+    std::ostream out(&buf);
+    ui::Io io{in, out};
+    ui::runScreen(io, [&](ui::Hotkeys& keys) { return ui::Block{"第一行", "第二行", keys.add(action) + " 按鈕"}; });
+    ui::setAnimationsEnabled(false);
+    return {buf.str(), buf.flushes};
+}
+
+constexpr int SCREEN_LINES = 5;
+
+}  // namespace
+
+TEST(PageTransitionTest, AnimationsSwitchDefaultsOnAndTestsTurnItOff) {
+    EXPECT_TRUE(noPressDelay);
+    EXPECT_FALSE(ui::animationsEnabled());
+    ui::setAnimationsEnabled(true);
+    EXPECT_TRUE(ui::animationsEnabled());
+    ui::setAnimationsEnabled(false);
+}
+
+TEST(PageTransitionTest, NewScreenIsDrawnLineByLine) {
+    const auto off = runThreeLines("0\n", false);
+    const auto on = runThreeLines("0\n", true);
+    EXPECT_EQ(on.flushes - off.flushes, SCREEN_LINES);
+    EXPECT_EQ(on.output, off.output);  // 轉場只差停頓，輸出完全一樣
+}
+
+TEST(PageTransitionTest, NoTransitionWhenRedrawingSameScreen) {
+    // 輸入錯誤、切換語言後重畫同一個畫面：只有第一次進來有轉場
+    const auto off = runThreeLines("9\nabc\nL\nL\n0\n", false);
+    const auto on = runThreeLines("9\nabc\nL\nL\n0\n", true);
+    EXPECT_EQ(on.flushes - off.flushes, SCREEN_LINES);
+    EXPECT_EQ(on.output, off.output);
+    ui::setLang(ui::Lang::Zh);
+}
+
+TEST(PageTransitionTest, NoTransitionAfterActionThatStaysOnScreen) {
+    // 動作沒有換畫面（例如移除購物車餐點）：只多了按下回饋那一次 flush，重畫不播轉場
+    const auto off = runThreeLines("1\n0\n", false);
+    const auto on = runThreeLines("1\n0\n", true);
+    EXPECT_EQ(on.flushes - off.flushes, SCREEN_LINES + 1);
+}
+
+TEST(PageTransitionTest, TransitionWhenComingBackFromAnotherScreen) {
+    const ui::Action openOther = [](ui::Io& io) { ui::clearScreen(io.out); };
+    const auto off = runThreeLines("1\n0\n", false, openOther);
+    const auto on = runThreeLines("1\n0\n", true, openOther);
+    // 進來一次、按下回饋一次、回來再一次
+    EXPECT_EQ(on.flushes - off.flushes, SCREEN_LINES + 1 + SCREEN_LINES);
+}
+
+TEST(PageTransitionTest, SwitchAlsoTurnsOffPressFeedback) {
+    const auto off = runThreeLines("1\n0\n", false);
+    EXPECT_FALSE(contains(off.output, ui::color::KEY_PRESSED));
+    const auto on = runThreeLines("1\n0\n", true);
+    EXPECT_TRUE(contains(on.output, ui::color::KEY_PRESSED));
+}
+
+TEST(PageTransitionTest, LongScreenTakesAtMost200Milliseconds) {
+    const AnimationsOn on;
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    const auto start = std::chrono::steady_clock::now();
+    // 200 行若每行都停 8 毫秒要 1.6 秒；上限 200 毫秒，留寬裕避免機器忙時誤判
+    ui::runScreen(io, [](ui::Hotkeys&) { return ui::Block(200, "行"); });
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_GE(elapsed, std::chrono::milliseconds{150});  // 行數多也還是有轉場（每行停的時間變短）
+    EXPECT_LT(elapsed, std::chrono::milliseconds{800});
 }
