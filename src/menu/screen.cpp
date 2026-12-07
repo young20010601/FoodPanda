@@ -1,8 +1,14 @@
 #include "menu/screen.h"
 
 #include <cstddef>
+#include <limits>
+#include <optional>
+#include <ostream>
+#include <string>
 #include <vector>
 
+#include "common/input.h"
+#include "store_account/screen.h"
 #include "ui/features.h"
 
 namespace menu {
@@ -36,6 +42,167 @@ std::string padLeft(const std::string& text, std::size_t width) {
 
 void openMenu(ui::Io& io, const common::Store& store) {
     ui::runScreen(io, [&store](ui::Hotkeys& keys) { return renderMenu(store, keys); });
+}
+
+std::optional<std::string> readEditName(ui::Io& io) {
+    while (true) {
+        io.out << ui::t("餐點名稱（不可空白）：", "Item name (cannot be blank): ");
+        const auto name = common::readLine(io.in);
+        if (!name || isValidName(*name)) {
+            return name;
+        }
+        io.out << editMessage(EditResult::BadName) << '\n';
+    }
+}
+
+void runItemEditor(ui::Io& io, int storeId, int itemId) {
+    std::string status;
+    ui::runScreen(io, [&status, storeId, itemId](ui::Hotkeys& keys) {
+        const common::Store* store = catalog().findStore(storeId);
+        const common::MenuItem* item = catalog().findItem(itemId);
+        ui::Block content;
+        if (store == nullptr || item == nullptr) {
+            content.push_back(ui::t("這道餐點已不存在。", "This item no longer exists."));
+        } else {
+            content.push_back(ui::t("店家：", "Store: ") + store->name);
+            content.push_back(ui::t("餐點：", "Item: ") + item->name + "  $" + std::to_string(item->price) + "  " +
+                              (item->stock < 0 ? ui::t("不限量", "Unlimited")
+                                               : item->stock == 0 ? ui::t("售完", "Sold out")
+                                                                  : ui::t("庫存 ", "Stock ") +
+                                                                        std::to_string(item->stock)));
+            content.push_back("");
+            const std::string renameKey = keys.add([&status, itemId](ui::Io& io) {
+                while (true) {
+                    const auto name = readEditName(io);
+                    if (!name) {
+                        return;
+                    }
+                    const EditResult result = catalog().renameItem(itemId, *name);
+                    status = result == EditResult::Ok ? ui::t("餐點名稱已更新。", "Item name updated.")
+                                                      : editMessage(result);
+                    if (result != EditResult::DuplicateName) {
+                        return;
+                    }
+                    io.out << status << '\n';
+                }
+            });
+            content.push_back(renameKey + " " + ui::t("修改名稱", "Rename"));
+            const std::string priceKey = keys.add([&status, itemId](ui::Io&) {
+                const auto price =
+                    common::readInt(ui::t("輸入新價格（1～100000 元）：", "Enter the new price (1-100000): "),
+                                    1, MAX_PRICE);
+                if (price) {
+                    const EditResult result = catalog().setPrice(itemId, *price);
+                    status = result == EditResult::Ok ? ui::t("價格已更新。", "Price updated.") : editMessage(result);
+                }
+            });
+            content.push_back(priceKey + " " + ui::t("修改價格", "Change price"));
+            const std::string stockKey = keys.add([&status, itemId](ui::Io&) {
+                const auto stock = common::readInt(
+                    ui::t("輸入庫存（-1 不限量、0 售完、正數為數量）：",
+                          "Enter stock (-1 unlimited, 0 sold out, positive for quantity): "),
+                    -1, std::numeric_limits<int>::max());
+                if (stock) {
+                    const EditResult result = catalog().setStock(itemId, *stock);
+                    status = result == EditResult::Ok ? ui::t("庫存已更新。", "Stock updated.") : editMessage(result);
+                }
+            });
+            content.push_back(stockKey + " " + ui::t("修改庫存", "Change stock"));
+            const std::string removeKey = keys.add([&status, itemId](ui::Io&) {
+                const auto confirmed = common::readInt(
+                    ui::t("永久刪除這道餐點？（1 確認，0 取消）：",
+                          "Permanently delete this item? (1 confirm, 0 cancel): "),
+                    0, 1);
+                if (!confirmed) {
+                    return;
+                }
+                if (*confirmed == 0) {
+                    status = ui::t("已取消刪除。", "Deletion cancelled.");
+                    return;
+                }
+                const EditResult result = catalog().removeItem(itemId);
+                status = result == EditResult::Ok ? ui::t("餐點已永久刪除。", "Item permanently deleted.")
+                                                  : editMessage(result);
+            });
+            content.push_back(removeKey + " " + ui::t("永久刪除", "Delete permanently"));
+        }
+        if (!status.empty()) {
+            content.push_back("");
+            content.push_back(ui::paint(status, ui::color::GRAY));
+        }
+        return ui::box(content, 60, ui::color::MAGENTA, ui::t("菜單與庫存", "Menu & stock"));
+    });
+}
+
+void runStoreEditor(ui::Io& io, int storeId) {
+    std::string status;
+    ui::runScreen(io, [&status, storeId](ui::Hotkeys& keys) {
+        const common::Store* store = catalog().findStore(storeId);
+        ui::Block content;
+        if (store == nullptr) {
+            content.push_back(ui::t("找不到這家店。", "Store not found."));
+            return ui::box(content, 76, ui::color::LINE, ui::t("菜單與庫存", "Menu & stock"));
+        }
+        content.push_back(ui::t("選擇餐點進行修改，或新增餐點。", "Select an item to edit, or add an item."));
+        content.push_back("");
+        for (const common::MenuItem& item : store->items) {
+            const std::string key = keys.add([storeId, itemId = item.id](ui::Io& io) {
+                runItemEditor(io, storeId, itemId);
+            });
+            const std::string stock = item.stock < 0 ? ui::t("不限量", "Unlimited")
+                                                     : item.stock == 0 ? ui::t("售完", "Sold out")
+                                                                       : ui::t("庫存 ", "Stock ") +
+                                                                             std::to_string(item.stock);
+            content.push_back(key + " " + item.name + "  $" + std::to_string(item.price) + "  " + stock);
+        }
+        const std::string addKey = keys.add([&status, storeId](ui::Io& io) {
+            const auto price =
+                common::readInt(ui::t("輸入價格（1～100000 元）：", "Enter the price (1-100000): "), 1, MAX_PRICE);
+            if (!price) {
+                return;
+            }
+            const auto stock = common::readInt(
+                ui::t("輸入庫存（-1 不限量、0 售完、正數為數量）：",
+                      "Enter stock (-1 unlimited, 0 sold out, positive for quantity): "),
+                -1, std::numeric_limits<int>::max());
+            if (!stock) {
+                return;
+            }
+            while (true) {
+                const auto name = readEditName(io);
+                if (!name) {
+                    return;
+                }
+                const EditResult result = catalog().addItem(storeId, *name, *price, *stock);
+                status = result == EditResult::Ok ? ui::t("餐點已新增。", "Item added.") : editMessage(result);
+                if (result != EditResult::DuplicateName) {
+                    return;
+                }
+                io.out << status << '\n';
+            }
+        });
+        content.push_back("");
+        content.push_back(addKey + " " + ui::t("新增餐點", "Add item"));
+        if (!status.empty()) {
+            content.push_back("");
+            content.push_back(ui::paint(status, ui::color::GRAY));
+        }
+        return ui::box(content, 76, ui::color::MAGENTA, ui::t("菜單與庫存：", "Menu & stock: ") + store->name);
+    });
+}
+
+void runMenuEditor(ui::Io& io) {
+    const common::Store* store = store_account::currentStore();
+    if (store == nullptr) {
+        ui::runScreen(io, [](ui::Hotkeys&) {
+            return ui::box({ui::paint(ui::t("目前沒有登入有效的店家，無法編輯菜單。",
+                                            "No authenticated store is available to edit."),
+                                      ui::color::RED)},
+                           60, ui::color::LINE, ui::t("菜單與庫存", "Menu & stock"));
+        });
+        return;
+    }
+    runStoreEditor(io, store->id);
 }
 
 }  // namespace
@@ -146,6 +313,7 @@ void registerMenuFeature(const std::filesystem::path& path) {
     catalog().load(path);
     ui::setRecommended(homeCards(catalog()));
     ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) { runMenu(io, catalog(), ui::selectedItem()); });
+    ui::registerFeature(ui::Feature::MenuEdit, [](ui::Io& io) { runMenuEditor(io); });
 }
 
 }  // namespace menu
