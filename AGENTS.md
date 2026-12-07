@@ -51,6 +51,7 @@
 - repo：https://github.com/young20010601/FoodPanda ，是 private repo，只有組員是 Collaborators。不要改成 public，也不要把程式碼放到其他地方（規則禁止各組分享程式碼）
 - 主要分支是 `main`，任何時候都要能編譯、測試全部通過；不直接 commit 或 push 到 `main`
 - 開始工作前先 `git switch main` 再 `git pull`，然後從 `main` 開新分支，名稱用「模組/功能」，例如 `cart/coupon`
+- 每次 `git pull` 或 `git merge origin/main` 之後，如果輸出列出 `AGENTS.md` 有變動，要先重新讀一次 AGENTS.md 再繼續工作；對話開始時讀到的是舊版規則，不重讀就會照舊規則做事
 - 一次 commit 只做一件事，訊息格式是「模組: 中文簡述」，例如 `cart: 新增優惠券折抵`；commit 前先看 `git diff`，只 commit 跟這次工作有關的檔案
 - 不要 commit 編譯產物（`food_order`、`run_tests`、`*.o`、`*.exe`）
 - commit 要用組員自己的 GitHub 帳號，commit 紀錄是分工證明
