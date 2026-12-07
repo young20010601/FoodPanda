@@ -2,6 +2,7 @@
 
 #include <iostream>
 
+#include "ads/screen.h"
 #include "account/screen.h"
 #include "cart/screen.h"
 #include "menu/screen.h"
@@ -20,6 +21,7 @@ int main() {
     ranking::registerRankingFeature();
     schedule::registerScheduleFeature();  // 要在 menu 之後：預約要查店家和餐點
     pickup::registerPickupFeature();      // 要在 schedule 之後：🔔 要算到時間的預約
+    ads::registerAdsFeature();
     store_account::registerStoreAccountFeature();
     ui::Io io{std::cin, std::cout};
     ui::runApp(io);
