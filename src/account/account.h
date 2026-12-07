@@ -22,24 +22,31 @@ constexpr std::size_t MAX_NICKNAME_WIDTH = 16;  // 顯示寬度，中文一個�
 
 // 學號去掉前後空白、英文字母轉大寫，例如 " b12902001 " → "B12902001"
 std::string normalizeStudentId(const std::string& text);
-// 台大學號格式：1 個英文字母 + 8 位數字（請先 normalizeStudentId）
+// 台大學號格式（請先 normalizeStudentId）：1 個英文字母 + 2 位入學年 + 3 碼學系代碼 + 3 位流水號，
+// 例如 B10611018 是 110 學年入學、學系代碼 611（生機系）。學系代碼可以有英文字母，例如法律系是 A01。
 bool isValidStudentId(const std::string& studentId);
 // 暱稱：不可空白、不可含 '|'（資料檔的分隔符號）或控制字元、顯示寬度不超過 MAX_NICKNAME_WIDTH
 bool isValidNickname(const std::string& nickname);
 // 密碼：長度 MIN～MAX、只能用可見的 ASCII 字元（英數與符號，不含空白）
 bool isValidPassword(const std::string& password);
 
-// 一個學院和底下的大學部學系（學系用簡稱，例如「生物機電工程學系」寫成「生機系」）
+// 一個大學部學系
+struct Department {
+    std::string code;  // 學號第 4～6 碼，也就是台大學系代碼的前 3 碼，例如生機系 6110 → "611"
+    std::string name;  // 簡稱，例如「生物機電工程學系」寫成「生機系」
+};
+// 一個學院和底下的大學部學系
 struct College {
     std::string name;  // 學院簡稱，例如「生農學院」
-    std::vector<std::string> departments;
+    std::vector<Department> departments;
 };
 // 台大各學院與大學部學系，依學校的學院順序排列
 const std::vector<College>& colleges();
-// 所有學系依 colleges() 的順序攤平成一份清單，註冊時的號碼就是這份清單的順序（從 1 開始）
-// 系所排行榜請用同一份名稱
+// 所有學系名稱依 colleges() 的順序攤平成一份清單；系所排行榜請用同一份名稱
 const std::vector<std::string>& departments();
 bool isValidDepartment(const std::string& department);
+// 從學號的學系代碼查出學系名稱，例如 "B10611018" → "生機系"；格式不對或代碼不在清單裡回傳 nullopt
+std::optional<std::string> departmentOf(const std::string& studentId);
 
 // ── 密碼雜湊 ──
 
@@ -56,7 +63,7 @@ enum class RegisterResult {
     InvalidStudentId,
     DuplicateStudentId,
     InvalidNickname,
-    InvalidDepartment,
+    InvalidDepartment,  // 學號的學系代碼查不到台大大學部學系
     InvalidPassword,
     SaveFailed,  // 格式都對，但寫不進資料檔；帳號不會建立
 };
@@ -70,6 +77,7 @@ public:
     bool save() const;
 
     // 註冊新帳號，studentId 會先 normalizeStudentId；成功時立刻寫入檔案。
+    // 系所一律用 departmentOf(學號) 查出來的，user.department 傳什麼都不會用到。
     RegisterResult registerUser(const common::User& user, const std::string& password);
     // 學號和密碼都對才回傳使用者資料
     std::optional<common::User> login(const std::string& studentId, const std::string& password) const;
