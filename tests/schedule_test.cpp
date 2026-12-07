@@ -9,7 +9,6 @@
 #include "menu/menu.h"
 #include "schedule/schedule.h"
 #include "schedule/screen.h"
-#include "ui/app.h"
 #include "ui/widgets.h"
 
 namespace {
@@ -318,31 +317,4 @@ TEST_F(ScheduleFileTest, ScreensFitBoxWidth) {
             EXPECT_EQ(ui::displayWidth(boxed), 60u) << boxed;
         }
     }
-}
-
-TEST_F(ScheduleFileTest, HomeBellCountsDueBookings) {
-    schedule::registerScheduleFeature(path_);
-    const auto bellLine = [] {
-        ui::Hotkeys keys;
-        for (const auto& line : ui::renderFrontend(keys)) {
-            if (line.find("🔔") != std::string::npos) {
-                return line;
-            }
-        }
-        return std::string();
-    };
-    // 沒登入：不顯示數字（不再是示範資料的 2）
-    EXPECT_EQ(bellLine().find(ui::paint("2", ui::color::RED)), std::string::npos);
-
-    account::setCurrentUser(ME);
-    const auto now = schedule::nowTaipei();
-    schedule::reservations().add({0, ME.studentId, now - std::chrono::minutes{5}, 7, {{701, 1}}});
-    schedule::reservations().add({0, ME.studentId, now - std::chrono::minutes{1}, 7, {{701, 1}}});
-    schedule::reservations().add({0, ME.studentId, now + std::chrono::hours{2}, 7, {{701, 1}}});
-    EXPECT_NE(bellLine().find(ui::paint("2", ui::color::RED)), std::string::npos);
-
-    // 換一個沒有預約的人登入就沒有數字
-    account::setCurrentUser(OTHER);
-    EXPECT_EQ(bellLine().find(ui::paint("2", ui::color::RED)), std::string::npos);
-    schedule::reservations().load(dir_ / "none.txt");  // 測完清空全域資料
 }

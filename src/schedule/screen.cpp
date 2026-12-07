@@ -10,7 +10,6 @@
 #include "account/account.h"
 #include "common/input.h"
 #include "menu/screen.h"
-#include "ui/app.h"
 #include "ui/features.h"
 
 namespace schedule {
@@ -391,10 +390,6 @@ void registerScheduleFeature(const std::filesystem::path& path) {
     reservations().load(path);
     ui::registerFeature(ui::Feature::ScheduledOrder,
                         [](ui::Io& io) { runSchedule(io, reservations(), menu::catalog(), nowTaipei); });
-    ui::setReminderCounter([] {
-        const common::User* user = account::currentUser();
-        return user ? reservations().dueCount(user->studentId, nowTaipei()) : 0;
-    });
 }
 
 }  // namespace schedule

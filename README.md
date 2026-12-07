@@ -14,6 +14,7 @@
 
 | 時間（台灣） | 模組／項目 | 簡短摘要 | 合併者（GitHub） | PR／commit |
 | --- | --- | --- | --- | --- |
+| 2026-12-07 20:55 | pickup、schedule／取餐提醒 | 新增前台 🔔「取餐提醒」：列出到時間的預約和最近的取餐通知，看過就標成已讀；🔔 數字改由 pickup 計算（未讀通知 + 到時間的預約），從 schedule 搬過來；提供 pickup::notify 給之後的下單、接單功能送取餐通知，存在 data/pickups.txt；新增 11 個測試。尚未完成：下單、接單還沒做，目前沒有功能會實際送出取餐通知。 | joy234jy | [#18](https://github.com/young20010601/FoodPanda/pull/18) |
 | 2026-12-07 20:49 | order_history、store_account／模組文件 | 補齊兩個模組的 README.md 與 document.md 固定格式；README 已列用途、編譯執行、對外 API、參數、回傳值、範例與依賴，document 已列設計理由、資料結構、資料格式、錯誤處理、測試範圍及已知限制；程式功能與串接範圍未改變。 | seanwuuuu | [#17](https://github.com/young20010601/FoodPanda/pull/17) |
 | 2026-12-07 20:30 | account／前台登入 | 選「我是顧客」後要先登入學生帳號（登入、註冊或 0 返回），登入成功才進前台；離開前台自動登出，跟後台店家登入一致。ui 新增 `setFrontendAccessHandlers` 前台登入入口，由 account 接上；帳號畫面改成不放登出按鈕。尚未完成：忘記密碼、修改個人資料、隱藏密碼輸入。 | joy234jy | [#16](https://github.com/young20010601/FoodPanda/pull/16) |
 | 2026-12-07 20:23 | menu／後台菜單編輯 | 新增受後台登入保護的「菜單與庫存」畫面，限定登入店家可新增餐點、改名稱／價格／庫存及確認永久刪除；修改即時存檔，前台重新開啟可見。尚未完成：新增／刪除店家及修改店家資料；預設餐點與價格仍為示範資料。 | seanwuuuu | [967b78a](https://github.com/young20010601/FoodPanda/commit/967b78a6e22a4d9286063ae07960dbe7f7892eac) |
@@ -47,6 +48,7 @@
 │   ├── account/         帳號註冊、登入、登出（前台 👤）
 │   ├── common/          多個模組共用的程式（輸入工具 input.h、使用者 user.h、店家與餐點 store.h）
 │   ├── menu/            店家與菜單（台大周邊 50 家餐廳）
+│   ├── pickup/          取餐提醒（首頁 🔔：到時間的預約、取餐通知）
 │   ├── ranking/         系所排行榜（依各系累計訂單數即時排名）
 │   ├── schedule/        預約訂餐（選好餐點和取餐時間，時間到首頁 🔔 提醒）
 │   ├── store_account/   店家後台帳號與登入
