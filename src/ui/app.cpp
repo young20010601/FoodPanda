@@ -298,6 +298,11 @@ void setHomeData(const HomeData& data) { home() = data; }
 
 void setDashboard(const StoreDashboard& data) { dashboard() = data; }
 
+void setHomeAdvertisement(const std::string& title, const std::string& detail) {
+    home().adTitle = title;
+    home().adDetail = detail;
+}
+
 void setBackendStoreName(const std::string& name) { backendStoreName() = name; }
 
 void setRanking(const std::vector<RankEntry>& ranking) { home().ranking = ranking; }
