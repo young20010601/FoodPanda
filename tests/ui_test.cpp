@@ -168,7 +168,107 @@ TEST(BackendTest, EveryBackFeatureIsOnTheDashboard) {
         ui::Feature::CustomerChat, ui::Feature::RefundReview, ui::Feature::Blacklist,
         ui::Feature::Ads,          ui::Feature::FinanceReport, ui::Feature::UserLog,
     };
+    ui::setBackendAccessHandlers([](ui::Io&) { return true; }, [] {});
     EXPECT_EQ(pressAll(ui::renderBackend, back).size(), back.size());
+    ui::setBackendAccessHandlers({}, {});
+}
+
+TEST(BackendAccessTest, MainBackendEntryAuthenticatesAndLogsOut) {
+    int authenticationCalls = 0;
+    int logoutCalls = 0;
+    ui::setBackendAccessHandlers(
+        [&](ui::Io&) {
+            ++authenticationCalls;
+            ui::setBackendStoreName("認證測試店");
+            return true;
+        },
+        [&] {
+            ++logoutCalls;
+            ui::setBackendStoreName("");
+        });
+
+    std::istringstream input("2\n0\n0\n");
+    std::ostringstream output;
+    ui::Io io{input, output};
+    ui::runApp(io);
+
+    EXPECT_EQ(authenticationCalls, 1);
+    EXPECT_EQ(logoutCalls, 1);
+    EXPECT_NE(output.str().find("認證測試店"), std::string::npos);
+    ui::setBackendAccessHandlers({}, {});
+}
+
+TEST(BackendAccessTest, CancelledAuthenticationDoesNotOpenBackend) {
+    int authenticationCalls = 0;
+    int logoutCalls = 0;
+    ui::setBackendAccessHandlers(
+        [&](ui::Io&) {
+            ++authenticationCalls;
+            return false;
+        },
+        [&] { ++logoutCalls; });
+
+    std::istringstream input("2\n0\n");
+    std::ostringstream output;
+    ui::Io io{input, output};
+    ui::runApp(io);
+
+    EXPECT_EQ(authenticationCalls, 1);
+    EXPECT_EQ(logoutCalls, 0);
+    EXPECT_EQ(output.str().find("椰林雞腿便當"), std::string::npos);
+    ui::setBackendAccessHandlers({}, {});
+}
+
+TEST(BackendAccessTest, EveryBackendFeatureRequiresAuthentication) {
+    const std::vector<ui::Feature> backendFeatures = {
+        ui::Feature::AcceptOrders, ui::Feature::StoreOrders,  ui::Feature::PrepTime,
+        ui::Feature::OrderNotes,   ui::Feature::MenuEdit,     ui::Feature::ReplyReviews,
+        ui::Feature::CustomerChat, ui::Feature::RefundReview, ui::Feature::Blacklist,
+        ui::Feature::Ads,          ui::Feature::FinanceReport, ui::Feature::UserLog,
+    };
+    int authenticationCalls = 0;
+    int logoutCalls = 0;
+    ui::setBackendAccessHandlers(
+        [&](ui::Io&) {
+            ++authenticationCalls;
+            return false;
+        },
+        [&] { ++logoutCalls; });
+
+    std::istringstream input;
+    std::ostringstream output;
+    ui::Io io{input, output};
+    for (const ui::Feature feature : backendFeatures) {
+        ui::openFeature(io, feature);
+    }
+
+    EXPECT_EQ(authenticationCalls, static_cast<int>(backendFeatures.size()));
+    EXPECT_EQ(logoutCalls, 0);
+    ui::setBackendAccessHandlers({}, {});
+}
+
+TEST(BackendAccessTest, NestedBackendFeatureUsesExistingSession) {
+    int authenticationCalls = 0;
+    int logoutCalls = 0;
+    int featureCalls = 0;
+    ui::registerFeature(ui::Feature::MenuEdit, [&](ui::Io&) { ++featureCalls; });
+    ui::setBackendAccessHandlers(
+        [&](ui::Io&) {
+            ++authenticationCalls;
+            return true;
+        },
+        [&] { ++logoutCalls; });
+
+    std::istringstream input;
+    std::ostringstream output;
+    ui::Io io{input, output};
+    ui::runWithBackendAccess(io, [&](ui::Io& authorizedIo) { ui::openFeature(authorizedIo, ui::Feature::MenuEdit); });
+
+    EXPECT_EQ(authenticationCalls, 1);
+    EXPECT_EQ(featureCalls, 1);
+    EXPECT_EQ(logoutCalls, 1);
+    ui::registerFeature(ui::Feature::MenuEdit, [](ui::Io&) {});
+    ui::setBackendAccessHandlers({}, {});
 }
 
 TEST(LayoutTest, EveryNumberOnceAndLeftToRight) {

@@ -56,9 +56,14 @@ struct FeatureName {
 FeatureName featureName(Feature feature);
 
 using Handler = std::function<void(Io&)>;
+using BackendAuthenticator = std::function<bool(Io&)>;
+using BackendLogoutHandler = std::function<void()>;
 // 把功能接到介面上；同一個功能再註冊一次會覆蓋前一次
 void registerFeature(Feature feature, Handler handler);
 bool isRegistered(Feature feature);
+// 設定後台登入與登出流程，所有後台畫面都經過同一個驗證入口
+void setBackendAccessHandlers(BackendAuthenticator authenticate, BackendLogoutHandler logout);
+void runWithBackendAccess(Io& io, Handler handler);
 // 開啟功能畫面；還沒接上的功能會顯示「尚未開放」
 // item 是使用者在畫面上點的對象（例如店名、分類、訂單編號），功能裡用 selectedItem() 讀
 void openFeature(Io& io, Feature feature, const std::string& item = "");
