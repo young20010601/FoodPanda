@@ -25,6 +25,16 @@ BackendLogoutHandler& backendLogoutHandler() {
     return handler;
 }
 
+FrontendAuthenticator& frontendAuthenticator() {
+    static FrontendAuthenticator handler;
+    return handler;
+}
+
+FrontendLogoutHandler& frontendLogoutHandler() {
+    static FrontendLogoutHandler handler;
+    return handler;
+}
+
 bool& backendSessionActive() {
     static bool active = false;
     return active;
@@ -132,6 +142,21 @@ void runWithBackendAccess(Io& io, Handler handler) {
         if (backendLogoutHandler()) {
             backendLogoutHandler()();
         }
+    }
+}
+
+void setFrontendAccessHandlers(FrontendAuthenticator authenticate, FrontendLogoutHandler logout) {
+    frontendAuthenticator() = std::move(authenticate);
+    frontendLogoutHandler() = std::move(logout);
+}
+
+void runWithFrontendAccess(Io& io, Handler handler) {
+    if (frontendAuthenticator() && !frontendAuthenticator()(io)) {
+        return;
+    }
+    handler(io);
+    if (frontendLogoutHandler()) {
+        frontendLogoutHandler()();
     }
 }
 

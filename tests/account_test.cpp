@@ -239,7 +239,7 @@ TEST_F(AccountFileTest, ScreenRegisterWithRetries) {
     EXPECT_NE(out.str().find("註冊成功"), std::string::npos);
 }
 
-TEST_F(AccountFileTest, ScreenLoginFailThenSucceedThenLogout) {
+TEST_F(AccountFileTest, ScreenLoginFailThenSucceed) {
     account::AccountStore store;
     store.load(path_);
     std::istringstream in("1\nB12902001\nwrong1\n1\nB12902001\ndemo1234\n0\n");
@@ -250,10 +250,69 @@ TEST_F(AccountFileTest, ScreenLoginFailThenSucceedThenLogout) {
     ASSERT_NE(account::currentUser(), nullptr);
     EXPECT_EQ(account::currentUser()->nickname, "示範同學");
 
-    std::istringstream in2("1\n0\n");  // 登入後 1 是登出
-    ui::Io io2{in2, out};
+    // 登入後帳號畫面沒有登出按鈕（離開前台才登出），按 1 不會登出
+    std::istringstream in2("1\n0\n");
+    std::ostringstream out2;
+    ui::Io io2{in2, out2};
     account::runAccountScreen(io2, store);
-    EXPECT_EQ(account::currentUser(), nullptr);
+    EXPECT_NE(account::currentUser(), nullptr);
+    EXPECT_NE(out2.str().find("自動登出"), std::string::npos);
+}
+
+TEST_F(AccountFileTest, LoginGateLogsIn) {
+    account::AccountStore store;
+    store.load(path_);
+    std::istringstream in("1\nB12902001\ndemo1234\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    EXPECT_TRUE(account::runLoginGate(io, store));
+    ASSERT_NE(account::currentUser(), nullptr);
+    EXPECT_EQ(account::currentUser()->studentId, "B12902001");
+}
+
+TEST_F(AccountFileTest, LoginGateRetriesWrongPasswordAndBadInput) {
+    account::AccountStore store;
+    store.load(path_);
+    std::istringstream in("1\nB12902001\nwrong1\nabc\n9\n\n1\nB12902001\ndemo1234\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    EXPECT_TRUE(account::runLoginGate(io, store));
+    EXPECT_NE(out.str().find("學號或密碼錯誤"), std::string::npos);
+    EXPECT_NE(out.str().find("請輸入 0、1 或 2"), std::string::npos);
+    EXPECT_NE(account::currentUser(), nullptr);
+}
+
+TEST_F(AccountFileTest, LoginGateRegisterLogsIn) {
+    account::AccountStore store;
+    store.load(path_);
+    std::istringstream in("2\nB11902099\n小明\n1\nsecret1\nsecret1\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    EXPECT_TRUE(account::runLoginGate(io, store));
+    ASSERT_NE(account::currentUser(), nullptr);
+    EXPECT_EQ(account::currentUser()->studentId, "B11902099");
+}
+
+TEST_F(AccountFileTest, LoginGateBackAndEofReturnFalse) {
+    account::AccountStore store;
+    store.load(path_);
+    std::ostringstream out;
+    for (const std::string input : {"0\n", "", "1\nB12902001\n\n0\n"}) {
+        std::istringstream in(input);
+        ui::Io io{in, out};
+        EXPECT_FALSE(account::runLoginGate(io, store)) << input;
+        EXPECT_EQ(account::currentUser(), nullptr);
+    }
+}
+
+TEST_F(AccountFileTest, LoginGateSkipsWhenAlreadyLoggedIn) {
+    account::setCurrentUser(NEW_USER);
+    account::AccountStore store;
+    std::istringstream in;
+    std::ostringstream out;
+    ui::Io io{in, out};
+    EXPECT_TRUE(account::runLoginGate(io, store));
+    EXPECT_TRUE(out.str().empty());
 }
 
 TEST_F(AccountFileTest, ScreenCancelAndEofDoNotHang) {

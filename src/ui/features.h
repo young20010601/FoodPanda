@@ -64,6 +64,12 @@ bool isRegistered(Feature feature);
 // 設定後台登入與登出流程，所有後台畫面都經過同一個驗證入口
 void setBackendAccessHandlers(BackendAuthenticator authenticate, BackendLogoutHandler logout);
 void runWithBackendAccess(Io& io, Handler handler);
+// 設定前台（顧客）登入與登出流程：進前台前先驗證，驗證失敗（取消）就不進前台，離開前台時登出。
+// 沒設定時前台不用登入（例如只測介面的測試）
+using FrontendAuthenticator = std::function<bool(Io&)>;
+using FrontendLogoutHandler = std::function<void()>;
+void setFrontendAccessHandlers(FrontendAuthenticator authenticate, FrontendLogoutHandler logout);
+void runWithFrontendAccess(Io& io, Handler handler);
 // 開啟功能畫面；還沒接上的功能會顯示「尚未開放」
 // item 是使用者在畫面上點的對象（例如店名、分類、訂單編號），功能裡用 selectedItem() 讀
 void openFeature(Io& io, Feature feature, const std::string& item = "");

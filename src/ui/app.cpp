@@ -353,7 +353,9 @@ Block renderBackend(Hotkeys& keys) {
                                         }));
 }
 
-void runFrontend(Io& io) { runScreen(io, renderFrontend); }
+void runFrontend(Io& io) {
+    runWithFrontendAccess(io, [](Io& frontendIo) { runScreen(frontendIo, renderFrontend); });
+}
 
 void runBackend(Io& io) {
     runWithBackendAccess(io, [](Io& backendIo) { runScreen(backendIo, renderBackend); });
