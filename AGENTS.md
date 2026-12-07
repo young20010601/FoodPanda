@@ -43,6 +43,7 @@
 ## 協作
 - 只修改自己負責的模組資料夾；要動別人的模組或 `src/common/`，先停下來問我
 - 每個模組資料夾要有 README.md（對外 API 與用法）和 document.md（設計、規格、資料格式）
+- AI 開始任何工作（新增功能、修改、修 bug）之前，一定要先了解專案已經有的功能：讀根目錄 README.md 的「目前進度」和資料夾結構，再讀 `src/` 底下各模組資料夾的 README.md（對外 API 與用法）；有現成的函式就直接用，不要重複實作別人已經做好的功能；例如目前登入的顧客用 `account::currentUser()`、店家和餐點用 `menu::catalog()`、通知顧客取餐用 `pickup::notify`
 - 完成修改後，用白話說明改了什麼、為什麼這樣設計，讓負責的組員在 Demo Day 被隨機點到時答得出來
 - 程式碼在 2026/12/23 23:59 前繳交到 NTU Cool；Demo Day 只能展示這個繳交版本，不能展示之後修改的版本或預錄畫面
 
@@ -50,6 +51,7 @@
 - repo：https://github.com/young20010601/FoodPanda ，是 private repo，只有組員是 Collaborators。不要改成 public，也不要把程式碼放到其他地方（規則禁止各組分享程式碼）
 - 主要分支是 `main`，任何時候都要能編譯、測試全部通過；不直接 commit 或 push 到 `main`
 - 開始工作前先 `git switch main` 再 `git pull`，然後從 `main` 開新分支，名稱用「模組/功能」，例如 `cart/coupon`
+- 每次 `git pull` 或 `git merge origin/main` 之後，如果輸出列出 `AGENTS.md` 有變動，要先重新讀一次 AGENTS.md 再繼續工作；對話開始時讀到的是舊版規則，不重讀就會照舊規則做事
 - 一次 commit 只做一件事，訊息格式是「模組: 中文簡述」，例如 `cart: 新增優惠券折抵`；commit 前先看 `git diff`，只 commit 跟這次工作有關的檔案
 - 不要 commit 編譯產物（`food_order`、`run_tests`、`*.o`、`*.exe`）
 - commit 要用組員自己的 GitHub 帳號，commit 紀錄是分工證明

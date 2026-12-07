@@ -6,6 +6,7 @@
 #include "cart/screen.h"
 #include "menu/screen.h"
 #include "order_history/order_history.h"
+#include "pickup/screen.h"
 #include "ranking/ranking.h"
 #include "schedule/screen.h"
 #include "store_account/screen.h"
@@ -18,6 +19,7 @@ int main() {
     order_history::registerOrderHistoryFeature();
     ranking::registerRankingFeature();
     schedule::registerScheduleFeature();  // 要在 menu 之後：預約要查店家和餐點
+    pickup::registerPickupFeature();      // 要在 schedule 之後：🔔 要算到時間的預約
     store_account::registerStoreAccountFeature();
     ui::Io io{std::cin, std::cout};
     ui::runApp(io);
