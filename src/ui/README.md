@@ -66,7 +66,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 
 ## 開場動畫
 
-程式一開始（`runApp`）會先顯示置中的方塊大字「臺大」，下面是「訂　　餐　　系　　統」和副標「NTU Food Order」，顏色從淡灰漸層到深色，共約 1 秒，接著進入口畫面。動畫關閉（`setAnimationsEnabled(false)`）時直接進入口。組員不用做任何事。
+程式一開始（`runApp`）會先顯示置中的方塊大字「台大訂餐系統」和副標「NTU Food Order」，顏色從淡灰漸層到深色，共約 3 秒；結束時清掉整個畫面，再進入口畫面。動畫關閉（`setAnimationsEnabled(false)`）時直接進入口。組員不用做任何事。
 
 ## 頁面轉場
 
