@@ -346,4 +346,193 @@ TEST(CartScreenTest, SkipsInvalidRowsAndReportsTheLoadWarning) {
     EXPECT_NE(output.str().find("無效或已不可購買的餐點，已略過"), std::string::npos);
 }
 
+TEST(GroupOrderStoreTest, CreatesJoinsPersistsAndManagesMemberItems) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_group_order_store_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::filesystem::remove_all(path); }
+    } cleanup{dir};
+
+    cart::GroupOrderStore store;
+    std::string error;
+    ASSERT_TRUE(store.load(dir / "group_orders.txt", error)) << error;
+    const auto code = store.create("B12902001", 1);
+    ASSERT_TRUE(code.has_value());
+    EXPECT_EQ(*code, "000001");
+    EXPECT_EQ(store.join("bad-code", "B12902002"), cart::GroupOrderResult::InvalidCode);
+    EXPECT_EQ(store.join(*code, "B12902002"), cart::GroupOrderResult::Ok);
+    EXPECT_EQ(store.join(*code, "B12902002"), cart::GroupOrderResult::AlreadyInGroup);
+    EXPECT_FALSE(store.create("B12902002", 2).has_value());
+    EXPECT_EQ(store.addItem("B12902002", 2, 201, 1, 5), cart::GroupOrderResult::StoreMismatch);
+    EXPECT_EQ(store.addItem("B12902002", 1, 101, 2, 3), cart::GroupOrderResult::Ok);
+    EXPECT_EQ(store.addItem("B12902002", 1, 101, 2, 3),
+              cart::GroupOrderResult::InsufficientStock);
+    EXPECT_EQ(store.addItem("B12902001", 1, 101, 1, 3), cart::GroupOrderResult::Ok);
+    ASSERT_TRUE(store.save());
+
+    cart::GroupOrderStore loaded;
+    ASSERT_TRUE(loaded.load(dir / "group_orders.txt", error)) << error;
+    const cart::GroupOrder* group = loaded.find(*code);
+    ASSERT_NE(group, nullptr);
+    ASSERT_EQ(group->participants.size(), 2u);
+    ASSERT_EQ(group->items.size(), 2u);
+    EXPECT_EQ(loaded.leave("B12902002"), cart::GroupOrderResult::Ok);
+    EXPECT_EQ(loaded.leave("B12902001"), cart::GroupOrderResult::CreatorMustDisband);
+    group = loaded.find(*code);
+    ASSERT_NE(group, nullptr);
+    ASSERT_EQ(group->items.size(), 1u);
+    EXPECT_EQ(group->items.front().studentId, "B12902001");
+    EXPECT_EQ(loaded.disband("B12902001"), cart::GroupOrderResult::Ok);
+    ASSERT_TRUE(loaded.save());
+
+    cart::GroupOrderStore reloaded;
+    ASSERT_TRUE(reloaded.load(dir / "group_orders.txt", error)) << error;
+    EXPECT_TRUE(reloaded.groups().empty());
+    const auto nextCode = reloaded.create("B12902001", 1);
+    ASSERT_TRUE(nextCode.has_value());
+    EXPECT_EQ(*nextCode, "000002");
+}
+
+TEST(GroupOrderStoreTest, RejectsInvalidDataWithoutOverwritingIt) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_invalid_group_order_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::filesystem::remove_all(path); }
+    } cleanup{dir};
+
+    const std::filesystem::path path = dir / "group_orders.txt";
+    {
+        std::ofstream file(path);
+        ASSERT_TRUE(file);
+        file << "GROUP_ORDERS|1|2\nG|000001|B12902001|1\n";
+    }
+
+    cart::GroupOrderStore store;
+    std::string error;
+    EXPECT_FALSE(store.load(path, error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(store.save());
+    std::ifstream file(path);
+    const std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(contents, "GROUP_ORDERS|1|2\nG|000001|B12902001|1\n");
+}
+
+TEST(CartScreenTest, GroupOrderSharesOneDeliveryFeeAndKeepsPersonalCartsSeparate) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_group_order_screen_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            account::logout();
+            std::filesystem::remove_all(path);
+            ui::setLang(ui::Lang::Zh);
+        }
+    } cleanup{dir};
+
+    ui::setLang(ui::Lang::Zh);
+    menu::registerMenuFeature(dir / "stores.txt");
+    cart::registerCartFeatures(dir / "cart_data.txt", dir / "group_orders.txt");
+    ASSERT_FALSE(menu::catalog().stores().empty());
+
+    const common::Store* selectedStore = nullptr;
+    const common::MenuItem* selectedItem = nullptr;
+    std::size_t selectedStoreIndex = 0;
+    for (std::size_t i = 0; i < menu::catalog().stores().size() && selectedItem == nullptr; ++i) {
+        const common::Store& store = menu::catalog().stores()[i];
+        for (const common::MenuItem& item : store.items) {
+            if (item.stock != 0) {
+                selectedStore = &store;
+                selectedItem = &item;
+                selectedStoreIndex = i;
+                break;
+            }
+        }
+    }
+    ASSERT_NE(selectedStore, nullptr);
+    ASSERT_NE(selectedItem, nullptr);
+
+    account::setCurrentUser({"B12902001", "顧客甲", "資工系"});
+    std::istringstream createInput("1\n" + std::to_string(selectedStoreIndex + 1) + "\n0\n");
+    std::ostringstream createOutput;
+    ui::Io createIo{createInput, createOutput};
+    ui::openFeature(createIo, ui::Feature::MergeOrder);
+    EXPECT_NE(createOutput.str().find("000001"), std::string::npos);
+
+    account::setCurrentUser({"B12902002", "顧客乙", "資工系"});
+    std::istringstream joinInput("2\n000001\n0\n");
+    std::ostringstream joinOutput;
+    ui::Io joinIo{joinInput, joinOutput};
+    ui::openFeature(joinIo, ui::Feature::MergeOrder);
+    EXPECT_NE(joinOutput.str().find("已加入拼單"), std::string::npos);
+
+    const std::string selection = selectedStore->name + "｜" + selectedItem->name;
+    for (const common::User& user : {common::User{"B12902001", "顧客甲", "資工系"},
+                                     common::User{"B12902002", "顧客乙", "資工系"}}) {
+        account::setCurrentUser(user);
+        std::istringstream addInput("0\n");
+        std::ostringstream addOutput;
+        ui::Io addIo{addInput, addOutput};
+        ui::openFeature(addIo, ui::Feature::Cart, selection);
+        EXPECT_NE(addOutput.str().find("已加入拼單"), std::string::npos);
+    }
+
+    const common::Store* otherStore = nullptr;
+    const common::MenuItem* otherItem = nullptr;
+    for (const common::Store& store : menu::catalog().stores()) {
+        if (store.id == selectedStore->id) {
+            continue;
+        }
+        for (const common::MenuItem& item : store.items) {
+            if (item.stock != 0) {
+                otherStore = &store;
+                otherItem = &item;
+                break;
+            }
+        }
+        if (otherItem != nullptr) {
+            break;
+        }
+    }
+    ASSERT_NE(otherStore, nullptr);
+    ASSERT_NE(otherItem, nullptr);
+    account::setCurrentUser({"B12902002", "顧客乙", "資工系"});
+    std::istringstream wrongStoreInput("0\n");
+    std::ostringstream wrongStoreOutput;
+    ui::Io wrongStoreIo{wrongStoreInput, wrongStoreOutput};
+    ui::openFeature(wrongStoreIo, ui::Feature::Cart,
+                    otherStore->name + "｜" + otherItem->name);
+    EXPECT_NE(wrongStoreOutput.str().find("只能加入指定店家"), std::string::npos);
+
+    std::istringstream personalCartInput("0\n");
+    std::ostringstream personalCartOutput;
+    ui::Io personalCartIo{personalCartInput, personalCartOutput};
+    ui::openFeature(personalCartIo, ui::Feature::Cart);
+    EXPECT_NE(personalCartOutput.str().find("購物車目前是空的"), std::string::npos);
+
+    std::istringstream summaryInput("0\n");
+    std::ostringstream summaryOutput;
+    ui::Io summaryIo{summaryInput, summaryOutput};
+    ui::openFeature(summaryIo, ui::Feature::PlaceOrder);
+    const std::string summary = summaryOutput.str();
+    EXPECT_NE(summary.find("B12902001"), std::string::npos);
+    EXPECT_NE(summary.find("B12902002"), std::string::npos);
+    EXPECT_NE(summary.find("拼單試算應付"), std::string::npos);
+    const int groupSubtotal = selectedItem->price * 2;
+    const int deliveryFee =
+        selectedStore->area == "溫州街" || selectedStore->area == "公館" ? 15 : 25;
+    const int amountDue = groupSubtotal + (groupSubtotal >= cart::FREE_SHIPPING_THRESHOLD ? 0 : deliveryFee);
+    EXPECT_NE(summary.find("拼單餐點總小計：$" + std::to_string(groupSubtotal)), std::string::npos);
+    EXPECT_NE(summary.find("拼單試算應付：$" + std::to_string(amountDue)), std::string::npos);
+    const std::string feeLabel = "外送費（整筆只計一次）";
+    const std::size_t feePosition = summary.find(feeLabel);
+    ASSERT_NE(feePosition, std::string::npos);
+    EXPECT_EQ(summary.find(feeLabel, feePosition + feeLabel.size()), std::string::npos);
+}
+
 }  // namespace
