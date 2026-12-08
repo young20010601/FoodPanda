@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <optional>
 #include <set>
@@ -718,36 +719,141 @@ TEST(SplashTest, NothingWhenAnimationsOff) {
     EXPECT_FALSE(contains(runAppOutput("0\n"), "NTU Food Order"));
 }
 
-TEST(SplashTest, FadesFromLightGrayToDarkInAboutOneSecond) {
+TEST(SplashTest, FadesFromLightGrayToDarkInThreeSeconds) {
     const AnimationsOn on;
     const std::string out = splashOutput();
-    // 10 格、每格 100 毫秒，總共 1 秒
-    EXPECT_EQ(waits, std::vector<std::chrono::microseconds>(10, std::chrono::milliseconds{100}));
-    // 顏色依序從 253（淡灰）變深到 235
-    std::size_t last = 0;
-    for (int gray = 253; gray >= 235; gray -= 2) {
-        const auto pos = out.find("38;5;" + std::to_string(gray) + "m");
-        ASSERT_NE(pos, std::string::npos) << gray;
-        EXPECT_GE(pos, last) << gray;
-        last = pos;
+    // 20 格、每格 150 毫秒，總共 3000 毫秒
+    EXPECT_EQ(waits, std::vector<std::chrono::microseconds>(20, std::chrono::milliseconds{150}));
+    EXPECT_EQ(totalWait(), std::chrono::milliseconds{3000});
+    // 依序取出每格用的灰階（每格 16 行，每行一個 \x1b[38;5;Nm）
+    std::vector<int> frameGrays;
+    int codes = 0;
+    const std::string prefix = "\x1b[38;5;";
+    for (auto pos = out.find(prefix); pos != std::string::npos; pos = out.find(prefix, pos + 1)) {
+        const int gray = std::stoi(out.substr(pos + prefix.size()));
+        if (codes++ % 16 == 0) {
+            frameGrays.push_back(gray);
+        } else {
+            EXPECT_EQ(gray, frameGrays.back());  // 同一格每行同色
+        }
+    }
+    EXPECT_EQ(codes, 20 * 16);
+    ASSERT_EQ(frameGrays.size(), 20u);
+    EXPECT_EQ(frameGrays.front(), 254);  // 淡灰
+    EXPECT_EQ(frameGrays.back(), 235);   // 跟一般文字同色
+    for (std::size_t i = 1; i < frameGrays.size(); ++i) {
+        EXPECT_EQ(frameGrays[i], frameGrays[i - 1] - 1) << i;  // 每格深一階：相鄰不重複、變化最平順
     }
 }
 
-TEST(SplashTest, LogoFitsIn92ColumnsWithSubtitle) {
+namespace {
+
+const std::string CLEAR = std::string(ui::color::BASE) + "\x1b[2J\x1b[H";
+// 開場結束：先回左上角原地擦掉（\x1b[J），再清畫面
+const std::string SPLASH_END = std::string(ui::color::BASE) + "\x1b[H\x1b[J" + CLEAR;
+
+// 把開場動畫的輸出切成一格一格：第一格前是清畫面，之後每格以 \x1b[H 開頭，最後是 SPLASH_END
+std::vector<std::string> splashFrames(const std::string& out) {
+    std::vector<std::string> frames;
+    if (!out.starts_with(CLEAR) || !out.ends_with(SPLASH_END)) {
+        return frames;
+    }
+    const std::string body = out.substr(CLEAR.size(), out.size() - CLEAR.size() - SPLASH_END.size());
+    std::size_t begin = 0;
+    for (std::size_t home = body.find("\x1b[H"); home != std::string::npos; home = body.find("\x1b[H", begin)) {
+        frames.push_back(body.substr(begin, home - begin));
+        begin = home + 3;
+    }
+    frames.push_back(body.substr(begin));
+    return frames;
+}
+
+std::vector<std::string> splitLines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) {
+        lines.push_back(line);
+    }
+    return lines;
+}
+
+bool hasBlock(const std::string& line) {
+    return contains(line, "█") || contains(line, "▀") || contains(line, "▄");
+}
+
+}  // namespace
+
+TEST(SplashTest, SixBigCharactersFitIn92ColumnsAnd16Lines) {
+    const AnimationsOn on;
+    const auto frames = splashFrames(splashOutput());
+    ASSERT_EQ(frames.size(), 20u);
+    for (const auto& frame : frames) {
+        const auto lines = splitLines(frame);
+        EXPECT_LE(lines.size(), 16u);
+        int logoLines = 0;
+        for (const auto& line : lines) {
+            EXPECT_LE(ui::displayWidth(line), 92u) << line;
+            logoLines += hasBlock(line) ? 1 : 0;
+        }
+        EXPECT_EQ(logoLines, 9);  // 「台大訂餐系統」每字 18 點高，半格方塊一行畫兩點
+        EXPECT_TRUE(contains(frame, "NTU Food Order"));
+    }
+}
+
+TEST(SplashTest, EachFrameRedrawsInPlaceWithoutScrolling) {
     const AnimationsOn on;
     const std::string out = splashOutput();
-    EXPECT_TRUE(contains(out, "██"));
-    EXPECT_TRUE(contains(out, "訂　　餐　　系　　統"));
-    EXPECT_TRUE(contains(out, "NTU Food Order"));
-    std::istringstream lines(out);
-    for (std::string line; std::getline(lines, line);) {
-        EXPECT_LE(ui::displayWidth(line), 92u) << line;
+    const auto frames = splashFrames(out);
+    ASSERT_EQ(frames.size(), 20u);
+    // 只有開頭和結尾清畫面，中間每格都用 \x1b[H 回左上角覆蓋
+    EXPECT_EQ(out.find("\x1b[2J", CLEAR.size()), out.size() - CLEAR.size() + std::string(ui::color::BASE).size());
+    for (const auto& frame : frames) {
+        EXPECT_EQ(std::count(frame.begin(), frame.end(), '\n'), 15);  // 16 行只換 15 次行
+        EXPECT_FALSE(frame.ends_with("\n"));                       // 最後一行不換行，不會捲動
     }
+}
+
+TEST(SplashTest, EveryLinePaintsWhiteBackgroundToRightEdge) {
+    const AnimationsOn on;
+    const auto frames = splashFrames(splashOutput());
+    ASSERT_EQ(frames.size(), 20u);
+    for (const auto& frame : frames) {
+        for (const auto& line : splitLines(frame)) {
+            EXPECT_TRUE(line.starts_with(ui::color::BASE)) << line;
+            EXPECT_TRUE(line.ends_with("\x1b[K")) << line;
+        }
+    }
+}
+
+TEST(SplashTest, ClearsWholeScreenAfterSplash) {
+    const AnimationsOn on;
+    // 先原地擦掉 Logo（不會捲動的 \x1b[J），再清畫面
+    EXPECT_TRUE(splashOutput().ends_with(SPLASH_END));
+}
+
+TEST(SplashTest, RunAppClearsBetweenLastSplashFrameAndEntryScreen) {
+    const AnimationsOn on;
+    const std::string out = runAppOutput("0\n");
+    const auto lastFrame = out.rfind("NTU Food Order");
+    const auto entry = out.find("台大點餐");
+    ASSERT_NE(lastFrame, std::string::npos);
+    ASSERT_NE(entry, std::string::npos);
+    ASSERT_LT(lastFrame, entry);
+    const std::string between = out.substr(lastFrame, entry - lastFrame);
+    EXPECT_TRUE(contains(between, CLEAR));
+    // 開場自己的結尾（原地擦掉 + 清畫面）也在入口畫面之前
+    EXPECT_TRUE(contains(between, SPLASH_END));
+}
+
+TEST(PageTransitionTest, FirstFrameClearsScreenBeforeFirstLine) {
+    const auto on = runThreeLines("0\n", true);
+    EXPECT_TRUE(on.output.starts_with(CLEAR + "第一行")) << on.output;
 }
 
 TEST(SplashTest, RunAppPlaysSplashThenSameEntryScreen) {
     for (const std::string input : {"0\n", "L\n0\n", "9\n0\n"}) {
         const std::string withoutSplash = runAppOutput(input);
+        EXPECT_TRUE(withoutSplash.starts_with(CLEAR)) << input;  // 入口畫面自己也先清畫面
         const AnimationsOn on;
         // 開場動畫之後的輸出，跟沒有動畫時一個位元都不差
         EXPECT_EQ(runAppOutput(input), splashOutput() + withoutSplash) << input;
