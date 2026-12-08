@@ -391,6 +391,7 @@ void runBackend(Io& io) {
 }
 
 void runApp(Io& io) {
+    playSplash(io.out);
     runScreen(io, [](Hotkeys& keys) {
         Block screen = {titleBar("🍱 " + t("台大點餐", "NTU Eats"), t("台大專屬的訂餐平台", "Food ordering for NTU"),
                                  color::DARK_BAR),
