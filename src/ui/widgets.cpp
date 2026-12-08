@@ -298,14 +298,6 @@ std::chrono::milliseconds currentPressDelay{150};
 bool animationsOn = true;
 Sleeper sleeper;  // 空的表示用 std::this_thread::sleep_for
 
-void sleepFor(std::chrono::microseconds duration) {
-    if (sleeper) {
-        sleeper(duration);
-    } else {
-        std::this_thread::sleep_for(duration);
-    }
-}
-
 // 頁面轉場：每行間隔約 8 毫秒，整頁最多 200 毫秒
 constexpr std::chrono::milliseconds TRANSITION_LINE_DELAY{8};
 constexpr std::chrono::milliseconds TRANSITION_MAX{200};
@@ -346,6 +338,14 @@ void setAnimationsEnabled(bool enabled) { animationsOn = enabled; }
 bool animationsEnabled() { return animationsOn; }
 
 void setSleeper(Sleeper newSleeper) { sleeper = std::move(newSleeper); }
+
+void sleepFor(std::chrono::microseconds duration) {
+    if (sleeper) {
+        sleeper(duration);
+    } else {
+        std::this_thread::sleep_for(duration);
+    }
+}
 
 void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render) {
     std::string error;

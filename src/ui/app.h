@@ -80,8 +80,11 @@ void setReminderCounter(std::function<int()> counter);
 Block renderFrontend(Hotkeys& keys);
 Block renderBackend(Hotkeys& keys);
 
-// 最上層：選擇前台或後台
+// 最上層：先播開場動畫，再選擇前台或後台
 void runApp(Io& io);
+// 開場動畫：置中的「臺大」方塊大字、「訂餐系統」、副標「NTU Food Order」，
+// 從淡灰漸層到深色，共約 1 秒；動畫關閉（setAnimationsEnabled(false)）時什麼都不輸出
+void playSplash(std::ostream& out);
 void runFrontend(Io& io);
 void runBackend(Io& io);
 

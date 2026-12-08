@@ -689,3 +689,67 @@ TEST(PressFeedbackTest, PressWaitsPressDelayWithoutRealSleep) {
     // 按下回饋停 150 毫秒；動作沒換畫面，之後的重畫不播轉場
     EXPECT_EQ(waits, std::vector<std::chrono::microseconds>{std::chrono::milliseconds{150}});
 }
+
+// ── 開場動畫 ──
+
+namespace {
+
+std::string splashOutput() {
+    std::ostringstream out;
+    ui::playSplash(out);
+    return out.str();
+}
+
+std::string runAppOutput(const std::string& input) {
+    std::istringstream in(input);
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runApp(io);
+    ui::setLang(ui::Lang::Zh);
+    return out.str();
+}
+
+}  // namespace
+
+TEST(SplashTest, NothingWhenAnimationsOff) {
+    waits.clear();
+    EXPECT_EQ(splashOutput(), "");
+    EXPECT_TRUE(waits.empty());
+    EXPECT_FALSE(contains(runAppOutput("0\n"), "NTU Food Order"));
+}
+
+TEST(SplashTest, FadesFromLightGrayToDarkInAboutOneSecond) {
+    const AnimationsOn on;
+    const std::string out = splashOutput();
+    // 10 格、每格 100 毫秒，總共 1 秒
+    EXPECT_EQ(waits, std::vector<std::chrono::microseconds>(10, std::chrono::milliseconds{100}));
+    // 顏色依序從 253（淡灰）變深到 235
+    std::size_t last = 0;
+    for (int gray = 253; gray >= 235; gray -= 2) {
+        const auto pos = out.find("38;5;" + std::to_string(gray) + "m");
+        ASSERT_NE(pos, std::string::npos) << gray;
+        EXPECT_GE(pos, last) << gray;
+        last = pos;
+    }
+}
+
+TEST(SplashTest, LogoFitsIn92ColumnsWithSubtitle) {
+    const AnimationsOn on;
+    const std::string out = splashOutput();
+    EXPECT_TRUE(contains(out, "██"));
+    EXPECT_TRUE(contains(out, "訂　　餐　　系　　統"));
+    EXPECT_TRUE(contains(out, "NTU Food Order"));
+    std::istringstream lines(out);
+    for (std::string line; std::getline(lines, line);) {
+        EXPECT_LE(ui::displayWidth(line), 92u) << line;
+    }
+}
+
+TEST(SplashTest, RunAppPlaysSplashThenSameEntryScreen) {
+    for (const std::string input : {"0\n", "L\n0\n", "9\n0\n"}) {
+        const std::string withoutSplash = runAppOutput(input);
+        const AnimationsOn on;
+        // 開場動畫之後的輸出，跟沒有動畫時一個位元都不差
+        EXPECT_EQ(runAppOutput(input), splashOutput() + withoutSplash) << input;
+    }
+}
