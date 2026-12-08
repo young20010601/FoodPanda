@@ -11,6 +11,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -26,7 +27,6 @@ namespace {
 
 struct CustomerCart {
     Cart cart;
-    bool abandonedCouponAvailable = false;
 };
 
 struct GroupSummary {
@@ -37,7 +37,8 @@ struct GroupSummary {
 };
 
 constexpr char SEPARATOR = '|';
-constexpr const char* FILE_HEADER = "CART|1";
+constexpr const char* FILE_HEADER = "CART|2";
+constexpr const char* LEGACY_FILE_HEADER = "CART|1";
 
 std::map<std::string, CustomerCart>& customerCarts() {
     static std::map<std::string, CustomerCart> carts;
@@ -49,9 +50,29 @@ std::filesystem::path& cartDataPath() {
     return path;
 }
 
+std::filesystem::path& abandonedMealsDataPath() {
+    static std::filesystem::path path = ABANDONED_MEAL_DEFAULT_PATH;
+    return path;
+}
+
 std::string& cartStorageNotice() {
     static std::string notice;
     return notice;
+}
+
+AbandonedMealStore& abandonedMeals() {
+    static AbandonedMealStore offers;
+    return offers;
+}
+
+std::string& abandonedMealsNotice() {
+    static std::string notice;
+    return notice;
+}
+
+bool& abandonedMealsStorageReady() {
+    static bool ready = true;
+    return ready;
 }
 
 bool& cartStorageReady() {
@@ -113,8 +134,12 @@ bool saveCustomerCarts() {
     file << FILE_HEADER << '\n';
     for (const auto& [studentId, customerCart] : customerCarts()) {
         for (const CartLine& line : customerCart.cart.items()) {
-            file << 'I' << SEPARATOR << studentId << SEPARATOR << line.storeId << SEPARATOR << line.itemId
-                 << SEPARATOR << line.quantity << '\n';
+            if (line.abandonedMealId > 0) {
+                file << 'A' << SEPARATOR << studentId << SEPARATOR << line.abandonedMealId << '\n';
+            } else {
+                file << 'I' << SEPARATOR << studentId << SEPARATOR << line.storeId << SEPARATOR
+                     << line.itemId << SEPARATOR << line.quantity << '\n';
+            }
         }
     }
     file.flush();
@@ -127,6 +152,33 @@ bool saveCustomerCarts() {
 
     cartStorageNotice().clear();
     return true;
+}
+
+bool saveAbandonedMeals() {
+    if (!abandonedMealsStorageReady()) {
+        abandonedMealsNotice() =
+            ui::t("棄單餐點資料檔無法讀取，這次變更未保存。",
+                  "The abandoned-meal data file could not be read; this change was not saved.");
+        return false;
+    }
+    if (!abandonedMeals().save()) {
+        abandonedMealsNotice() =
+            ui::t("無法保存棄單餐點資料，請確認資料夾可寫入。",
+                  "Could not save abandoned-meal data; check that the directory is writable.");
+        return false;
+    }
+    abandonedMealsNotice().clear();
+    return true;
+}
+
+void loadAbandonedMeals() {
+    abandonedMealsNotice().clear();
+    std::string error;
+    abandonedMealsStorageReady() =
+        abandonedMeals().load(abandonedMealsDataPath(), error);
+    if (!abandonedMealsStorageReady()) {
+        abandonedMealsNotice() = ui::t(error, "Could not load abandoned-meal data.");
+    }
 }
 
 void loadCustomerCarts() {
@@ -159,7 +211,7 @@ void loadCustomerCarts() {
     }
 
     const auto header = common::readLine(file);
-    if (!header || *header != FILE_HEADER) {
+    if (!header || (*header != FILE_HEADER && *header != LEGACY_FILE_HEADER)) {
         cartStorageReady() = false;
         cartStorageNotice() =
             ui::t("購物車資料格式無法辨識，原檔未覆寫。",
@@ -168,12 +220,31 @@ void loadCustomerCarts() {
     }
 
     int skippedRows = 0;
-    std::set<std::pair<std::string, int>> seenItems;
+    std::set<std::tuple<std::string, int, int>> seenItems;
+    std::set<std::pair<std::string, int>> seenOffers;
     while (const auto line = common::readLine(file)) {
         if (line->empty()) {
             continue;
         }
         const std::vector<std::string> fields = split(*line);
+        if (fields.size() == 3 && fields[0] == "A" && *header == FILE_HEADER &&
+            account::isValidStudentId(fields[1])) {
+            const auto offerId = common::parseInt(fields[2]);
+            const AbandonedMealOffer* offer = offerId ? abandonedMeals().find(*offerId) : nullptr;
+            if (!offerId || *offerId <= 0 || offer == nullptr ||
+                offer->buyerStudentId != fields[1] ||
+                !seenOffers.emplace(fields[1], *offerId).second ||
+                !seenItems.emplace(fields[1], offer->itemId, offer->id).second) {
+                ++skippedRows;
+                continue;
+            }
+            const CartLine cartLine{offer->storeId, offer->storeName, offer->itemId, offer->itemName,
+                                    abandonedMealPrice(offer->originalPrice), 1, offer->id};
+            if (customerCarts()[fields[1]].cart.addItem(cartLine) != CartChangeResult::Ok) {
+                ++skippedRows;
+            }
+            continue;
+        }
         if (fields.size() != 5 || fields[0] != "I" || !account::isValidStudentId(fields[1])) {
             ++skippedRows;
             continue;
@@ -183,7 +254,7 @@ void loadCustomerCarts() {
         const auto itemId = common::parseInt(fields[3]);
         const auto quantity = common::parseInt(fields[4]);
         if (!storeId || !itemId || !quantity || *storeId <= 0 || *itemId <= 0 || *quantity <= 0 ||
-            !seenItems.emplace(fields[1], *itemId).second) {
+            !seenItems.emplace(fields[1], *itemId, 0).second) {
             ++skippedRows;
             continue;
         }
@@ -394,12 +465,8 @@ std::vector<DeliveryCharge> deliveryCharges(const std::vector<CartLine>& items) 
     return charges;
 }
 
-std::vector<Promotion> availablePromotions(const CustomerCart& customerCart) {
-    std::vector<Promotion> promotions = {FreeShippingPromotion{"滿 $179 免運"}};
-    if (customerCart.abandonedCouponAvailable) {
-        promotions.push_back(OrderPercentPromotion{"棄單 8 折券", 20});
-    }
-    return promotions;
+std::vector<Promotion> availablePromotions() {
+    return {FreeShippingPromotion{"滿 $179 免運"}};
 }
 
 std::string pricingErrorMessage(PricingError error) {
@@ -422,6 +489,29 @@ std::string pricingErrorMessage(PricingError error) {
     return ui::t("無法計算結帳金額。", "Unable to calculate the checkout amount.");
 }
 
+std::string abandonedMealResultMessage(AbandonedMealResult result) {
+    switch (result) {
+        case AbandonedMealResult::Ok: return "";
+        case AbandonedMealResult::InvalidBuyer:
+            return ui::t("請先登入顧客帳號。", "Log in to your customer account first.");
+        case AbandonedMealResult::NotFound:
+            return ui::t("找不到這筆棄單餐點。", "The abandoned-meal offer could not be found.");
+        case AbandonedMealResult::NotAvailable:
+            return ui::t("這份餐點已被其他顧客購買或無法再刊登。",
+                         "This meal has already been purchased or is no longer available.");
+        case AbandonedMealResult::OwnOffer:
+            return ui::t("不能購買自己刊登的餐點。", "You cannot purchase your own offer.");
+        case AbandonedMealResult::NotOwner:
+            return ui::t("只有刊登者或購買者能執行這項操作。",
+                         "Only the seller or buyer can perform this action.");
+        case AbandonedMealResult::StorageUnavailable:
+            return abandonedMealsNotice().empty()
+                       ? ui::t("棄單餐點資料目前無法使用。", "Abandoned-meal data is unavailable.")
+                       : abandonedMealsNotice();
+    }
+    return ui::t("棄單餐點操作失敗。", "The abandoned-meal action failed.");
+}
+
 std::string money(int amount) { return "$" + std::to_string(amount); }
 
 ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string& notice) {
@@ -434,47 +524,85 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
         content.push_back(ui::t("購物車目前是空的，請先從菜單選餐。", "Your cart is empty. Choose items from a menu."));
     } else {
         for (const CartLine& line : customerCart.cart.items()) {
-            const std::string changeKey = keys.add([&customerCart, &notice, itemId = line.itemId](ui::Io& io) {
-                const int stock = availableStock(itemId);
-                if (stock == 0) {
-                    io.out << ui::paint(ui::t("餐點已售完，請移除後再選其他餐點。",
-                                              "This item is sold out. Remove it and choose another item."),
-                                        ui::color::RED)
-                           << '\n';
-                    ui::waitEnter(io);
-                    return;
-                }
-                const int maximum = stock < 0 ? std::numeric_limits<int>::max() : stock;
-                const auto quantity = readInt(
-                    io, ui::t("輸入新的份數 > ", "Enter the new quantity > "), 1, maximum);
-                if (!quantity) {
-                    return;
-                }
-                const CartChangeResult result = customerCart.cart.setQuantity(itemId, *quantity, stock);
-                if (result != CartChangeResult::Ok) {
-                    io.out << ui::paint(ui::t("份數超出目前庫存或餐點已售完。", "Quantity exceeds stock or item is sold out."),
-                                        ui::color::RED)
-                           << '\n';
-                    ui::waitEnter(io);
-                } else if (!saveCustomerCarts()) {
-                    notice = cartStorageNotice();
-                }
-            });
-            const std::string removeKey = keys.add([&customerCart, &notice, itemId = line.itemId](ui::Io&) {
-                if (customerCart.cart.removeItem(itemId)) {
-                    if (!saveCustomerCarts()) {
+            const CartLine selectedLine = line;
+            std::string changeKey;
+            if (line.abandonedMealId == 0) {
+                changeKey = keys.add([&customerCart, &notice, itemId = line.itemId](ui::Io& io) {
+                    const int stock = availableStock(itemId);
+                    if (stock == 0) {
+                        io.out << ui::paint(ui::t("餐點已售完，請移除後再選其他餐點。",
+                                                  "This item is sold out. Remove it and choose another item."),
+                                            ui::color::RED)
+                               << '\n';
+                        ui::waitEnter(io);
+                        return;
+                    }
+                    const int maximum = stock < 0 ? std::numeric_limits<int>::max() : stock;
+                    const auto quantity = readInt(
+                        io, ui::t("輸入新的份數 > ", "Enter the new quantity > "), 1, maximum);
+                    if (!quantity) {
+                        return;
+                    }
+                    const CartChangeResult result = customerCart.cart.setQuantity(itemId, *quantity, stock);
+                    if (result != CartChangeResult::Ok) {
+                        io.out << ui::paint(
+                                     ui::t("份數超出目前庫存或餐點已售完。",
+                                           "Quantity exceeds stock or item is sold out."),
+                                     ui::color::RED)
+                               << '\n';
+                        ui::waitEnter(io);
+                    } else if (!saveCustomerCarts()) {
                         notice = cartStorageNotice();
                     }
-                }
-            });
-            content.push_back(changeKey + " " + line.storeName + "｜" + line.itemName + " ×" +
+                });
+            }
+            const std::string removeKey =
+                keys.add([&customerCart, &notice, selectedLine](ui::Io&) {
+                    const common::User* user = account::currentUser();
+                    if (selectedLine.abandonedMealId > 0) {
+                        const AbandonedMealResult result =
+                            user == nullptr
+                                ? AbandonedMealResult::InvalidBuyer
+                                : abandonedMeals().cancelPurchase(selectedLine.abandonedMealId,
+                                                                  user->studentId);
+                        if (result != AbandonedMealResult::Ok) {
+                            notice = abandonedMealResultMessage(result);
+                            return;
+                        }
+                        if (!saveAbandonedMeals()) {
+                            abandonedMeals().purchase(selectedLine.abandonedMealId, user->studentId);
+                            notice = abandonedMealsNotice();
+                            return;
+                        }
+                    }
+                    if (!customerCart.cart.removeItem(selectedLine.itemId,
+                                                      selectedLine.abandonedMealId)) {
+                        notice = ui::t("找不到要移除的餐點。", "The item to remove could not be found.");
+                        return;
+                    }
+                    if (!saveCustomerCarts()) {
+                        customerCart.cart.addItem(selectedLine);
+                        if (selectedLine.abandonedMealId > 0 && user != nullptr) {
+                            abandonedMeals().purchase(selectedLine.abandonedMealId, user->studentId);
+                            if (!saveAbandonedMeals()) {
+                                notice = cartStorageNotice() + " " + abandonedMealsNotice();
+                                return;
+                            }
+                        }
+                        notice = cartStorageNotice();
+                    }
+                });
+            const std::string adjustText = line.abandonedMealId == 0 ? changeKey + " " : "";
+            const std::string offerText =
+                line.abandonedMealId > 0 ? ui::t("（棄單餐點 8 折）", " (abandoned meal -20%)") : "";
+            content.push_back(adjustText + line.storeName + "｜" + line.itemName + offerText + " ×" +
                               std::to_string(line.quantity) + "  " + money(line.unitPrice) + "／份  " +
                               removeKey + " " + ui::t("移除", "Remove"));
         }
         content.push_back("");
         const auto result =
             findBestPrice(customerCart.cart.items(), deliveryCharges(customerCart.cart.items()),
-                          availablePromotions(customerCart));
+                          availablePromotions());
         if (result.quote) {
             content.push_back(ui::t("餐點小計：", "Items: ") + money(result.quote->itemSubtotal));
         } else {
@@ -493,9 +621,46 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
                                                    "Clear the cart? (1 yes, 0 no) > "),
                                           0, 1);
                               if (confirmed && *confirmed == 1) {
+                                  const std::vector<CartLine> oldItems = customerCart.cart.items();
+                                  const common::User* user = account::currentUser();
+                                  std::vector<int> releasedOfferIds;
+                                  for (const CartLine& line : oldItems) {
+                                      if (line.abandonedMealId == 0) {
+                                          continue;
+                                      }
+                                      const AbandonedMealResult result =
+                                          user == nullptr
+                                              ? AbandonedMealResult::InvalidBuyer
+                                              : abandonedMeals().cancelPurchase(line.abandonedMealId,
+                                                                                user->studentId);
+                                      if (result != AbandonedMealResult::Ok) {
+                                          for (int offerId : releasedOfferIds) {
+                                              abandonedMeals().purchase(offerId, user->studentId);
+                                          }
+                                          notice = abandonedMealResultMessage(result);
+                                          return;
+                                      }
+                                      releasedOfferIds.push_back(line.abandonedMealId);
+                                  }
+                                  if (!releasedOfferIds.empty() && !saveAbandonedMeals()) {
+                                      for (int offerId : releasedOfferIds) {
+                                          abandonedMeals().purchase(offerId, user->studentId);
+                                      }
+                                      notice = abandonedMealsNotice();
+                                      return;
+                                  }
                                   customerCart.cart.clear();
-                                  customerCart.abandonedCouponAvailable = false;
                                   if (!saveCustomerCarts()) {
+                                      for (const CartLine& line : oldItems) {
+                                          customerCart.cart.addItem(line);
+                                      }
+                                      for (int offerId : releasedOfferIds) {
+                                          abandonedMeals().purchase(offerId, user->studentId);
+                                      }
+                                      if (!releasedOfferIds.empty() && !saveAbandonedMeals()) {
+                                          notice = cartStorageNotice() + " " + abandonedMealsNotice();
+                                          return;
+                                      }
                                       notice = cartStorageNotice();
                                   }
                               }
@@ -513,7 +678,7 @@ ui::Block renderCheckout(const CustomerCart& customerCart, ui::Hotkeys& keys, co
     }
 
     const auto charges = deliveryCharges(customerCart.cart.items());
-    const auto result = findBestPrice(customerCart.cart.items(), charges, availablePromotions(customerCart));
+    const auto result = findBestPrice(customerCart.cart.items(), charges, availablePromotions());
     if (!result.quote) {
         content.push_back(ui::paint(pricingErrorMessage(result.error), ui::color::RED));
         return ui::box(content, 72, ui::color::LINE, ui::t("結帳明細", "Checkout"));
@@ -537,11 +702,6 @@ ui::Block renderCheckout(const CustomerCart& customerCart, ui::Hotkeys& keys, co
     content.push_back(ui::t("折抵金額：", "Discount: ") + money(quote.totalDiscount));
     content.push_back(ui::paint(ui::t("折後應付：", "Amount due: ") + money(quote.amountDue),
                                 ui::color::BOLD));
-    if (customerCart.abandonedCouponAvailable && quote.promotionName != "棄單 8 折券") {
-        content.push_back(ui::paint(ui::t("棄單券已領取；系統只套用最低價的一種優惠。",
-                                          "The abandonment coupon is available; only the lowest single offer is applied."),
-                                    ui::color::GRAY));
-    }
     content.push_back("");
     content.push_back(keys.add(ui::opener(ui::Feature::Cart)) + " " + ui::t("返回購物車", "Back to cart"));
     return ui::box(content, 72, ui::color::LINE, ui::t("🧾 結帳明細", "🧾 Checkout"));
@@ -846,28 +1006,6 @@ void runCartScreen(ui::Io& io, CustomerCart& customerCart, std::string notice = 
     });
 }
 
-void showRetentionPrompt(ui::Io& io, CustomerCart& customerCart) {
-    io.out << ui::paint(ui::t("要離開結帳嗎？領取棄單 8 折券後可繼續結帳或稍後使用。",
-                              "Leaving checkout? Get a 20% abandonment coupon to continue or use later."),
-                        ui::color::YELLOW)
-           << '\n';
-    const auto choice =
-        readInt(io, ui::t("1 領券並繼續結帳、2 領券並離開、0 不領券離開 > ",
-                         "1 Get coupon and continue, 2 get coupon and leave, 0 leave without coupon > "),
-                0, 2);
-    if (!choice || *choice == 0) {
-        return;
-    }
-    customerCart.abandonedCouponAvailable = true;
-    if (*choice == 1) {
-        io.out << ui::paint(ui::t("已領取；系統會重新比較所有單一優惠並採用最低價。",
-                                  "Coupon received; the optimizer will compare each single offer."),
-                            ui::color::GREEN)
-               << '\n';
-        ui::waitEnter(io);
-    }
-}
-
 void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notice = {}) {
     if (customerCart.cart.empty()) {
         ui::runScreen(io, [](ui::Hotkeys&) {
@@ -886,7 +1024,7 @@ void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notic
             io.out << line << "\x1b[K\n";
         }
         io.out << '\n' << ui::paint("0", ui::color::KEY) << ' '
-               << ui::t("返回／離開（可領棄單優惠）", "Back / leave (abandonment coupon available)") << "   "
+               << ui::t("返回／離開", "Back / leave") << "   "
                << ui::paint("L", ui::color::KEY) << ' ' << ui::t("English", "中文") << '\n';
 
         const auto line = ui::readLine(io, ui::t("輸入號碼後按 Enter > ", "Enter a number > "));
@@ -895,13 +1033,6 @@ void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notic
         }
         const auto choice = common::parseInt(*line);
         if (choice && *choice == 0) {
-            if (!customerCart.abandonedCouponAvailable) {
-                showRetentionPrompt(io, customerCart);
-                if (customerCart.abandonedCouponAvailable) {
-                    notice = ui::t("棄單 8 折券已加入可用優惠。", "The 20% abandonment coupon is now available.");
-                    continue;
-                }
-            }
             return;
         }
         const auto letter = line->find_first_not_of(" \t");
@@ -913,6 +1044,186 @@ void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notic
             notice = ui::t("畫面上沒有這個號碼，請再試一次。", "That number isn't on screen. Please try again.");
         }
     }
+}
+
+void publishAbandonedMeal(ui::Io& io, std::string& notice) {
+    const common::User* user = account::currentUser();
+    if (user == nullptr) {
+        notice = ui::t("請先登入顧客帳號。", "Log in to your customer account first.");
+        return;
+    }
+    if (!abandonedMealsStorageReady()) {
+        notice = abandonedMealsNotice();
+        return;
+    }
+
+    const std::vector<common::Store>& stores = menu::catalog().stores();
+    if (stores.empty()) {
+        notice = ui::t("目前沒有可刊登餐點的店家。", "No restaurants are available for listing.");
+        return;
+    }
+    io.out << ui::t("選擇餐點所屬店家：\n", "Choose the restaurant:\n");
+    for (std::size_t index = 0; index < stores.size(); ++index) {
+        io.out << index + 1 << ". " << stores[index].name << '\n';
+    }
+    const auto storeChoice = readInt(io, ui::t("店家編號（0 返回）> ", "Restaurant number (0 back) > "),
+                                     0, static_cast<int>(stores.size()));
+    if (!storeChoice || *storeChoice == 0) {
+        return;
+    }
+    const common::Store& store = stores[static_cast<std::size_t>(*storeChoice - 1)];
+    if (store.items.empty()) {
+        notice = ui::t("這家店目前沒有可刊登的餐點。", "This restaurant has no menu items to list.");
+        return;
+    }
+
+    io.out << ui::t("選擇已完成的餐點：\n", "Choose the prepared meal:\n");
+    for (std::size_t index = 0; index < store.items.size(); ++index) {
+        const common::MenuItem& item = store.items[index];
+        io.out << index + 1 << ". " << item.name << "  " << money(item.price) << '\n';
+    }
+    const auto itemChoice = readInt(io, ui::t("餐點編號（0 返回）> ", "Meal number (0 back) > "),
+                                    0, static_cast<int>(store.items.size()));
+    if (!itemChoice || *itemChoice == 0) {
+        return;
+    }
+    const common::MenuItem& item = store.items[static_cast<std::size_t>(*itemChoice - 1)];
+    const auto confirmed =
+        readInt(io, ui::t("確認這份餐點已做好且不再需要？（1 刊登，0 取消）> ",
+                         "Confirm this meal is prepared and no longer needed? (1 list, 0 cancel) > "),
+                0, 1);
+    if (!confirmed || *confirmed != 1) {
+        return;
+    }
+
+    const auto offerId = abandonedMeals().publish(user->studentId, store.id, store.name, item.id,
+                                                   item.name, item.price);
+    if (!offerId) {
+        notice = ui::t("無法建立棄單餐點刊登。", "Could not create the abandoned-meal listing.");
+        return;
+    }
+    if (!saveAbandonedMeals()) {
+        abandonedMeals().remove(*offerId, user->studentId);
+        notice = abandonedMealsNotice();
+        return;
+    }
+    notice = ui::t("餐點已刊登：", "Meal listed: ") + store.name + "｜" + item.name +
+              ui::t("，售價 ", ", price ") + money(abandonedMealPrice(item.price)) +
+              ui::t("（原價 8 折）。", " (80% of the original price).");
+}
+
+void purchaseAbandonedMeal(ui::Io& io, CustomerCart& customerCart, int offerId, std::string& notice) {
+    const common::User* user = account::currentUser();
+    if (user == nullptr) {
+        notice = ui::t("請先登入顧客帳號。", "Log in to your customer account first.");
+        return;
+    }
+    const AbandonedMealOffer* offer = abandonedMeals().find(offerId);
+    if (offer == nullptr) {
+        notice = abandonedMealResultMessage(AbandonedMealResult::NotFound);
+        return;
+    }
+    if (offer->sellerStudentId == user->studentId) {
+        notice = abandonedMealResultMessage(AbandonedMealResult::OwnOffer);
+        return;
+    }
+    if (!offer->available()) {
+        notice = abandonedMealResultMessage(AbandonedMealResult::NotAvailable);
+        return;
+    }
+    if (std::any_of(customerCart.cart.items().begin(), customerCart.cart.items().end(),
+                    [offerId](const CartLine& line) { return line.abandonedMealId == offerId; })) {
+        notice = ui::t("這份餐點已在你的購物車中。", "This meal is already in your cart.");
+        return;
+    }
+
+    const auto confirmed =
+        readInt(io, ui::t("加入購物車並保留這份餐點？（1 確認，0 取消）> ",
+                         "Add to cart and reserve this meal? (1 yes, 0 no) > "),
+                0, 1);
+    if (!confirmed || *confirmed != 1) {
+        return;
+    }
+
+    const CartLine line{offer->storeId, offer->storeName, offer->itemId, offer->itemName,
+                        abandonedMealPrice(offer->originalPrice), 1, offer->id};
+    const AbandonedMealResult result = abandonedMeals().purchase(offerId, user->studentId);
+    if (result != AbandonedMealResult::Ok) {
+        notice = abandonedMealResultMessage(result);
+        return;
+    }
+    if (customerCart.cart.addItem(line) != CartChangeResult::Ok) {
+        abandonedMeals().cancelPurchase(offerId, user->studentId);
+        notice = ui::t("無法將棄單餐點加入購物車。", "Could not add the abandoned meal to the cart.");
+        return;
+    }
+    if (!saveAbandonedMeals()) {
+        customerCart.cart.removeItem(line.itemId, line.abandonedMealId);
+        abandonedMeals().cancelPurchase(offerId, user->studentId);
+        notice = abandonedMealsNotice();
+        return;
+    }
+    if (!saveCustomerCarts()) {
+        customerCart.cart.removeItem(line.itemId, line.abandonedMealId);
+        abandonedMeals().cancelPurchase(offerId, user->studentId);
+        if (!saveAbandonedMeals()) {
+            notice = cartStorageNotice() + " " + abandonedMealsNotice();
+            return;
+        }
+        notice = cartStorageNotice();
+        return;
+    }
+    notice = ui::t("已加入購物車並保留此餐點，價格為 ", "Added to cart and reserved at ") +
+             money(line.unitPrice) + ui::t("（原價 8 折）。", " (80% of the original price).");
+}
+
+ui::Block renderAbandonedMeals(CustomerCart& customerCart, ui::Hotkeys& keys,
+                               std::string& notice) {
+    ui::Block content;
+    if (!notice.empty()) {
+        content.push_back(ui::paint(notice, ui::color::GRAY));
+        content.push_back("");
+    }
+    content.push_back(ui::t("已完成但不再需要的餐點，依原價 8 折提供；加入購物車後會保留。",
+                            "Prepared meals no longer needed are listed at 80% of the original price."));
+    content.push_back("");
+
+    const common::User* user = account::currentUser();
+    bool hasAvailableOffers = false;
+    for (const AbandonedMealOffer& offer : abandonedMeals().offers()) {
+        if (!offer.available()) {
+            continue;
+        }
+        hasAvailableOffers = true;
+        const std::string details =
+            offer.storeName + "｜" + offer.itemName + "  " + money(offer.originalPrice) +
+            " → " + ui::paint(money(abandonedMealPrice(offer.originalPrice)), ui::color::GREEN);
+        if (user != nullptr && offer.sellerStudentId == user->studentId) {
+            content.push_back(details + "  " + ui::t("（你的刊登）", "(your listing)"));
+        } else {
+            content.push_back(keys.add([&customerCart, &notice, offerId = offer.id](ui::Io& io) {
+                                  purchaseAbandonedMeal(io, customerCart, offerId, notice);
+                              }) +
+                              " " + details);
+        }
+    }
+    if (!hasAvailableOffers) {
+        content.push_back(ui::t("目前沒有可購買的棄單餐點。", "No abandoned meals are currently available."));
+    }
+
+    content.push_back("");
+    content.push_back(keys.add([&notice](ui::Io& io) {
+                          publishAbandonedMeal(io, notice);
+                      }) +
+                      " " + ui::t("刊登我已完成但不再需要的餐點", "List a prepared meal I no longer need"));
+    return ui::box(content, 78, ui::color::LINE, ui::t("🍱 棄單餐點 8 折", "🍱 Prepared meals -20%"));
+}
+
+void runAbandonedMealsScreen(ui::Io& io, CustomerCart& customerCart) {
+    std::string notice = abandonedMealsNotice();
+    ui::runScreen(io, [&customerCart, &notice](ui::Hotkeys& keys) {
+        return renderAbandonedMeals(customerCart, keys, notice);
+    });
 }
 
 void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::string& selection) {
@@ -1037,7 +1348,21 @@ void openCheckoutFeature(ui::Io& io) {
 }
 
 void openAbandonedDeals(ui::Io& io) {
-    openPersonalCheckoutFeature(io);
+    CustomerCart* customerCart = currentCart();
+    if (customerCart == nullptr) {
+        io.out << ui::paint(ui::t("請先登入顧客帳號再查看棄單餐點。",
+                                  "Log in to browse abandoned meals."),
+                            ui::color::RED)
+               << '\n';
+        ui::waitEnter(io);
+        return;
+    }
+    if (!abandonedMealsStorageReady()) {
+        io.out << ui::paint(abandonedMealsNotice(), ui::color::RED) << '\n';
+        ui::waitEnter(io);
+        return;
+    }
+    runAbandonedMealsScreen(io, *customerCart);
 }
 
 void openGroupOrderFeature(ui::Io& io) {
@@ -1059,9 +1384,11 @@ void openGroupOrderFeature(ui::Io& io) {
 
 }  // namespace
 
-void registerCartFeatures(const std::filesystem::path& path,
-                          const std::filesystem::path& groupOrderPath) {
+void registerCartFeatures(const std::filesystem::path& path, const std::filesystem::path& groupOrderPath,
+                          const std::filesystem::path& abandonedMealPath) {
     cartDataPath() = path;
+    abandonedMealsDataPath() = abandonedMealPath;
+    loadAbandonedMeals();
     loadCustomerCarts();
     std::string groupLoadError;
     if (!groupOrders().load(groupOrderPath, groupLoadError)) {

@@ -21,8 +21,100 @@ cart::CartLine burger(int quantity, int price = 100) {
     return {1, "測試便當店", 101, "招牌便當", price, quantity};
 }
 
+TEST(CartPricingTest, DoesNotDiscountAnAbandonedMealOfferAgain) {
+    cart::CartLine regularLine = burger(1);
+    cart::CartLine abandonedLine = burger(1, 80);
+    abandonedLine.abandonedMealId = 1;
+    const auto result =
+        cart::findBestPrice({regularLine, abandonedLine}, {{1, 20}},
+                            {cart::OrderPercentPromotion{"整筆 8 折優惠", 20}});
+
+    ASSERT_EQ(result.error, cart::PricingError::None);
+    ASSERT_TRUE(result.quote.has_value());
+    EXPECT_EQ(result.quote->itemSubtotal, 180);
+    EXPECT_EQ(result.quote->itemDiscount, 20);
+    EXPECT_EQ(result.quote->amountDue, 180);
+}
+
 cart::CartLine tea(int quantity, int price = 50) {
     return {2, "測試飲料店", 201, "紅茶", price, quantity};
+}
+
+TEST(CartScreenTest, PublishesAndPurchasesPreparedMealAtEightyPercent) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_abandoned_meal_screen_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            account::logout();
+            std::filesystem::remove_all(path);
+            ui::setLang(ui::Lang::Zh);
+        }
+    } cleanup{dir};
+
+    ui::setLang(ui::Lang::Zh);
+    menu::registerMenuFeature(dir / "stores.txt");
+    const std::filesystem::path cartPath = dir / "cart_data.txt";
+    const std::filesystem::path groupPath = dir / "group_orders.txt";
+    const std::filesystem::path offersPath = dir / "abandoned_meals.txt";
+    cart::registerCartFeatures(cartPath, groupPath, offersPath);
+    ASSERT_FALSE(menu::catalog().stores().empty());
+    const common::Store& selectedStore = menu::catalog().stores().front();
+    ASSERT_FALSE(selectedStore.items.empty());
+    const common::MenuItem& selectedItem = selectedStore.items.front();
+
+    account::setCurrentUser({"B12902001", "顧客甲", "資工系"});
+    std::istringstream sellerInput("1\n1\n1\n1\n0\n");
+    std::ostringstream sellerOutput;
+    ui::Io sellerIo{sellerInput, sellerOutput};
+    ui::openFeature(sellerIo, ui::Feature::AbandonedDeals);
+    EXPECT_NE(sellerOutput.str().find("餐點已刊登"), std::string::npos);
+
+    account::setCurrentUser({"B12902002", "顧客乙", "資工系"});
+    std::istringstream buyerInput("1\n1\n0\n");
+    std::ostringstream buyerOutput;
+    ui::Io buyerIo{buyerInput, buyerOutput};
+    ui::openFeature(buyerIo, ui::Feature::AbandonedDeals);
+    EXPECT_NE(buyerOutput.str().find("加入購物車並保留"), std::string::npos);
+    EXPECT_NE(buyerOutput.str().find("$" + std::to_string(cart::abandonedMealPrice(selectedItem.price))),
+              std::string::npos);
+
+    std::istringstream cartInput("0\n");
+    std::ostringstream cartOutput;
+    ui::Io cartIo{cartInput, cartOutput};
+    ui::openFeature(cartIo, ui::Feature::Cart);
+    EXPECT_NE(cartOutput.str().find("棄單餐點 8 折"), std::string::npos);
+    EXPECT_NE(cartOutput.str().find("$" + std::to_string(cart::abandonedMealPrice(selectedItem.price))),
+              std::string::npos);
+
+    cart::registerCartFeatures(cartPath, groupPath, offersPath);
+    std::istringstream reloadInput("0\n");
+    std::ostringstream reloadOutput;
+    ui::Io reloadIo{reloadInput, reloadOutput};
+    ui::openFeature(reloadIo, ui::Feature::Cart);
+    EXPECT_NE(reloadOutput.str().find("棄單餐點 8 折"), std::string::npos);
+
+    account::setCurrentUser({"B12902003", "顧客丙", "資工系"});
+    std::istringstream otherBuyerInput("0\n");
+    std::ostringstream otherBuyerOutput;
+    ui::Io otherBuyerIo{otherBuyerInput, otherBuyerOutput};
+    ui::openFeature(otherBuyerIo, ui::Feature::AbandonedDeals);
+    EXPECT_NE(otherBuyerOutput.str().find("目前沒有可購買的棄單餐點"), std::string::npos);
+
+    account::setCurrentUser({"B12902002", "顧客乙", "資工系"});
+    std::istringstream removeInput("1\n0\n");
+    std::ostringstream removeOutput;
+    ui::Io removeIo{removeInput, removeOutput};
+    ui::openFeature(removeIo, ui::Feature::Cart);
+    EXPECT_NE(removeOutput.str().find("棄單餐點 8 折"), std::string::npos);
+
+    account::setCurrentUser({"B12902003", "顧客丙", "資工系"});
+    std::istringstream purchaseAgainInput("1\n1\n0\n");
+    std::ostringstream purchaseAgainOutput;
+    ui::Io purchaseAgainIo{purchaseAgainInput, purchaseAgainOutput};
+    ui::openFeature(purchaseAgainIo, ui::Feature::AbandonedDeals);
+    EXPECT_NE(purchaseAgainOutput.str().find("已加入購物車並保留"), std::string::npos);
 }
 
 std::vector<cart::DeliveryCharge> twoStoreFees(int first = 20, int second = 15) {
@@ -69,14 +161,14 @@ TEST(CartPricingTest, ChoosesTheLowestSingleEligiblePromotion) {
     const std::vector<cart::Promotion> promotions = {
         cart::StorePercentPromotion{"指定店家 9 折", 1, 10},
         cart::ItemPercentPromotion{"紅茶半價", 201, 50},
-        cart::OrderPercentPromotion{"棄單 8 折券", 20},
+        cart::OrderPercentPromotion{"整筆 8 折優惠", 20},
         cart::FreeShippingPromotion{"滿額免運"},
     };
     const auto result = cart::findBestPrice({burger(2), tea(1)}, twoStoreFees(), promotions);
 
     ASSERT_EQ(result.error, cart::PricingError::None);
     ASSERT_TRUE(result.quote.has_value());
-    EXPECT_EQ(result.quote->promotionName, "棄單 8 折券");
+    EXPECT_EQ(result.quote->promotionName, "整筆 8 折優惠");
     EXPECT_EQ(result.quote->itemDiscount, 50);
     EXPECT_EQ(result.quote->deliveryDiscount, 0);
     EXPECT_EQ(result.quote->amountDue, 235);
@@ -218,13 +310,74 @@ TEST(CartScreenTest, MenuSelectionAddsItemAndCheckoutShowsPriceBreakdown) {
     ui::openFeature(cartIo, ui::Feature::Cart, selection);
     EXPECT_NE(cartOutput.str().find("已加入購物車"), std::string::npos);
 
-    std::istringstream checkoutInput("0\n1\n\n0\n");
+    std::istringstream checkoutInput("0\n");
     std::ostringstream checkoutOutput;
     ui::Io checkoutIo{checkoutInput, checkoutOutput};
     ui::openFeature(checkoutIo, ui::Feature::PlaceOrder);
     EXPECT_NE(checkoutOutput.str().find("原價"), std::string::npos);
     EXPECT_NE(checkoutOutput.str().find("折後應付"), std::string::npos);
-    EXPECT_NE(checkoutOutput.str().find("棄單 8 折券已加入可用優惠"), std::string::npos);
+    EXPECT_EQ(checkoutOutput.str().find("棄單 8 折券"), std::string::npos);
+    EXPECT_EQ(checkoutOutput.str().find("要離開結帳嗎"), std::string::npos);
+}
+
+TEST(AbandonedMealStoreTest, PublishesAtEightyPercentAndPreventsDuplicatePurchase) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_abandoned_meal_store_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::filesystem::remove_all(path); }
+    } cleanup{dir};
+
+    cart::AbandonedMealStore store;
+    std::string error;
+    ASSERT_TRUE(store.load(dir / "abandoned_meals.txt", error)) << error;
+    const auto offerId = store.publish("B12902001", 1, "測試便當店", 101, "招牌便當", 100);
+    ASSERT_TRUE(offerId.has_value());
+    EXPECT_EQ(cart::abandonedMealPrice(100), 80);
+    EXPECT_EQ(store.purchase(*offerId, "B12902001"), cart::AbandonedMealResult::OwnOffer);
+    EXPECT_EQ(store.purchase(*offerId, "B12902002"), cart::AbandonedMealResult::Ok);
+    EXPECT_EQ(store.purchase(*offerId, "B12902003"), cart::AbandonedMealResult::NotAvailable);
+    ASSERT_TRUE(store.save());
+
+    cart::AbandonedMealStore reloaded;
+    ASSERT_TRUE(reloaded.load(dir / "abandoned_meals.txt", error)) << error;
+    const cart::AbandonedMealOffer* offer = reloaded.find(*offerId);
+    ASSERT_NE(offer, nullptr);
+    EXPECT_EQ(offer->buyerStudentId, "B12902002");
+    EXPECT_EQ(offer->storeName, "測試便當店");
+    EXPECT_EQ(offer->itemName, "招牌便當");
+    EXPECT_EQ(reloaded.cancelPurchase(*offerId, ""), cart::AbandonedMealResult::InvalidBuyer);
+    EXPECT_EQ(reloaded.cancelPurchase(*offerId, "B12902003"), cart::AbandonedMealResult::NotOwner);
+    EXPECT_EQ(reloaded.cancelPurchase(*offerId, "B12902002"), cart::AbandonedMealResult::Ok);
+    ASSERT_TRUE(reloaded.find(*offerId)->available());
+}
+
+TEST(AbandonedMealStoreTest, RejectsInvalidDataWithoutOverwritingIt) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_invalid_abandoned_meal_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::filesystem::remove_all(path); }
+    } cleanup{dir};
+
+    const std::filesystem::path path = dir / "abandoned_meals.txt";
+    {
+        std::ofstream file(path);
+        ASSERT_TRUE(file);
+        file << "ABANDONED_MEALS|1|2\nM|1|B12902001||1|101|100|測試店|\n";
+    }
+
+    cart::AbandonedMealStore store;
+    std::string error;
+    EXPECT_FALSE(store.load(path, error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(store.save());
+    std::ifstream file(path);
+    const std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(contents, "ABANDONED_MEALS|1|2\nM|1|B12902001||1|101|100|測試店|\n");
 }
 
 TEST(CartScreenTest, PersistsCartChangesPerCustomerAcrossReloads) {
