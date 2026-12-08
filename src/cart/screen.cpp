@@ -19,6 +19,8 @@
 #include "cart/cart.h"
 #include "common/input.h"
 #include "menu/screen.h"
+#include "payment/screen.h"
+#include "ranking/ranking.h"
 #include "ui/features.h"
 
 namespace cart {
@@ -514,6 +516,50 @@ std::string abandonedMealResultMessage(AbandonedMealResult result) {
 
 std::string money(int amount) { return "$" + std::to_string(amount); }
 
+void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
+                             payment::PaymentMethod method, std::string& notice) {
+    const common::User* user = account::currentUser();
+    if (user == nullptr) {
+        notice = ui::t("請先登入顧客帳號。", "Log in to your customer account first.");
+        return;
+    }
+
+    std::optional<int> cardId;
+    if (method == payment::PaymentMethod::CreditCard) {
+        cardId = payment::chooseCard(io, user->studentId, notice);
+        if (!cardId) {
+            return;
+        }
+    }
+
+    const PricingResult pricing =
+        findBestPrice(customerCart.cart.items(), deliveryCharges(customerCart.cart.items()),
+                      availablePromotions());
+    if (!pricing.quote) {
+        notice = pricingErrorMessage(pricing.error);
+        return;
+    }
+    const payment::PaymentResult result =
+        payment::completePayment(payment::cardStore(), user->studentId, method, cardId,
+                                 pricing.quote->amountDue);
+    if (!result.succeeded()) {
+        notice = payment::paymentErrorMessage(result.error);
+        return;
+    }
+
+    const bool rankingUpdated = ranking::recordOrder(*user);
+    customerCart.cart.clear();
+    const bool cartSaved = saveCustomerCarts();
+    notice = payment::paymentErrorMessage(payment::PaymentError::None);
+    if (!rankingUpdated) {
+        notice += " " + ui::t("但系所排行榜更新失敗。", "Department ranking could not be updated.");
+    }
+    if (!cartSaved) {
+        notice += " " + ui::t("購物車資料清除失敗，請勿重複結帳。",
+                               "Cart storage could not be cleared; do not check out again.");
+    }
+}
+
 ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string& notice) {
     ui::Block content;
     if (!notice.empty()) {
@@ -670,7 +716,7 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
     return ui::box(content, 78, ui::color::LINE, ui::t("🛒 購物車", "🛒 Cart"));
 }
 
-ui::Block renderCheckout(const CustomerCart& customerCart, ui::Hotkeys& keys, const std::string& notice) {
+ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::string& notice) {
     ui::Block content;
     if (!notice.empty()) {
         content.push_back(ui::paint(notice, ui::color::GRAY));
@@ -703,6 +749,19 @@ ui::Block renderCheckout(const CustomerCart& customerCart, ui::Hotkeys& keys, co
     content.push_back(ui::paint(ui::t("折後應付：", "Amount due: ") + money(quote.amountDue),
                                 ui::color::BOLD));
     content.push_back("");
+    content.push_back(keys.add([&customerCart, &notice](ui::Io& io) {
+                          completeCheckoutPayment(io, customerCart, payment::PaymentMethod::Cash, notice);
+                      }) +
+                      " " + ui::t("現金付款", "Pay with cash"));
+    content.push_back(keys.add([&customerCart, &notice](ui::Io& io) {
+                          completeCheckoutPayment(io, customerCart, payment::PaymentMethod::CreditCard,
+                                                  notice);
+                      }) +
+                      " " + ui::t("信用卡付款", "Pay with credit card"));
+    content.push_back(keys.add([](ui::Io& io) {
+                          ui::openFeature(io, ui::Feature::Payment);
+                      }) +
+                      " " + ui::t("管理信用卡", "Manage cards"));
     content.push_back(keys.add(ui::opener(ui::Feature::Cart)) + " " + ui::t("返回購物車", "Back to cart"));
     return ui::box(content, 72, ui::color::LINE, ui::t("🧾 結帳明細", "🧾 Checkout"));
 }
@@ -1040,9 +1099,23 @@ void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notic
             ui::setLang(ui::lang() == ui::Lang::Zh ? ui::Lang::En : ui::Lang::Zh);
             continue;
         }
-        if (!choice || !keys.press(io, *choice)) {
-            notice = ui::t("畫面上沒有這個號碼，請再試一次。", "That number isn't on screen. Please try again.");
+        if (choice && keys.press(io, *choice)) {
+            if (customerCart.cart.empty()) {
+                ui::runScreen(io, [&notice](ui::Hotkeys&) {
+                    ui::Block content;
+                    if (!notice.empty()) {
+                        content.push_back(ui::paint(notice, ui::color::GRAY));
+                        content.push_back("");
+                    }
+                    content.push_back(ui::t("本次結帳已完成。", "Checkout is complete."));
+                    return ui::box(content, 64, ui::color::LINE,
+                                   ui::t("付款結果", "Payment result"));
+                });
+                return;
+            }
+            continue;
         }
+        notice = ui::t("畫面上沒有這個號碼，請再試一次。", "That number isn't on screen. Please try again.");
     }
 }
 

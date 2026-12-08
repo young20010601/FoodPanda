@@ -12,6 +12,8 @@
 #include "account/account.h"
 #include "cart/screen.h"
 #include "menu/screen.h"
+#include "payment/screen.h"
+#include "ranking/ranking.h"
 #include "ui/features.h"
 #include "ui/widgets.h"
 
@@ -318,6 +320,80 @@ TEST(CartScreenTest, MenuSelectionAddsItemAndCheckoutShowsPriceBreakdown) {
     EXPECT_NE(checkoutOutput.str().find("折後應付"), std::string::npos);
     EXPECT_EQ(checkoutOutput.str().find("棄單 8 折券"), std::string::npos);
     EXPECT_EQ(checkoutOutput.str().find("要離開結帳嗎"), std::string::npos);
+}
+
+TEST(CartScreenTest, CashAndSelectedCardPaymentsClearCartAndRecordOrders) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_checkout_payment_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        bool animationsEnabled;
+        ~Cleanup() {
+            account::logout();
+            ui::setLang(ui::Lang::Zh);
+            ui::setAnimationsEnabled(animationsEnabled);
+            std::filesystem::remove_all(path);
+        }
+    } cleanup{dir, ui::animationsEnabled()};
+
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    menu::registerMenuFeature(dir / "stores.txt");
+    payment::registerPaymentFeature(dir / "payment_cards.txt");
+    ranking::registerRankingFeature(dir / "dept_orders.txt");
+    const std::filesystem::path cartPath = dir / "cart_data.txt";
+    cart::registerCartFeatures(cartPath, dir / "group_orders.txt", dir / "abandoned_meals.txt");
+    const common::User user{"B12902001", "測試顧客", "資工系"};
+    account::setCurrentUser(user);
+
+    ASSERT_FALSE(menu::catalog().stores().empty());
+    const common::Store& selectedStore = menu::catalog().stores().front();
+    ASSERT_FALSE(selectedStore.items.empty());
+    const common::MenuItem& selectedItem = selectedStore.items.front();
+    const std::string selection = selectedStore.name + "｜" + selectedItem.name;
+
+    const auto card = payment::cardStore().addCard(
+        user.studentId, "4111111111111234", "12/99", "987");
+    ASSERT_EQ(card.error, payment::CardError::None);
+    ASSERT_TRUE(card.cardId.has_value());
+
+    std::istringstream addForCash("0\n");
+    std::ostringstream addForCashOutput;
+    ui::Io addForCashIo{addForCash, addForCashOutput};
+    ui::openFeature(addForCashIo, ui::Feature::Cart, selection);
+    const int initialOrders = ranking::store().ordersOf(user.department);
+
+    std::istringstream cashInput("1\n0\n");
+    std::ostringstream cashOutput;
+    ui::Io cashIo{cashInput, cashOutput};
+    ui::openFeature(cashIo, ui::Feature::PlaceOrder);
+    EXPECT_NE(cashOutput.str().find("付款成功"), std::string::npos);
+    EXPECT_EQ(ranking::store().ordersOf(user.department), initialOrders + 1);
+    {
+        std::ifstream file(cartPath);
+        const std::string contents((std::istreambuf_iterator<char>(file)),
+                                   std::istreambuf_iterator<char>());
+        EXPECT_EQ(contents.find("\nI|"), std::string::npos);
+    }
+
+    std::istringstream addForCard("0\n");
+    std::ostringstream addForCardOutput;
+    ui::Io addForCardIo{addForCard, addForCardOutput};
+    ui::openFeature(addForCardIo, ui::Feature::Cart, selection);
+
+    std::istringstream cardInput("2\n1\n0\n");
+    std::ostringstream cardOutput;
+    ui::Io cardIo{cardInput, cardOutput};
+    ui::openFeature(cardIo, ui::Feature::PlaceOrder);
+    EXPECT_NE(cardOutput.str().find("付款成功"), std::string::npos);
+    EXPECT_EQ(ranking::store().ordersOf(user.department), initialOrders + 2);
+    {
+        std::ifstream file(cartPath);
+        const std::string contents((std::istreambuf_iterator<char>(file)),
+                                   std::istreambuf_iterator<char>());
+        EXPECT_EQ(contents.find("\nI|"), std::string::npos);
+    }
 }
 
 TEST(AbandonedMealStoreTest, PublishesAtEightyPercentAndPreventsDuplicatePurchase) {
