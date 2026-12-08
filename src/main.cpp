@@ -5,6 +5,7 @@
 #include "ads/screen.h"
 #include "account/screen.h"
 #include "cart/screen.h"
+#include "distance/screen.h"
 #include "menu/screen.h"
 #include "order_history/order_history.h"
 #include "payment/screen.h"
@@ -18,6 +19,7 @@ int main() {
     account::registerAccountFeature();
     payment::registerPaymentFeature();
     menu::registerMenuFeature();
+    distance::registerDistanceFeature();
     cart::registerCartFeatures();
     order_history::registerOrderHistoryFeature();
     ranking::registerRankingFeature();

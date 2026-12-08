@@ -1,0 +1,37 @@
+# distance 模組：離線距離與交通時間估算
+
+提供使用者起點與餐廳商圈的離線距離、步行／自行車／摩托車時間及建議外送費。
+座標與規則皆為本機示範資料，不呼叫地圖 API，也不宣稱即時路況或精確道路路線。
+
+namespace 是 `distance`。
+
+## 使用方式
+
+```cpp
+#include "distance/screen.h"
+
+distance::registerDistanceFeature();
+```
+
+主程式會把 `ui::Feature::Distance` 和 `ui::Feature::DeliveryMap` 接到同一個文字畫面。
+
+## 外部 API
+
+| 檔案 | API | 用途 |
+| --- | --- | --- |
+| `distance.h` | `haversineMeters(...)` | 計算兩組座標的直線距離（公尺） |
+| `distance.h` | `DistanceStore::load()` | 建立或讀取座標資料與規則檔 |
+| `distance.h` | `DistanceStore::estimate(...)` | 回傳距離、三種交通時間與建議運費 |
+| `distance.h` | `savePreference/loadPreference` | 依學號保存已知起點名稱 |
+| `screen.h` | `registerDistanceFeature()` | 接上距離與外送地圖功能 |
+| `screen.h` | `runDistanceScreen(io)` | 顯示文字距離與區域路線畫面 |
+
+## 資料檔
+
+- `data/distance_locations.txt`
+- `data/distance_rules.txt`
+- `data/distance_preferences.txt`
+
+缺少座標或規則檔時會在程式內建立預設資料。店家座標可日後以 `S|店家編號|緯度|經度` 加入；沒有精確座標時回退商圈座標。
+
+依賴：`menu::catalog()` 取得店家商圈、`account::currentUser()` 取得學號、`ui` 畫面元件。
