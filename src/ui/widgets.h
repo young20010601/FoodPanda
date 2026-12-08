@@ -129,6 +129,8 @@ bool animationsEnabled();
 // 測試可以換成只記錄等待時間的假函式，不用真的等。傳空的函式（nullptr）恢復預設
 using Sleeper = std::function<void(std::chrono::microseconds)>;
 void setSleeper(Sleeper sleeper);
+// 動畫等待：呼叫 setSleeper 設定的函式（預設 std::this_thread::sleep_for）
+void sleepFor(std::chrono::microseconds duration);
 
 }  // namespace ui
 
