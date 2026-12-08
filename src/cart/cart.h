@@ -1,6 +1,7 @@
 #ifndef CART_CART_H
 #define CART_CART_H
 
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <variant>
@@ -114,6 +115,62 @@ public:
 
 private:
     std::vector<CartLine> items_;
+};
+
+struct GroupOrderLine {
+    std::string studentId;
+    int itemId = 0;
+    int quantity = 0;
+};
+
+struct GroupOrder {
+    std::string code;
+    std::string creatorStudentId;
+    int storeId = 0;
+    std::vector<std::string> participants;
+    std::vector<GroupOrderLine> items;
+};
+
+enum class GroupOrderResult {
+    Ok,
+    InvalidCode,
+    AlreadyInGroup,
+    NotParticipant,
+    CreatorMustDisband,
+    NotCreator,
+    InvalidItem,
+    StoreMismatch,
+    SoldOut,
+    InsufficientStock,
+    QuantityOverflow,
+    ItemNotFound,
+};
+
+class GroupOrderStore {
+public:
+    bool load(const std::filesystem::path& path, std::string& error);
+    bool save() const;
+
+    std::optional<std::string> create(const std::string& studentId, int storeId);
+    GroupOrderResult join(const std::string& code, const std::string& studentId);
+    GroupOrderResult leave(const std::string& studentId);
+    GroupOrderResult disband(const std::string& studentId);
+    GroupOrderResult addItem(const std::string& studentId, int storeId, int itemId, int quantity,
+                             int availableStock = -1);
+    GroupOrderResult setQuantity(const std::string& studentId, int itemId, int quantity,
+                                 int availableStock = -1);
+    bool removeItem(const std::string& studentId, int itemId);
+
+    const GroupOrder* forStudent(const std::string& studentId) const;
+    const GroupOrder* find(const std::string& code) const;
+    const std::vector<GroupOrder>& groups() const { return groups_; }
+    bool ready() const { return storageReady_; }
+
+private:
+    std::filesystem::path path_;
+    int nextCode_ = 1;
+    std::vector<GroupOrder> groups_;
+    bool storageReady_ = false;
 };
 
 // 運費必須為購物車內每家店各提供一筆；只會套用一種優惠。

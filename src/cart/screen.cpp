@@ -29,6 +29,13 @@ struct CustomerCart {
     bool abandonedCouponAvailable = false;
 };
 
+struct GroupSummary {
+    std::vector<CartLine> items;
+    std::map<std::string, int> participantSubtotals;
+    PricingResult pricing;
+    std::string error;
+};
+
 constexpr char SEPARATOR = '|';
 constexpr const char* FILE_HEADER = "CART|1";
 
@@ -50,6 +57,16 @@ std::string& cartStorageNotice() {
 bool& cartStorageReady() {
     static bool ready = true;
     return ready;
+}
+
+GroupOrderStore& groupOrders() {
+    static GroupOrderStore orders;
+    return orders;
+}
+
+std::string& groupOrderNotice() {
+    static std::string notice;
+    return notice;
 }
 
 std::vector<std::string> split(const std::string& line) {
@@ -238,6 +255,128 @@ int availableStock(int itemId) {
     return item == nullptr ? 0 : item->stock;
 }
 
+std::string pricingErrorMessage(PricingError error);
+void runGroupItemsScreen(ui::Io& io, std::string& notice);
+
+bool saveGroupOrders() {
+    if (!groupOrders().save()) {
+        groupOrderNotice() =
+            ui::t("無法保存併單資料，請確認資料夾可寫入。",
+                  "Could not save group-order data; check that the data directory is writable.");
+        return false;
+    }
+    groupOrderNotice().clear();
+    return true;
+}
+
+std::string groupOrderResultMessage(GroupOrderResult result) {
+    switch (result) {
+        case GroupOrderResult::Ok: return "";
+        case GroupOrderResult::InvalidCode:
+            return ui::t("拼單代碼無效或已不存在。", "The group-order code is invalid or no longer active.");
+        case GroupOrderResult::AlreadyInGroup:
+            return ui::t("你已經在另一筆拼單中，請先離開或解散目前拼單。",
+                         "You are already in another group order. Leave or disband it first.");
+        case GroupOrderResult::NotParticipant:
+            return ui::t("你目前不在這筆拼單中。", "You are not a participant in this group order.");
+        case GroupOrderResult::CreatorMustDisband:
+            return ui::t("建立者不能直接退出，請解散拼單。", "The creator must disband the group instead of leaving.");
+        case GroupOrderResult::NotCreator:
+            return ui::t("只有建立者可以解散這筆拼單。", "Only the creator can disband this group order.");
+        case GroupOrderResult::InvalidItem:
+            return ui::t("餐點資料無效。", "The menu item is invalid.");
+        case GroupOrderResult::StoreMismatch:
+            return ui::t("這筆拼單只能加入指定店家的餐點。", "Only items from this group's restaurant can be added.");
+        case GroupOrderResult::SoldOut:
+            return ui::t("餐點已售完，無法加入。", "This item is sold out and cannot be added.");
+        case GroupOrderResult::InsufficientStock:
+            return ui::t("拼單份數已超過目前庫存。", "The group quantity exceeds available stock.");
+        case GroupOrderResult::QuantityOverflow:
+            return ui::t("餐點份數超出可計算範圍。", "The item quantity exceeds the supported range.");
+        case GroupOrderResult::ItemNotFound:
+            return ui::t("找不到你的這項拼單餐點。", "Your group-order item could not be found.");
+    }
+    return ui::t("拼單操作失敗。", "The group-order action failed.");
+}
+
+GroupSummary buildGroupSummary(const GroupOrder& group) {
+    GroupSummary summary;
+    for (const std::string& studentId : group.participants) {
+        summary.participantSubtotals.emplace(studentId, 0);
+    }
+    const common::Store* store = menu::catalog().findStore(group.storeId);
+    if (store == nullptr) {
+        summary.error = ui::t("拼單店家已不存在，無法計算摘要。", "The group restaurant no longer exists.");
+        return summary;
+    }
+
+    std::map<int, CartLine> combinedItems;
+    for (const GroupOrderLine& groupLine : group.items) {
+        const auto item = std::find_if(store->items.begin(), store->items.end(),
+                                       [&groupLine](const common::MenuItem& candidate) {
+                                           return candidate.id == groupLine.itemId;
+                                       });
+        if (item == store->items.end() || item->stock == 0 ||
+            (item->stock > 0 && groupLine.quantity > item->stock)) {
+            summary.error = ui::t("拼單含有已下架、售完或超出庫存的餐點，請移除後再查看摘要。",
+                                  "The group contains an unavailable or over-stock item; remove it before checkout.");
+            return summary;
+        }
+
+        int lineTotal = 0;
+        int participantSubtotal = 0;
+        if (item->price <= 0 ||
+            groupLine.quantity > std::numeric_limits<int>::max() / item->price) {
+            summary.error = ui::t("餐點金額超出可計算範圍。", "The item amount exceeds the supported range.");
+            return summary;
+        }
+        lineTotal = item->price * groupLine.quantity;
+        const auto currentSubtotal = summary.participantSubtotals.find(groupLine.studentId);
+        if (currentSubtotal != summary.participantSubtotals.end()) {
+            participantSubtotal = currentSubtotal->second;
+        }
+        if (participantSubtotal > std::numeric_limits<int>::max() - lineTotal) {
+            summary.error = ui::t("參與者小計超出可計算範圍。", "A participant subtotal exceeds the supported range.");
+            return summary;
+        }
+        summary.participantSubtotals[groupLine.studentId] = participantSubtotal + lineTotal;
+
+        auto combined = combinedItems.find(item->id);
+        if (combined == combinedItems.end()) {
+            combinedItems.emplace(item->id, CartLine{store->id, store->name, item->id, item->name,
+                                                     item->price, groupLine.quantity});
+        } else {
+            if (groupLine.quantity > std::numeric_limits<int>::max() - combined->second.quantity) {
+                summary.error = ui::t("合併餐點份數超出可計算範圍。",
+                                      "The combined item quantity exceeds the supported range.");
+                return summary;
+            }
+            combined->second.quantity += groupLine.quantity;
+        }
+    }
+
+    for (const auto& [itemId, line] : combinedItems) {
+        const common::MenuItem* item = menu::catalog().findItem(itemId);
+        if (item == nullptr || (item->stock > 0 && line.quantity > item->stock)) {
+            summary.error = ui::t("拼單合併份數超過目前庫存，請調整餐點數量。",
+                                  "The combined group quantity exceeds stock; adjust item quantities.");
+            return summary;
+        }
+        summary.items.push_back(line);
+    }
+
+    if (summary.items.empty()) {
+        return summary;
+    }
+    const int deliveryFee = store->area == "溫州街" || store->area == "公館" ? 15 : 25;
+    summary.pricing = findBestPrice(summary.items, {{store->id, deliveryFee}},
+                                    {FreeShippingPromotion{"滿 $179 免運"}});
+    if (!summary.pricing.quote) {
+        summary.error = pricingErrorMessage(summary.pricing.error);
+    }
+    return summary;
+}
+
 std::vector<DeliveryCharge> deliveryCharges(const std::vector<CartLine>& items) {
     std::map<int, const common::Store*> stores;
     for (const CartLine& line : items) {
@@ -346,7 +485,7 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
     content.push_back("");
     content.push_back(keys.add(ui::opener(ui::Feature::Menu)) + " " + ui::t("繼續選餐", "Browse menus"));
     if (!customerCart.cart.empty()) {
-        content.push_back(keys.add(ui::opener(ui::Feature::PlaceOrder)) + " " +
+        content.push_back(keys.add(ui::opener(ui::Feature::Discount)) + " " +
                           ui::t("查看結帳明細", "View checkout"));
         content.push_back(keys.add([&customerCart, &notice](ui::Io& io) {
                               const auto confirmed =
@@ -406,6 +545,299 @@ ui::Block renderCheckout(const CustomerCart& customerCart, ui::Hotkeys& keys, co
     content.push_back("");
     content.push_back(keys.add(ui::opener(ui::Feature::Cart)) + " " + ui::t("返回購物車", "Back to cart"));
     return ui::box(content, 72, ui::color::LINE, ui::t("🧾 結帳明細", "🧾 Checkout"));
+}
+
+ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::string& notice) {
+    ui::Block content;
+    if (!notice.empty()) {
+        content.push_back(ui::paint(notice, ui::color::GRAY));
+        content.push_back("");
+    }
+
+    const common::Store* store = menu::catalog().findStore(group.storeId);
+    if (store == nullptr) {
+        content.push_back(ui::paint(ui::t("拼單店家已不存在，無法計算摘要。", "The group restaurant no longer exists."),
+                                    ui::color::RED));
+    } else {
+        content.push_back(ui::t("拼單代碼：", "Join code: ") + group.code);
+        content.push_back(ui::t("餐廳：", "Restaurant: ") + store->name);
+        content.push_back(ui::t("參與者餐點明細：", "Participant items:"));
+        const GroupSummary summary = buildGroupSummary(group);
+        for (const std::string& studentId : group.participants) {
+            const auto subtotal = summary.participantSubtotals.find(studentId);
+            const int amount = subtotal == summary.participantSubtotals.end() ? 0 : subtotal->second;
+            content.push_back("  " + studentId + "  " + ui::t("小計 ", "Subtotal ") +
+                              (summary.error.empty() ? money(amount)
+                                                     : ui::t("無法計算", "unavailable")));
+            bool hasItems = false;
+            for (const GroupOrderLine& groupLine : group.items) {
+                if (groupLine.studentId != studentId) {
+                    continue;
+                }
+                hasItems = true;
+                const auto item = std::find_if(
+                    store->items.begin(), store->items.end(), [&groupLine](const common::MenuItem& candidate) {
+                        return candidate.id == groupLine.itemId;
+                    });
+                if (item == store->items.end()) {
+                    content.push_back("    " + ui::paint(ui::t("不可用餐點編號 ", "Unavailable item #") +
+                                                               std::to_string(groupLine.itemId),
+                                                           ui::color::RED));
+                } else {
+                    content.push_back("    " + item->name + " ×" + std::to_string(groupLine.quantity) + "  " +
+                                      money(item->price) + ui::t("／份", "/each"));
+                }
+            }
+            if (!hasItems) {
+                content.push_back("    " + ui::t("尚未加入餐點", "No items added yet"));
+            }
+        }
+
+        if (!group.items.empty()) {
+            content.push_back("");
+            if (!summary.error.empty()) {
+                content.push_back(ui::paint(summary.error, ui::color::RED));
+            } else if (summary.pricing.quote) {
+                const CheckoutQuote& quote = *summary.pricing.quote;
+                const StoreQuote& storeQuote = quote.stores.front();
+                content.push_back(ui::t("拼單餐點總小計：", "Group item subtotal: ") +
+                                  money(quote.itemSubtotal));
+                content.push_back(ui::t("外送費（整筆只計一次）：", "Delivery (charged once): ") +
+                                  money(storeQuote.deliveryFee) +
+                                  (storeQuote.deliveryPayable < storeQuote.deliveryFee
+                                       ? ui::paint(" → " + money(storeQuote.deliveryPayable) +
+                                                       ui::t("（免運）", " (free)"),
+                                                   ui::color::GREEN)
+                                       : ""));
+                content.push_back(ui::t("套用優惠：", "Promotion: ") +
+                                  (quote.promotionName.empty()
+                                       ? ui::t("無", "None")
+                                       : quote.promotionName));
+                content.push_back(ui::paint(ui::t("拼單試算應付：", "Estimated group total: ") +
+                                                money(quote.amountDue),
+                                            ui::color::BOLD));
+            }
+        } else {
+            content.push_back("");
+            content.push_back(ui::t("尚無餐點；請從菜單選擇同一家店的餐點。",
+                                    "No items yet. Choose items from this restaurant's menu."));
+        }
+    }
+
+    content.push_back("");
+    content.push_back(keys.add(ui::opener(ui::Feature::Menu)) + " " +
+                      ui::t("瀏覽菜單／加入拼單餐點", "Browse menus / add group items"));
+    content.push_back(keys.add([&notice](ui::Io& io) {
+                          runGroupItemsScreen(io, notice);
+                      }) +
+                      " " + ui::t("管理我的拼單餐點", "Manage my group items"));
+    const common::User* user = account::currentUser();
+    const bool isCreator = user != nullptr && user->studentId == group.creatorStudentId;
+    if (!isCreator) {
+        content.push_back(keys.add([&notice](ui::Io& io) {
+                              const auto confirmed =
+                                  readInt(io, ui::t("確定退出拼單？（1 確認，0 取消）> ",
+                                                   "Leave this group? (1 yes, 0 no) > "),
+                                          0, 1);
+                              if (!confirmed || *confirmed != 1) {
+                                  return;
+                              }
+                              const common::User* currentUser = account::currentUser();
+                              const GroupOrderResult result =
+                                  currentUser == nullptr ? GroupOrderResult::NotParticipant
+                                                         : groupOrders().leave(currentUser->studentId);
+                              if (result == GroupOrderResult::Ok) {
+                                  if (saveGroupOrders()) {
+                                      notice = ui::t("已退出拼單。", "You left the group order.");
+                                  } else {
+                                      notice = groupOrderNotice();
+                                  }
+                              } else {
+                                  notice = groupOrderResultMessage(result);
+                              }
+                          }) +
+                          " " + ui::t("退出拼單", "Leave group"));
+    } else {
+        content.push_back(keys.add([&notice](ui::Io& io) {
+                              const auto confirmed =
+                                  readInt(io, ui::t("解散後所有成員的拼單餐點都會刪除，確定嗎？（1 確認，0 取消）> ",
+                                                   "Disbanding deletes all group items. Continue? (1 yes, 0 no) > "),
+                                          0, 1);
+                              if (!confirmed || *confirmed != 1) {
+                                  return;
+                              }
+                              const common::User* user = account::currentUser();
+                              const GroupOrderResult result =
+                                  user == nullptr ? GroupOrderResult::NotCreator
+                                                  : groupOrders().disband(user->studentId);
+                              if (result == GroupOrderResult::Ok) {
+                                  if (saveGroupOrders()) {
+                                      notice = ui::t("拼單已解散。", "The group order was disbanded.");
+                                  } else {
+                                      notice = groupOrderNotice();
+                                  }
+                              } else {
+                                  notice = groupOrderResultMessage(result);
+                              }
+                          }) +
+                          " " + ui::t("解散拼單", "Disband group"));
+    }
+    return ui::box(content, 78, ui::color::LINE, ui::t("👥 多人拼單", "👥 Group order"));
+}
+
+void runCreateGroupFlow(ui::Io& io, std::string& notice) {
+    const std::vector<common::Store>& stores = menu::catalog().stores();
+    ui::runScreen(io, [&stores, &notice](ui::Hotkeys& keys) {
+        ui::Block content;
+        content.push_back(ui::t("選擇這筆拼單的餐廳：", "Choose the restaurant for this group order:"));
+        for (const common::Store& store : stores) {
+            content.push_back(keys.add([&notice, storeId = store.id](ui::Io&) {
+                                  const common::User* user = account::currentUser();
+                                  const auto code = user == nullptr
+                                                        ? std::optional<std::string>{}
+                                                        : groupOrders().create(user->studentId, storeId);
+                                  if (!code) {
+                                      notice = ui::t("無法建立拼單；你可能已參加其他拼單或代碼已用完。",
+                                                     "Could not create a group; you may already be in one or codes are exhausted.");
+                                  } else if (saveGroupOrders()) {
+                                      notice = ui::t("拼單已建立，代碼：", "Group created. Join code: ") + *code;
+                                  } else {
+                                      notice = groupOrderNotice();
+                                  }
+                              }) +
+                              " " + store.name);
+        }
+        content.push_back("");
+        content.push_back(ui::t("輸入 0 返回。", "Enter 0 to go back."));
+        return ui::box(content, 72, ui::color::LINE, ui::t("建立拼單", "Create group order"));
+    });
+}
+
+void runGroupItemsScreen(ui::Io& io, std::string& notice) {
+    const common::User* user = account::currentUser();
+    if (user == nullptr) {
+        notice = ui::t("請先登入顧客帳號。", "Log in to your customer account first.");
+        return;
+    }
+    ui::runScreen(io, [&notice, studentId = user->studentId](ui::Hotkeys& keys) {
+        ui::Block content;
+        if (!notice.empty()) {
+            content.push_back(ui::paint(notice, ui::color::GRAY));
+            content.push_back("");
+        }
+        const GroupOrder* group = groupOrders().forStudent(studentId);
+        if (group == nullptr) {
+            content.push_back(ui::t("你目前不在拼單中。", "You are not in a group order."));
+            return ui::box(content, 64, ui::color::LINE, ui::t("我的拼單餐點", "My group items"));
+        }
+        bool hasItems = false;
+        for (const GroupOrderLine& groupLine : group->items) {
+            if (groupLine.studentId != studentId) {
+                continue;
+            }
+            hasItems = true;
+            const common::MenuItem* item = menu::catalog().findItem(groupLine.itemId);
+            const std::string label = item == nullptr
+                                          ? ui::t("不可用餐點編號 ", "Unavailable item #") +
+                                                std::to_string(groupLine.itemId)
+                                          : item->name;
+            content.push_back(keys.add([&notice, itemId = groupLine.itemId,
+                                        studentId](ui::Io& actionIo) {
+                                  const int stock = availableStock(itemId);
+                                  const int maximum = stock < 0 ? std::numeric_limits<int>::max() : stock;
+                                  if (maximum == 0) {
+                                      notice = groupOrderResultMessage(GroupOrderResult::SoldOut);
+                                      return;
+                                  }
+                                  const auto quantity = readInt(
+                                      actionIo,
+                                      ui::t("輸入拼單份數 > ", "Enter the group quantity > "),
+                                      1, maximum);
+                                  if (!quantity) {
+                                      return;
+                                  }
+                                  const GroupOrderResult result =
+                                      groupOrders().setQuantity(studentId, itemId, *quantity, stock);
+                                  if (result == GroupOrderResult::Ok && saveGroupOrders()) {
+                                      notice = ui::t("拼單份數已更新。", "Group quantity updated.");
+                                  } else {
+                                      notice = result == GroupOrderResult::Ok
+                                                   ? groupOrderNotice()
+                                                   : groupOrderResultMessage(result);
+                                  }
+                              }) +
+                              " " + label + " ×" + std::to_string(groupLine.quantity) + "  " +
+                              keys.add([&notice, itemId = groupLine.itemId,
+                                        studentId](ui::Io&) {
+                                  if (!groupOrders().removeItem(studentId, itemId)) {
+                                      notice = groupOrderResultMessage(GroupOrderResult::ItemNotFound);
+                                  } else if (saveGroupOrders()) {
+                                      notice = ui::t("已移除拼單餐點。", "Group item removed.");
+                                  } else {
+                                      notice = groupOrderNotice();
+                                  }
+                              }) +
+                              " " + ui::t("移除", "Remove"));
+        }
+        if (!hasItems) {
+            content.push_back(ui::t("你尚未加入餐點。", "You have not added any items."));
+        }
+        content.push_back("");
+        content.push_back(ui::t("從菜單選餐後會加入這筆拼單，不會更動個人購物車。",
+                                "Items chosen from the menu go to this group, not your personal cart."));
+        return ui::box(content, 72, ui::color::LINE, ui::t("我的拼單餐點", "My group items"));
+    });
+}
+
+void runGroupOrderScreen(ui::Io& io, std::string notice = {}) {
+    if (!groupOrders().ready()) {
+        io.out << ui::paint(groupOrderNotice(), ui::color::RED) << '\n';
+        ui::waitEnter(io);
+        return;
+    }
+    if (!groupOrderNotice().empty()) {
+        notice = groupOrderNotice();
+        groupOrderNotice().clear();
+    }
+    ui::runScreen(io, [&notice](ui::Hotkeys& keys) {
+        const common::User* user = account::currentUser();
+        const GroupOrder* group = user == nullptr ? nullptr : groupOrders().forStudent(user->studentId);
+        if (group != nullptr) {
+            return renderGroupOrder(*group, keys, notice);
+        }
+        ui::Block content;
+        if (!notice.empty()) {
+            content.push_back(ui::paint(notice, ui::color::GRAY));
+            content.push_back("");
+        }
+        content.push_back(ui::t("建立拼單後分享代碼，或輸入他人的代碼加入。",
+                                "Create a group and share its code, or join with someone else's code."));
+        content.push_back(keys.add([&notice](ui::Io& actionIo) {
+                              runCreateGroupFlow(actionIo, notice);
+                          }) +
+                          " " + ui::t("建立拼單", "Create group order"));
+        content.push_back(keys.add([&notice](ui::Io& actionIo) {
+                              const auto code = ui::readLine(
+                                  actionIo, ui::t("輸入 6 位數拼單代碼 > ", "Enter the 6-digit group code > "));
+                              if (!code) {
+                                  return;
+                              }
+                              const common::User* currentUser = account::currentUser();
+                              const GroupOrderResult result =
+                                  currentUser == nullptr
+                                      ? GroupOrderResult::NotParticipant
+                                      : groupOrders().join(*code, currentUser->studentId);
+                              if (result == GroupOrderResult::Ok && saveGroupOrders()) {
+                                  notice = ui::t("已加入拼單。", "You joined the group order.");
+                              } else {
+                                  notice = result == GroupOrderResult::Ok
+                                               ? groupOrderNotice()
+                                               : groupOrderResultMessage(result);
+                              }
+                          }) +
+                          " " + ui::t("輸入代碼加入", "Join with a code"));
+        return ui::box(content, 72, ui::color::LINE, ui::t("👥 多人拼單", "👥 Group order"));
+    });
 }
 
 void runCartScreen(ui::Io& io, CustomerCart& customerCart, std::string notice = {}) {
@@ -503,6 +935,27 @@ void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::stri
         if (item.name != itemName) {
             continue;
         }
+        const common::User* user = account::currentUser();
+        if (user != nullptr && !groupOrders().ready()) {
+            runGroupOrderScreen(io, groupOrderNotice());
+            return;
+        }
+        if (user != nullptr && groupOrders().forStudent(user->studentId) != nullptr) {
+            std::string notice;
+            const GroupOrderResult result =
+                groupOrders().addItem(user->studentId, store->id, item.id, 1, item.stock);
+            if (result == GroupOrderResult::Ok) {
+                if (saveGroupOrders()) {
+                    notice = ui::t("已加入拼單。", "Added to the group order.");
+                } else {
+                    notice = groupOrderNotice();
+                }
+            } else {
+                notice = groupOrderResultMessage(result);
+            }
+            runGroupOrderScreen(io, notice);
+            return;
+        }
         const CartLine line{store->id, store->name, item.id, item.name, item.price, 1};
         const CartChangeResult result = customerCart.cart.addItem(line, item.stock);
         std::string notice = storageNotice;
@@ -562,7 +1015,7 @@ void openCartFeature(ui::Io& io) {
     addSelectedMenuItem(io, *customerCart, ui::selectedItem());
 }
 
-void openCheckoutFeature(ui::Io& io) {
+void openPersonalCheckoutFeature(ui::Io& io) {
     CustomerCart* customerCart = currentCart();
     if (customerCart == nullptr) {
         io.out << ui::paint(ui::t("請先登入顧客帳號再查看結帳明細。", "Log in to view checkout."),
@@ -574,19 +1027,53 @@ void openCheckoutFeature(ui::Io& io) {
     runCheckoutScreen(io, *customerCart, takeCartStorageNotice());
 }
 
+void openCheckoutFeature(ui::Io& io) {
+    const common::User* user = account::currentUser();
+    if (user != nullptr && groupOrders().forStudent(user->studentId) != nullptr) {
+        runGroupOrderScreen(io);
+        return;
+    }
+    openPersonalCheckoutFeature(io);
+}
+
 void openAbandonedDeals(ui::Io& io) {
-    openCheckoutFeature(io);
+    openPersonalCheckoutFeature(io);
+}
+
+void openGroupOrderFeature(ui::Io& io) {
+    if (account::currentUser() == nullptr) {
+        io.out << ui::paint(ui::t("請先登入顧客帳號再使用多人拼單。",
+                                  "Log in to use group orders."),
+                            ui::color::RED)
+               << '\n';
+        ui::waitEnter(io);
+        return;
+    }
+    if (!groupOrders().ready()) {
+        io.out << ui::paint(groupOrderNotice(), ui::color::RED) << '\n';
+        ui::waitEnter(io);
+        return;
+    }
+    runGroupOrderScreen(io);
 }
 
 }  // namespace
 
-void registerCartFeatures(const std::filesystem::path& path) {
+void registerCartFeatures(const std::filesystem::path& path,
+                          const std::filesystem::path& groupOrderPath) {
     cartDataPath() = path;
     loadCustomerCarts();
+    std::string groupLoadError;
+    if (!groupOrders().load(groupOrderPath, groupLoadError)) {
+        groupOrderNotice() = std::move(groupLoadError);
+    } else {
+        groupOrderNotice().clear();
+    }
     ui::registerFeature(ui::Feature::Cart, openCartFeature);
-    ui::registerFeature(ui::Feature::Discount, openCheckoutFeature);
+    ui::registerFeature(ui::Feature::Discount, openPersonalCheckoutFeature);
     ui::registerFeature(ui::Feature::PlaceOrder, openCheckoutFeature);
     ui::registerFeature(ui::Feature::AbandonedDeals, openAbandonedDeals);
+    ui::registerFeature(ui::Feature::MergeOrder, openGroupOrderFeature);
 }
 
 }  // namespace cart

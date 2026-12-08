@@ -1,14 +1,25 @@
 #include "cart/cart.h"
 
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <limits>
 #include <map>
 #include <set>
+#include <sstream>
 #include <type_traits>
 #include <utility>
+
+#include "account/account.h"
+#include "common/input.h"
 
 namespace cart {
 
 namespace {
+
+constexpr char GROUP_SEPARATOR = '|';
+constexpr const char* GROUP_FILE_HEADER = "GROUP_ORDERS|1";
 
 bool validLine(const CartLine& line) {
     return line.storeId > 0 && !line.storeName.empty() && line.itemId > 0 && !line.itemName.empty() &&
@@ -30,6 +41,34 @@ bool checkedMultiply(int left, int right, int& result) {
     }
     result = left * right;
     return true;
+}
+
+std::vector<std::string> splitFields(const std::string& line) {
+    std::vector<std::string> fields;
+    std::string field;
+    std::istringstream stream(line);
+    while (std::getline(stream, field, GROUP_SEPARATOR)) {
+        fields.push_back(field);
+    }
+    if (!line.empty() && line.back() == GROUP_SEPARATOR) {
+        fields.emplace_back();
+    }
+    return fields;
+}
+
+bool validGroupCode(const std::string& code) {
+    if (code.size() != 6) {
+        return false;
+    }
+    return std::all_of(code.begin(), code.end(), [](unsigned char ch) {
+        return ch >= '0' && ch <= '9';
+    });
+}
+
+std::string formatGroupCode(int value) {
+    std::ostringstream stream;
+    stream << std::setw(6) << std::setfill('0') << value;
+    return stream.str();
 }
 
 int roundedPercent(int amount, int percent) {
@@ -255,6 +294,359 @@ bool Cart::removeItem(int itemId) {
 }
 
 void Cart::clear() { items_.clear(); }
+
+bool GroupOrderStore::load(const std::filesystem::path& path, std::string& error) {
+    path_ = path;
+    groups_.clear();
+    nextCode_ = 1;
+    storageReady_ = false;
+    error.clear();
+
+    std::error_code fileError;
+    const bool exists = std::filesystem::exists(path_, fileError);
+    if (fileError) {
+        error = "無法檢查併單資料檔。";
+        return false;
+    }
+    if (!exists) {
+        if (path_.has_parent_path()) {
+            std::filesystem::create_directories(path_.parent_path(), fileError);
+            if (fileError) {
+                error = "無法建立併單資料夾。";
+                return false;
+            }
+        }
+        storageReady_ = true;
+        if (!save()) {
+            storageReady_ = false;
+            error = "無法建立併單資料檔。";
+            return false;
+        }
+        return true;
+    }
+
+    std::ifstream file(path_);
+    if (!file) {
+        error = "無法讀取併單資料檔。";
+        return false;
+    }
+
+    std::string line;
+    if (!std::getline(file, line)) {
+        error = "併單資料檔格式無法辨識，原檔未覆寫。";
+        return false;
+    }
+    if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+    }
+    const std::vector<std::string> header = splitFields(line);
+    if (header.size() != 3 || header[0] != "GROUP_ORDERS" || header[1] != "1") {
+        error = "併單資料檔格式無法辨識，原檔未覆寫。";
+        return false;
+    }
+    const auto parsedNextCode = common::parseInt(header[2]);
+    if (!parsedNextCode || *parsedNextCode < 1 || *parsedNextCode > 1000000) {
+        error = "併單資料檔的代碼序號無效，原檔未覆寫。";
+        return false;
+    }
+
+    std::vector<GroupOrder> loadedGroups;
+    std::set<std::string> allParticipants;
+    while (std::getline(file, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.empty()) {
+            continue;
+        }
+
+        const std::vector<std::string> fields = splitFields(line);
+        if (fields[0] == "G" && fields.size() == 4) {
+            const auto storeId = common::parseInt(fields[3]);
+            const auto codeValue = common::parseInt(fields[1]);
+            if (!validGroupCode(fields[1]) || !codeValue || *codeValue <= 0 ||
+                *codeValue >= *parsedNextCode ||
+                !account::isValidStudentId(fields[2]) || !storeId || *storeId <= 0 ||
+                std::any_of(loadedGroups.begin(), loadedGroups.end(), [&fields](const GroupOrder& group) {
+                    return group.code == fields[1];
+                })) {
+                error = "併單資料列無效，原檔未覆寫。";
+                return false;
+            }
+            loadedGroups.push_back({fields[1], fields[2], *storeId, {}, {}});
+            continue;
+        }
+
+        if (fields[0] == "M" && fields.size() == 3) {
+            const auto group = std::find_if(
+                loadedGroups.begin(), loadedGroups.end(), [&fields](const GroupOrder& candidate) {
+                    return candidate.code == fields[1];
+                });
+            if (group == loadedGroups.end() || !account::isValidStudentId(fields[2]) ||
+                !allParticipants.insert(fields[2]).second) {
+                error = "併單成員資料列無效，原檔未覆寫。";
+                return false;
+            }
+            group->participants.push_back(fields[2]);
+            continue;
+        }
+
+        if (fields[0] == "I" && fields.size() == 5) {
+            const auto group = std::find_if(
+                loadedGroups.begin(), loadedGroups.end(), [&fields](const GroupOrder& candidate) {
+                    return candidate.code == fields[1];
+                });
+            const auto itemId = common::parseInt(fields[3]);
+            const auto quantity = common::parseInt(fields[4]);
+            if (group == loadedGroups.end() ||
+                std::find(group->participants.begin(), group->participants.end(), fields[2]) ==
+                    group->participants.end() ||
+                !itemId || *itemId <= 0 || !quantity || *quantity <= 0 ||
+                std::any_of(group->items.begin(), group->items.end(), [&fields, itemId](const GroupOrderLine& item) {
+                    return item.studentId == fields[2] && item.itemId == *itemId;
+                })) {
+                error = "併單餐點資料列無效，原檔未覆寫。";
+                return false;
+            }
+            group->items.push_back({fields[2], *itemId, *quantity});
+            continue;
+        }
+
+        error = "併單資料列無效，原檔未覆寫。";
+        return false;
+    }
+    if (file.bad()) {
+        error = "讀取併單資料時發生錯誤，原檔未覆寫。";
+        return false;
+    }
+
+    for (const GroupOrder& group : loadedGroups) {
+        if (std::find(group.participants.begin(), group.participants.end(), group.creatorStudentId) ==
+            group.participants.end()) {
+            error = "併單建立者資料缺漏，原檔未覆寫。";
+            return false;
+        }
+    }
+
+    groups_ = std::move(loadedGroups);
+    nextCode_ = *parsedNextCode;
+    storageReady_ = true;
+    return true;
+}
+
+bool GroupOrderStore::save() const {
+    if (!storageReady_) {
+        return false;
+    }
+    std::error_code error;
+    if (path_.has_parent_path()) {
+        std::filesystem::create_directories(path_.parent_path(), error);
+        if (error) {
+            return false;
+        }
+    }
+
+    std::ofstream file(path_);
+    if (!file) {
+        return false;
+    }
+    file << GROUP_FILE_HEADER << GROUP_SEPARATOR << nextCode_ << '\n';
+    for (const GroupOrder& group : groups_) {
+        file << "G" << GROUP_SEPARATOR << group.code << GROUP_SEPARATOR << group.creatorStudentId
+             << GROUP_SEPARATOR << group.storeId << '\n';
+        for (const std::string& studentId : group.participants) {
+            file << "M" << GROUP_SEPARATOR << group.code << GROUP_SEPARATOR << studentId << '\n';
+        }
+        for (const GroupOrderLine& item : group.items) {
+            file << "I" << GROUP_SEPARATOR << group.code << GROUP_SEPARATOR << item.studentId
+                 << GROUP_SEPARATOR << item.itemId << GROUP_SEPARATOR << item.quantity << '\n';
+        }
+    }
+    file.flush();
+    return static_cast<bool>(file);
+}
+
+std::optional<std::string> GroupOrderStore::create(const std::string& studentId, int storeId) {
+    if (!storageReady_ || !account::isValidStudentId(studentId) || storeId <= 0 ||
+        forStudent(studentId) != nullptr ||
+        nextCode_ > 999999) {
+        return std::nullopt;
+    }
+
+    const std::string code = formatGroupCode(nextCode_++);
+    groups_.push_back({code, studentId, storeId, {studentId}, {}});
+    return code;
+}
+
+GroupOrderResult GroupOrderStore::join(const std::string& code, const std::string& studentId) {
+    if (!storageReady_ || !validGroupCode(code) || !account::isValidStudentId(studentId)) {
+        return GroupOrderResult::InvalidCode;
+    }
+    if (forStudent(studentId) != nullptr) {
+        return GroupOrderResult::AlreadyInGroup;
+    }
+    const auto group = std::find_if(groups_.begin(), groups_.end(), [&code](const GroupOrder& candidate) {
+        return candidate.code == code;
+    });
+    if (group == groups_.end()) {
+        return GroupOrderResult::InvalidCode;
+    }
+    group->participants.push_back(studentId);
+    return GroupOrderResult::Ok;
+}
+
+GroupOrderResult GroupOrderStore::leave(const std::string& studentId) {
+    if (!storageReady_) {
+        return GroupOrderResult::NotParticipant;
+    }
+    for (auto group = groups_.begin(); group != groups_.end(); ++group) {
+        const auto participant =
+            std::find(group->participants.begin(), group->participants.end(), studentId);
+        if (participant == group->participants.end()) {
+            continue;
+        }
+        if (group->creatorStudentId == studentId) {
+            return GroupOrderResult::CreatorMustDisband;
+        }
+        group->participants.erase(participant);
+        std::erase_if(group->items, [&studentId](const GroupOrderLine& item) {
+            return item.studentId == studentId;
+        });
+        return GroupOrderResult::Ok;
+    }
+    return GroupOrderResult::NotParticipant;
+}
+
+GroupOrderResult GroupOrderStore::disband(const std::string& studentId) {
+    if (!storageReady_) {
+        return GroupOrderResult::NotCreator;
+    }
+    for (auto group = groups_.begin(); group != groups_.end(); ++group) {
+        if (group->creatorStudentId != studentId) {
+            continue;
+        }
+        groups_.erase(group);
+        return GroupOrderResult::Ok;
+    }
+    return GroupOrderResult::NotCreator;
+}
+
+GroupOrderResult GroupOrderStore::addItem(const std::string& studentId, int storeId, int itemId,
+                                          int quantity, int availableStock) {
+    if (!storageReady_ || storeId <= 0 || itemId <= 0 || quantity <= 0 || availableStock < -1) {
+        return GroupOrderResult::InvalidItem;
+    }
+    const GroupOrder* group = forStudent(studentId);
+    if (group == nullptr) {
+        return GroupOrderResult::NotParticipant;
+    }
+    if (group->storeId != storeId) {
+        return GroupOrderResult::StoreMismatch;
+    }
+    if (availableStock == 0) {
+        return GroupOrderResult::SoldOut;
+    }
+
+    GroupOrder& mutableGroup = *std::find_if(
+        groups_.begin(), groups_.end(), [group](const GroupOrder& candidate) {
+            return candidate.code == group->code;
+        });
+    for (GroupOrderLine& current : mutableGroup.items) {
+        if (current.studentId != studentId || current.itemId != itemId) {
+            continue;
+        }
+        if (quantity > std::numeric_limits<int>::max() - current.quantity) {
+            return GroupOrderResult::QuantityOverflow;
+        }
+        const int newQuantity = current.quantity + quantity;
+        if (availableStock > 0 && newQuantity > availableStock) {
+            return GroupOrderResult::InsufficientStock;
+        }
+        current.quantity = newQuantity;
+        return GroupOrderResult::Ok;
+    }
+    if (availableStock > 0 && quantity > availableStock) {
+        return GroupOrderResult::InsufficientStock;
+    }
+    mutableGroup.items.push_back({studentId, itemId, quantity});
+    return GroupOrderResult::Ok;
+}
+
+GroupOrderResult GroupOrderStore::setQuantity(const std::string& studentId, int itemId, int quantity,
+                                              int availableStock) {
+    if (!storageReady_ || itemId <= 0 || quantity <= 0 || availableStock < -1) {
+        return GroupOrderResult::InvalidItem;
+    }
+    if (availableStock == 0) {
+        return GroupOrderResult::SoldOut;
+    }
+    GroupOrder* group = nullptr;
+    for (GroupOrder& candidate : groups_) {
+        if (std::find(candidate.participants.begin(), candidate.participants.end(), studentId) !=
+            candidate.participants.end()) {
+            group = &candidate;
+            break;
+        }
+    }
+    if (group == nullptr) {
+        return GroupOrderResult::NotParticipant;
+    }
+    const auto item = std::find_if(group->items.begin(), group->items.end(),
+                                   [&studentId, itemId](const GroupOrderLine& line) {
+                                       return line.studentId == studentId && line.itemId == itemId;
+                                   });
+    if (item == group->items.end()) {
+        return GroupOrderResult::ItemNotFound;
+    }
+    if (availableStock > 0 && quantity > availableStock) {
+        return GroupOrderResult::InsufficientStock;
+    }
+    item->quantity = quantity;
+    return GroupOrderResult::Ok;
+}
+
+bool GroupOrderStore::removeItem(const std::string& studentId, int itemId) {
+    if (!storageReady_) {
+        return false;
+    }
+    GroupOrder* group = nullptr;
+    for (GroupOrder& candidate : groups_) {
+        if (std::find(candidate.participants.begin(), candidate.participants.end(), studentId) !=
+            candidate.participants.end()) {
+            group = &candidate;
+            break;
+        }
+    }
+    if (group == nullptr) {
+        return false;
+    }
+    const auto item = std::find_if(group->items.begin(), group->items.end(),
+                                   [&studentId, itemId](const GroupOrderLine& line) {
+                                       return line.studentId == studentId && line.itemId == itemId;
+                                   });
+    if (item == group->items.end()) {
+        return false;
+    }
+    group->items.erase(item);
+    return true;
+}
+
+const GroupOrder* GroupOrderStore::forStudent(const std::string& studentId) const {
+    const auto group = std::find_if(groups_.begin(), groups_.end(),
+                                    [&studentId](const GroupOrder& candidate) {
+                                        return std::find(candidate.participants.begin(),
+                                                         candidate.participants.end(), studentId) !=
+                                               candidate.participants.end();
+                                    });
+    return group == groups_.end() ? nullptr : &*group;
+}
+
+const GroupOrder* GroupOrderStore::find(const std::string& code) const {
+    const auto group = std::find_if(groups_.begin(), groups_.end(), [&code](const GroupOrder& candidate) {
+        return candidate.code == code;
+    });
+    return group == groups_.end() ? nullptr : &*group;
+}
 
 PricingResult findBestPrice(const std::vector<CartLine>& items,
                             const std::vector<DeliveryCharge>& deliveryCharges,
