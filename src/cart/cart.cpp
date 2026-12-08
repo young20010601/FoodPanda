@@ -20,10 +20,12 @@ namespace {
 
 constexpr char GROUP_SEPARATOR = '|';
 constexpr const char* GROUP_FILE_HEADER = "GROUP_ORDERS|1";
+constexpr const char* ABANDONED_MEAL_FILE_HEADER = "ABANDONED_MEALS|1";
 
 bool validLine(const CartLine& line) {
     return line.storeId > 0 && !line.storeName.empty() && line.itemId > 0 && !line.itemName.empty() &&
-           line.unitPrice > 0 && line.quantity > 0;
+           line.unitPrice > 0 && line.quantity > 0 && line.abandonedMealId >= 0 &&
+           (line.abandonedMealId == 0 || line.quantity == 1);
 }
 
 bool checkedAdd(int left, int right, int& result) {
@@ -54,6 +56,10 @@ std::vector<std::string> splitFields(const std::string& line) {
         fields.emplace_back();
     }
     return fields;
+}
+
+bool validAbandonedMealText(const std::string& text) {
+    return !text.empty() && text.find_first_of("|\r\n") == std::string::npos;
 }
 
 bool validGroupCode(const std::string& code) {
@@ -102,11 +108,14 @@ bool validPromotion(const Promotion& promotion) {
 
 struct Totals {
     std::map<int, int> storeItems;
+    std::map<int, int> discountableStoreItems;
     std::map<int, int> storeFees;
     std::map<int, std::string> storeNames;
     std::map<int, int> itemTotals;
     std::map<int, int> itemPrices;
+    std::map<int, int> itemQuantities;
     int itemSubtotal = 0;
+    int discountableSubtotal = 0;
     int deliveryFee = 0;
 };
 
@@ -116,7 +125,7 @@ PricingError buildTotals(const std::vector<CartLine>& items,
         return PricingError::EmptyCart;
     }
 
-    std::set<int> seenItems;
+    std::set<std::pair<int, int>> seenItems;
     for (const CartLine& line : items) {
         if (!validLine(line)) {
             return PricingError::InvalidCartLine;
@@ -125,7 +134,7 @@ PricingError buildTotals(const std::vector<CartLine>& items,
         if (storeName != totals.storeNames.end() && storeName->second != line.storeName) {
             return PricingError::InvalidCartLine;
         }
-        if (!seenItems.insert(line.itemId).second) {
+        if (!seenItems.emplace(line.itemId, line.abandonedMealId).second) {
             return PricingError::DuplicateItem;
         }
 
@@ -133,11 +142,19 @@ PricingError buildTotals(const std::vector<CartLine>& items,
         if (!checkedMultiply(line.unitPrice, line.quantity, lineTotal) ||
             !checkedAdd(totals.itemSubtotal, lineTotal, totals.itemSubtotal) ||
             !checkedAdd(totals.storeItems[line.storeId], lineTotal, totals.storeItems[line.storeId]) ||
-            !checkedAdd(totals.itemTotals[line.itemId], lineTotal, totals.itemTotals[line.itemId])) {
+            (line.abandonedMealId == 0 &&
+             (!checkedAdd(totals.discountableSubtotal, lineTotal, totals.discountableSubtotal) ||
+              !checkedAdd(totals.discountableStoreItems[line.storeId], lineTotal,
+                          totals.discountableStoreItems[line.storeId]) ||
+              !checkedAdd(totals.itemTotals[line.itemId], lineTotal, totals.itemTotals[line.itemId]) ||
+              !checkedAdd(totals.itemQuantities[line.itemId], line.quantity,
+                          totals.itemQuantities[line.itemId])))) {
             return PricingError::AmountOverflow;
         }
         totals.storeNames[line.storeId] = line.storeName;
-        totals.itemPrices[line.itemId] = line.unitPrice;
+        if (line.abandonedMealId == 0) {
+            totals.itemPrices[line.itemId] = line.unitPrice;
+        }
     }
 
     std::set<int> seenStores;
@@ -169,8 +186,8 @@ PricingError calculatePromotion(const Promotion& promotion, const Totals& totals
         [&totals, &itemDiscount, &deliveryDiscount](const auto& rule) {
             using Rule = std::decay_t<decltype(rule)>;
             if constexpr (std::is_same_v<Rule, StorePercentPromotion>) {
-                const auto it = totals.storeItems.find(rule.storeId);
-                if (it != totals.storeItems.end()) {
+                const auto it = totals.discountableStoreItems.find(rule.storeId);
+                if (it != totals.discountableStoreItems.end()) {
                     itemDiscount = roundedPercent(it->second, rule.percentOff);
                 }
             } else if constexpr (std::is_same_v<Rule, ItemPercentPromotion>) {
@@ -179,11 +196,11 @@ PricingError calculatePromotion(const Promotion& promotion, const Totals& totals
                     itemDiscount = roundedPercent(it->second, rule.percentOff);
                 }
             } else if constexpr (std::is_same_v<Rule, OrderPercentPromotion>) {
-                itemDiscount = roundedPercent(totals.itemSubtotal, rule.percentOff);
+                itemDiscount = roundedPercent(totals.discountableSubtotal, rule.percentOff);
             } else if constexpr (std::is_same_v<Rule, BuyXGetYPromotion>) {
-                const auto it = totals.itemTotals.find(rule.itemId);
-                if (it != totals.itemTotals.end()) {
-                    const int quantity = it->second / totals.itemPrices.at(rule.itemId);
+                const auto quantityIt = totals.itemQuantities.find(rule.itemId);
+                if (quantityIt != totals.itemQuantities.end()) {
+                    const int quantity = quantityIt->second;
                     const int groupSize = rule.buyQuantity + rule.freeQuantity;
                     const int freeCount = (quantity / groupSize) * rule.freeQuantity;
                     if (!checkedMultiply(freeCount, totals.itemPrices.at(rule.itemId), itemDiscount)) {
@@ -236,7 +253,7 @@ CartChangeResult Cart::addItem(const CartLine& line, int availableStock) {
     }
 
     for (CartLine& current : items_) {
-        if (current.itemId != line.itemId) {
+        if (current.itemId != line.itemId || current.abandonedMealId != line.abandonedMealId) {
             continue;
         }
         if (current.storeId != line.storeId) {
@@ -271,7 +288,7 @@ CartChangeResult Cart::setQuantity(int itemId, int quantity, int availableStock)
         return CartChangeResult::SoldOut;
     }
     for (CartLine& line : items_) {
-        if (line.itemId != itemId) {
+        if (line.itemId != itemId || line.abandonedMealId != 0) {
             continue;
         }
         if (availableStock > 0 && quantity > availableStock) {
@@ -284,8 +301,12 @@ CartChangeResult Cart::setQuantity(int itemId, int quantity, int availableStock)
 }
 
 bool Cart::removeItem(int itemId) {
+    return removeItem(itemId, 0);
+}
+
+bool Cart::removeItem(int itemId, int abandonedMealId) {
     for (auto it = items_.begin(); it != items_.end(); ++it) {
-        if (it->itemId == itemId) {
+        if (it->itemId == itemId && it->abandonedMealId == abandonedMealId) {
             items_.erase(it);
             return true;
         }
@@ -294,6 +315,231 @@ bool Cart::removeItem(int itemId) {
 }
 
 void Cart::clear() { items_.clear(); }
+
+bool AbandonedMealStore::load(const std::filesystem::path& path, std::string& error) {
+    path_ = path;
+    offers_.clear();
+    nextOfferId_ = 1;
+    storageReady_ = false;
+    error.clear();
+
+    std::error_code fileError;
+    const bool exists = std::filesystem::exists(path_, fileError);
+    if (fileError) {
+        error = "無法檢查棄單餐點資料檔。";
+        return false;
+    }
+    if (!exists) {
+        if (path_.has_parent_path()) {
+            std::filesystem::create_directories(path_.parent_path(), fileError);
+            if (fileError) {
+                error = "無法建立棄單餐點資料夾。";
+                return false;
+            }
+        }
+        storageReady_ = true;
+        if (!save()) {
+            storageReady_ = false;
+            error = "無法建立棄單餐點資料檔。";
+            return false;
+        }
+        return true;
+    }
+
+    std::ifstream file(path_);
+    if (!file) {
+        error = "無法讀取棄單餐點資料檔。";
+        return false;
+    }
+
+    std::string line;
+    if (!std::getline(file, line)) {
+        error = "棄單餐點資料檔格式無法辨識，原檔未覆寫。";
+        return false;
+    }
+    if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+    }
+    const std::vector<std::string> header = splitFields(line);
+    if (header.size() != 3 || header[0] != "ABANDONED_MEALS" || header[1] != "1") {
+        error = "棄單餐點資料檔格式無法辨識，原檔未覆寫。";
+        return false;
+    }
+    const auto parsedNextOfferId = common::parseInt(header[2]);
+    if (!parsedNextOfferId || *parsedNextOfferId < 1) {
+        error = "棄單餐點資料檔的編號無效，原檔未覆寫。";
+        return false;
+    }
+
+    std::vector<AbandonedMealOffer> loadedOffers;
+    std::set<int> seenIds;
+    int maximumId = 0;
+    while (std::getline(file, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.empty()) {
+            continue;
+        }
+
+        const std::vector<std::string> fields = splitFields(line);
+        if (fields.size() != 9 || fields[0] != "M") {
+            error = "棄單餐點資料列無效，原檔未覆寫。";
+            return false;
+        }
+        const auto id = common::parseInt(fields[1]);
+        const auto storeId = common::parseInt(fields[4]);
+        const auto itemId = common::parseInt(fields[5]);
+        const auto originalPrice = common::parseInt(fields[6]);
+        if (!id || *id <= 0 || !account::isValidStudentId(fields[2]) ||
+            (!fields[3].empty() && !account::isValidStudentId(fields[3])) || !storeId ||
+            *storeId <= 0 || !itemId || *itemId <= 0 || !originalPrice || *originalPrice <= 0 ||
+            !validAbandonedMealText(fields[7]) || !validAbandonedMealText(fields[8]) ||
+            (!fields[3].empty() && fields[3] == fields[2]) || !seenIds.insert(*id).second) {
+            error = "棄單餐點資料列無效，原檔未覆寫。";
+            return false;
+        }
+        loadedOffers.push_back({*id, fields[2], fields[3], *storeId, fields[7], *itemId, fields[8],
+                                *originalPrice});
+        maximumId = std::max(maximumId, *id);
+    }
+    if (file.bad()) {
+        error = "讀取棄單餐點資料時發生錯誤，原檔未覆寫。";
+        return false;
+    }
+    if (*parsedNextOfferId <= maximumId) {
+        error = "棄單餐點資料的下一個編號無效，原檔未覆寫。";
+        return false;
+    }
+
+    offers_ = std::move(loadedOffers);
+    nextOfferId_ = *parsedNextOfferId;
+    storageReady_ = true;
+    return true;
+}
+
+bool AbandonedMealStore::save() const {
+    if (!storageReady_) {
+        return false;
+    }
+    std::error_code error;
+    if (path_.has_parent_path()) {
+        std::filesystem::create_directories(path_.parent_path(), error);
+        if (error) {
+            return false;
+        }
+    }
+
+    std::ofstream file(path_);
+    if (!file) {
+        return false;
+    }
+    file << ABANDONED_MEAL_FILE_HEADER << GROUP_SEPARATOR << nextOfferId_ << '\n';
+    for (const AbandonedMealOffer& offer : offers_) {
+        file << "M" << GROUP_SEPARATOR << offer.id << GROUP_SEPARATOR << offer.sellerStudentId
+             << GROUP_SEPARATOR << offer.buyerStudentId << GROUP_SEPARATOR << offer.storeId
+             << GROUP_SEPARATOR << offer.itemId << GROUP_SEPARATOR << offer.originalPrice
+             << GROUP_SEPARATOR << offer.storeName << GROUP_SEPARATOR << offer.itemName << '\n';
+    }
+    file.flush();
+    return static_cast<bool>(file);
+}
+
+std::optional<int> AbandonedMealStore::publish(const std::string& sellerStudentId, int storeId,
+                                               const std::string& storeName, int itemId,
+                                               const std::string& itemName, int originalPrice) {
+    if (!storageReady_ || !account::isValidStudentId(sellerStudentId) || storeId <= 0 || itemId <= 0 ||
+        !validAbandonedMealText(storeName) || !validAbandonedMealText(itemName) || originalPrice <= 0 ||
+        nextOfferId_ == std::numeric_limits<int>::max()) {
+        return std::nullopt;
+    }
+    const int id = nextOfferId_++;
+    offers_.push_back({id, sellerStudentId, "", storeId, storeName, itemId, itemName, originalPrice});
+    return id;
+}
+
+AbandonedMealResult AbandonedMealStore::purchase(int offerId, const std::string& buyerStudentId) {
+    if (!storageReady_) {
+        return AbandonedMealResult::StorageUnavailable;
+    }
+    if (!account::isValidStudentId(buyerStudentId)) {
+        return AbandonedMealResult::InvalidBuyer;
+    }
+    AbandonedMealOffer* offer = nullptr;
+    for (AbandonedMealOffer& candidate : offers_) {
+        if (candidate.id == offerId) {
+            offer = &candidate;
+            break;
+        }
+    }
+    if (offer == nullptr) {
+        return AbandonedMealResult::NotFound;
+    }
+    if (offer->sellerStudentId == buyerStudentId) {
+        return AbandonedMealResult::OwnOffer;
+    }
+    if (!offer->available()) {
+        return AbandonedMealResult::NotAvailable;
+    }
+    offer->buyerStudentId = buyerStudentId;
+    return AbandonedMealResult::Ok;
+}
+
+AbandonedMealResult AbandonedMealStore::cancelPurchase(int offerId, const std::string& buyerStudentId) {
+    if (!storageReady_) {
+        return AbandonedMealResult::StorageUnavailable;
+    }
+    if (!account::isValidStudentId(buyerStudentId)) {
+        return AbandonedMealResult::InvalidBuyer;
+    }
+    for (AbandonedMealOffer& offer : offers_) {
+        if (offer.id != offerId) {
+            continue;
+        }
+        if (offer.buyerStudentId != buyerStudentId) {
+            return AbandonedMealResult::NotOwner;
+        }
+        offer.buyerStudentId.clear();
+        return AbandonedMealResult::Ok;
+    }
+    return AbandonedMealResult::NotFound;
+}
+
+AbandonedMealResult AbandonedMealStore::remove(int offerId, const std::string& sellerStudentId) {
+    if (!storageReady_) {
+        return AbandonedMealResult::StorageUnavailable;
+    }
+    for (auto it = offers_.begin(); it != offers_.end(); ++it) {
+        if (it->id != offerId) {
+            continue;
+        }
+        if (it->sellerStudentId != sellerStudentId) {
+            return AbandonedMealResult::NotOwner;
+        }
+        if (!it->available()) {
+            return AbandonedMealResult::NotAvailable;
+        }
+        offers_.erase(it);
+        return AbandonedMealResult::Ok;
+    }
+    return AbandonedMealResult::NotFound;
+}
+
+const AbandonedMealOffer* AbandonedMealStore::find(int offerId) const {
+    for (const AbandonedMealOffer& offer : offers_) {
+        if (offer.id == offerId) {
+            return &offer;
+        }
+    }
+    return nullptr;
+}
+
+int abandonedMealPrice(int originalPrice) {
+    if (originalPrice <= 0) {
+        return 0;
+    }
+    return originalPrice - roundedPercent(originalPrice, 20);
+}
 
 bool GroupOrderStore::load(const std::filesystem::path& path, std::string& error) {
     path_ = path;

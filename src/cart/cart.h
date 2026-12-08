@@ -18,6 +18,7 @@ struct CartLine {
     std::string itemName;
     int unitPrice = 0;
     int quantity = 0;
+    int abandonedMealId = 0;
 };
 
 struct DeliveryCharge {
@@ -108,6 +109,7 @@ public:
     CartChangeResult addItem(const CartLine& line, int availableStock = -1);
     CartChangeResult setQuantity(int itemId, int quantity, int availableStock = -1);
     bool removeItem(int itemId);
+    bool removeItem(int itemId, int abandonedMealId);
     void clear();
 
     const std::vector<CartLine>& items() const { return items_; }
@@ -116,6 +118,53 @@ public:
 private:
     std::vector<CartLine> items_;
 };
+
+struct AbandonedMealOffer {
+    int id = 0;
+    std::string sellerStudentId;
+    std::string buyerStudentId;
+    int storeId = 0;
+    std::string storeName;
+    int itemId = 0;
+    std::string itemName;
+    int originalPrice = 0;
+
+    bool available() const { return buyerStudentId.empty(); }
+};
+
+enum class AbandonedMealResult {
+    Ok,
+    InvalidBuyer,
+    NotFound,
+    NotAvailable,
+    OwnOffer,
+    NotOwner,
+    StorageUnavailable,
+};
+
+class AbandonedMealStore {
+public:
+    bool load(const std::filesystem::path& path, std::string& error);
+    bool save() const;
+
+    std::optional<int> publish(const std::string& sellerStudentId, int storeId, const std::string& storeName,
+                               int itemId, const std::string& itemName, int originalPrice);
+    AbandonedMealResult purchase(int offerId, const std::string& buyerStudentId);
+    AbandonedMealResult cancelPurchase(int offerId, const std::string& buyerStudentId);
+    AbandonedMealResult remove(int offerId, const std::string& sellerStudentId);
+
+    const AbandonedMealOffer* find(int offerId) const;
+    const std::vector<AbandonedMealOffer>& offers() const { return offers_; }
+    bool ready() const { return storageReady_; }
+
+private:
+    std::filesystem::path path_;
+    int nextOfferId_ = 1;
+    std::vector<AbandonedMealOffer> offers_;
+    bool storageReady_ = false;
+};
+
+int abandonedMealPrice(int originalPrice);
 
 struct GroupOrderLine {
     std::string studentId;
