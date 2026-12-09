@@ -517,10 +517,24 @@ std::string abandonedMealResultMessage(AbandonedMealResult result) {
 std::string money(int amount) { return "$" + std::to_string(amount); }
 
 void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
-                             payment::PaymentMethod method, std::string& notice) {
+                             payment::PaymentMethod method, int tipAmount, std::string& notice) {
     const common::User* user = account::currentUser();
     if (user == nullptr) {
         notice = ui::t("請先登入顧客帳號。", "Log in to your customer account first.");
+        return;
+    }
+
+    const PricingResult pricing =
+        findBestPrice(customerCart.cart.items(), deliveryCharges(customerCart.cart.items()),
+                      availablePromotions());
+    if (!pricing.quote) {
+        notice = pricingErrorMessage(pricing.error);
+        return;
+    }
+    const std::optional<int> amount =
+        payment::totalWithTip(pricing.quote->amountDue, tipAmount);
+    if (!amount) {
+        notice = payment::paymentErrorMessage(payment::PaymentError::InvalidAmount);
         return;
     }
 
@@ -532,16 +546,9 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         }
     }
 
-    const PricingResult pricing =
-        findBestPrice(customerCart.cart.items(), deliveryCharges(customerCart.cart.items()),
-                      availablePromotions());
-    if (!pricing.quote) {
-        notice = pricingErrorMessage(pricing.error);
-        return;
-    }
     const payment::PaymentResult result =
         payment::completePayment(payment::cardStore(), user->studentId, method, cardId,
-                                 pricing.quote->amountDue);
+                                 *amount);
     if (!result.succeeded()) {
         notice = payment::paymentErrorMessage(result.error);
         return;
@@ -716,7 +723,8 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
     return ui::box(content, 78, ui::color::LINE, ui::t("🛒 購物車", "🛒 Cart"));
 }
 
-ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::string& notice) {
+ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::string& notice,
+                         int& tipAmount, bool& tipSelected) {
     ui::Block content;
     if (!notice.empty()) {
         content.push_back(ui::paint(notice, ui::color::GRAY));
@@ -748,16 +756,41 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
     content.push_back(ui::t("折抵金額：", "Discount: ") + money(quote.totalDiscount));
     content.push_back(ui::paint(ui::t("折後應付：", "Amount due: ") + money(quote.amountDue),
                                 ui::color::BOLD));
+    content.push_back(ui::t("小費：", "Tip: ") +
+                      (tipSelected ? money(tipAmount) : ui::t("尚未選擇", "Not selected")));
+    if (tipSelected) {
+        const std::optional<int> finalAmount = payment::totalWithTip(quote.amountDue, tipAmount);
+        if (!finalAmount) {
+            content.push_back(ui::paint(
+                payment::paymentErrorMessage(payment::PaymentError::InvalidAmount), ui::color::RED));
+            return ui::box(content, 72, ui::color::LINE, ui::t("結帳明細", "Checkout"));
+        }
+        content.push_back(ui::paint(ui::t("最終應付：", "Final amount: ") + money(*finalAmount),
+                                    ui::color::BOLD));
+    }
     content.push_back("");
-    content.push_back(keys.add([&customerCart, &notice](ui::Io& io) {
-                          completeCheckoutPayment(io, customerCart, payment::PaymentMethod::Cash, notice);
+    const int amountDue = quote.amountDue;
+    content.push_back(keys.add([amountDue, &tipAmount, &tipSelected](ui::Io& io) {
+                          const std::optional<int> selectedTip = payment::chooseTip(io, amountDue);
+                          if (selectedTip) {
+                              tipAmount = *selectedTip;
+                              tipSelected = true;
+                          }
                       }) +
-                      " " + ui::t("現金付款", "Pay with cash"));
-    content.push_back(keys.add([&customerCart, &notice](ui::Io& io) {
-                          completeCheckoutPayment(io, customerCart, payment::PaymentMethod::CreditCard,
-                                                  notice);
-                      }) +
-                      " " + ui::t("信用卡付款", "Pay with credit card"));
+                      " " + ui::t("選擇／修改小費", "Choose / change tip"));
+    if (tipSelected) {
+        content.push_back(keys.add([&customerCart, tipAmount, &notice](ui::Io& io) {
+                              completeCheckoutPayment(io, customerCart, payment::PaymentMethod::Cash,
+                                                      tipAmount, notice);
+                          }) +
+                          " " + ui::t("現金付款", "Pay with cash"));
+        content.push_back(keys.add([&customerCart, tipAmount, &notice](ui::Io& io) {
+                              completeCheckoutPayment(io, customerCart,
+                                                      payment::PaymentMethod::CreditCard,
+                                                      tipAmount, notice);
+                          }) +
+                          " " + ui::t("信用卡付款", "Pay with credit card"));
+    }
     content.push_back(keys.add([](ui::Io& io) {
                           ui::openFeature(io, ui::Feature::Payment);
                       }) +
@@ -1074,9 +1107,11 @@ void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notic
         return;
     }
 
+    int tipAmount = 0;
+    bool tipSelected = false;
     while (true) {
         ui::Hotkeys keys;
-        const ui::Block screen = renderCheckout(customerCart, keys, notice);
+        const ui::Block screen = renderCheckout(customerCart, keys, notice, tipAmount, tipSelected);
         notice.clear();
         ui::clearScreen(io.out);
         for (const auto& line : screen) {

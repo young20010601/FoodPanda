@@ -1,6 +1,7 @@
 #include "payment/screen.h"
 
 #include <iomanip>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -105,6 +106,30 @@ void renderCard(ui::Hotkeys& keys, ui::Block& content, PaymentCardStore& cards,
 
 PaymentCardStore& cardStore() {
     return globalCardStore();
+}
+
+std::optional<int> chooseTip(ui::Io& io, int amountDue) {
+    if (!totalWithTip(amountDue, 0)) {
+        io.out << ui::paint(paymentErrorMessage(PaymentError::InvalidAmount), ui::color::RED) << '\n';
+        return std::nullopt;
+    }
+    const int maximumTip = std::numeric_limits<int>::max() - amountDue;
+    while (true) {
+        const auto line = ui::readLine(
+            io, ui::t("輸入小費整數金額（0 表示不給）> ", "Enter a whole-dollar tip (0 for none) > "));
+        if (!line) {
+            return std::nullopt;
+        }
+        const auto tipAmount = common::parseInt(*line);
+        if (tipAmount && *tipAmount >= 0 && *tipAmount <= maximumTip) {
+            return tipAmount;
+        }
+        io.out << ui::paint(
+                      ui::t("小費請輸入 0 到 ", "Enter a tip from 0 to ") +
+                          std::to_string(maximumTip) + ui::t(" 的整數。", " as a whole-dollar amount."),
+                      ui::color::RED)
+               << '\n';
+    }
 }
 
 std::string cardErrorMessage(CardError error) {

@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -153,6 +154,33 @@ TEST(PaymentTest, CompletesCashAndSelectedValidCardButRejectsInvalidCardPayments
                                        std::nullopt, -1)
                   .error,
               payment::PaymentError::InvalidAmount);
+}
+
+TEST(PaymentTest, AddsOnlyNonnegativeTipsWithoutIntegerOverflow) {
+    const std::optional<int> withTip = payment::totalWithTip(100, 25);
+    const std::optional<int> withoutTip = payment::totalWithTip(100, 0);
+    ASSERT_TRUE(withTip.has_value());
+    ASSERT_TRUE(withoutTip.has_value());
+    EXPECT_EQ(*withTip, 125);
+    EXPECT_EQ(*withoutTip, 100);
+    EXPECT_FALSE(payment::totalWithTip(-1, 0).has_value());
+    EXPECT_FALSE(payment::totalWithTip(100, -1).has_value());
+    EXPECT_FALSE(payment::totalWithTip(std::numeric_limits<int>::max(), 1).has_value());
+}
+
+TEST(PaymentScreenTest, RepeatsTipPromptUntilAValidNonnegativeIntegerIsEntered) {
+    std::istringstream input(std::to_string(std::numeric_limits<int>::max()) +
+                             "\nabc\n-5\n18\n");
+    std::ostringstream output;
+    ui::Io io{input, output};
+
+    const std::optional<int> tip = payment::chooseTip(io, 100);
+
+    ASSERT_TRUE(tip.has_value());
+    EXPECT_EQ(*tip, 18);
+    const std::string expectedRange =
+        "小費請輸入 0 到 " + std::to_string(std::numeric_limits<int>::max() - 100) + " 的整數";
+    EXPECT_NE(output.str().find(expectedRange), std::string::npos);
 }
 
 TEST(PaymentTest, RejectsAnExpiredStoredCardAtCheckout) {
