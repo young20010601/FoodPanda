@@ -364,11 +364,24 @@ TEST(CartScreenTest, CashAndSelectedCardPaymentsClearCartAndRecordOrders) {
     ui::openFeature(addForCashIo, ui::Feature::Cart, selection);
     const int initialOrders = ranking::store().ordersOf(user.department);
 
-    std::istringstream cashInput("1\n0\n");
+    std::istringstream cashInput("1\nabc\n-1\n25\n2\n0\n");
     std::ostringstream cashOutput;
     ui::Io cashIo{cashInput, cashOutput};
     ui::openFeature(cashIo, ui::Feature::PlaceOrder);
     EXPECT_NE(cashOutput.str().find("付款成功"), std::string::npos);
+    EXPECT_NE(cashOutput.str().find("小費請輸入 0 到"), std::string::npos);
+    EXPECT_NE(cashOutput.str().find("小費：$25"), std::string::npos);
+    const int deliveryFee =
+        selectedStore.area == "溫州街" || selectedStore.area == "公館" ? 15 : 25;
+    const cart::PricingResult pricing = cart::findBestPrice(
+        {{selectedStore.id, selectedStore.name, selectedItem.id, selectedItem.name,
+          selectedItem.price, 1}},
+        {{selectedStore.id, deliveryFee}},
+        {cart::FreeShippingPromotion{"滿 $179 免運"}});
+    ASSERT_TRUE(pricing.quote.has_value());
+    EXPECT_NE(cashOutput.str().find(
+                  "最終應付：$" + std::to_string(pricing.quote->amountDue + 25)),
+              std::string::npos);
     EXPECT_EQ(ranking::store().ordersOf(user.department), initialOrders + 1);
     {
         std::ifstream file(cartPath);
@@ -382,7 +395,7 @@ TEST(CartScreenTest, CashAndSelectedCardPaymentsClearCartAndRecordOrders) {
     ui::Io addForCardIo{addForCard, addForCardOutput};
     ui::openFeature(addForCardIo, ui::Feature::Cart, selection);
 
-    std::istringstream cardInput("2\n1\n0\n");
+    std::istringstream cardInput("1\n0\n3\n1\n0\n");
     std::ostringstream cardOutput;
     ui::Io cardIo{cardInput, cardOutput};
     ui::openFeature(cardIo, ui::Feature::PlaceOrder);

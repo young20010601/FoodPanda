@@ -62,6 +62,7 @@ bool isValidCardNumber(const std::string& cardNumber);
 bool isValidCvv(const std::string& cvv);
 std::optional<std::pair<int, int>> parseExpiryDate(const std::string& expiry);
 bool isValidExpiryDate(const std::string& expiry, int currentYear, int currentMonth);
+std::optional<int> totalWithTip(int amountDue, int tipAmount);
 
 class PaymentCardStore {
 public:

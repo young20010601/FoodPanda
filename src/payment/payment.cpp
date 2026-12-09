@@ -158,6 +158,14 @@ bool isValidExpiryDate(const std::string& expiry, int currentYear, int currentMo
     return year > currentYear || (year == currentYear && month >= currentMonth);
 }
 
+std::optional<int> totalWithTip(int amountDue, int tipAmount) {
+    if (amountDue < 0 || tipAmount < 0 ||
+        tipAmount > std::numeric_limits<int>::max() - amountDue) {
+        return std::nullopt;
+    }
+    return amountDue + tipAmount;
+}
+
 bool PaymentCardStore::load(const std::filesystem::path& path, std::string& error) {
     path_ = path;
     cards_.clear();

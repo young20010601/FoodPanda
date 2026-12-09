@@ -1,6 +1,6 @@
 # payment 模組：綁定信用卡與結帳付款
 
-顧客可綁定信用卡、查詢卡片、刪除卡片或設定預設卡，並在購物車結帳時選擇現金或已綁定信用卡。信用卡付款是符合課程規範的**離線本機模擬**：選擇有效卡片即視為付款成功，不會連接金流、網路或其他外部服務，也不會真的扣款。請勿輸入真實卡片資料；終端機會顯示輸入中的卡號與 CVV。
+顧客可綁定信用卡、查詢卡片、刪除卡片或設定預設卡，並在購物車結帳時選擇小費與現金或已綁定信用卡。小費以新台幣整數輸入，0 表示不給；負數、非數字及會造成總額溢位的金額會要求重新輸入。信用卡付款是符合課程規範的**離線本機模擬**：選擇有效卡片即視為付款成功，不會連接金流、網路或其他外部服務，也不會真的扣款。請勿輸入真實卡片資料；終端機會顯示輸入中的卡號與 CVV。
 
 完整卡號只在新增卡片的當次輸入中用來驗證與取得末四碼。`data/payment_cards.txt` 僅保存遮罩卡號、到期年月與顧客學號；不保存完整卡號或 CVV。卡片依登入顧客學號區隔。
 
@@ -26,9 +26,10 @@ payment::registerPaymentFeature();  // 卡片資料存在 data/payment_cards.txt
 | `payment.h` | `PaymentCardStore::load(path, error)`、`save()` | 載入或保存遮罩卡片資料；缺檔時建立空資料檔 |
 | `payment.h` | `PaymentCardStore::addCard`、`cardsOf`、`findCard`、`defaultCard` | 新增並查詢顧客的已綁定卡片 |
 | `payment.h` | `PaymentCardStore::removeCard`、`setDefault` | 刪除卡片或設定預設卡 |
-| `payment.h` | `completePayment(cards, studentId, method, cardId, amount)` | 驗證現金或信用卡付款條件；有效付款回傳成功，代表本機模擬完成 |
+| `payment.h` | `totalWithTip(amountDue, tipAmount)` | 將非負整數小費加到折後應付金額；負數或總額溢位回傳空值 |
+| `payment.h` | `completePayment(cards, studentId, method, cardId, amount)` | 驗證現金或信用卡付款條件；`amount` 為含小費的最終應付金額 |
 | `screen.h` | `registerPaymentFeature(path = DEFAULT_PATH)` | 載入卡片資料並接上前台「付款」功能 |
-| `screen.h` | `runPaymentScreen(io, cards)`、`chooseCard(io, studentId, notice)` | 顯示卡片管理畫面、在結帳時選擇卡片 |
+| `screen.h` | `runPaymentScreen(io, cards)`、`chooseTip(io, amountDue)`、`chooseCard(io, studentId, notice)` | 顯示卡片管理畫面、在結帳時輸入小費及選擇卡片 |
 
 卡片資料格式：
 
