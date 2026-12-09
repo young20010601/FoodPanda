@@ -11,25 +11,28 @@
 #include <utility>
 
 #include "common/input.h"
+#include "blacklist/screen.h"
+#include "blacklist/blacklist.h"
+#include "account/account.h"
 #include "ui/features.h"
 
 namespace order_history {
 
 namespace {
 
-constexpr std::array<const char*, 7> CSV_HEADER = {
-    "id", "customer", "courier", "items", "ordered_at", "status", "total_price",
+constexpr std::array<const char*, 8> CSV_HEADER = {
+    "id", "student_id", "nickname", "courier", "items", "ordered_at", "status", "total_price",
 };
 
 std::vector<OrderRecord> defaultOrders() {
     return {
-        {"#1024", "林小明", "陳先生", "雞腿便當 ×2；紅茶 ×1", "2026-12-06 15:10", OrderStatus::Pending, 230},
-        {"#1023", "王小華", "李小姐", "排骨便當 ×1；滷蛋 ×1", "2026-12-06 14:40", OrderStatus::Preparing, 130},
-        {"#1022", "陳怡君", "張先生", "控肉便當 ×1", "2026-12-06 13:15", OrderStatus::Delivering, 105},
-        {"#1021", "周家豪", "林先生", "雞腿便當 ×1；冬瓜茶 ×1", "2026-12-05 19:25", OrderStatus::Completed, 145},
-        {"#1020", "吳佩珊", "未指派", "排骨便當 ×2", "2026-12-04 12:05", OrderStatus::Cancelled, 180},
-        {"#1019", "張雅婷", "未指派", "綜合滷味 ×1", "2026-12-02 18:30", OrderStatus::Refunded, 120},
-        {"#1018", "黃俊傑", "蔡先生", "雞腿便當 ×1", "2026-11-29 11:42", OrderStatus::Completed, 100},
+        {"#1024", "B12902001", "示範同學", "陳先生", "雞腿便當 ×2；紅茶 ×1", "2026-12-06 15:10", OrderStatus::Pending, 230},
+        {"#1023", "B12902002", "王小華", "李小姐", "排骨便當 ×1；滷蛋 ×1", "2026-12-06 14:40", OrderStatus::Preparing, 130},
+        {"#1022", "B12902003", "陳怡君", "張先生", "控肉便當 ×1", "2026-12-06 13:15", OrderStatus::Delivering, 105},
+        {"#1021", "B12902004", "周家豪", "林先生", "雞腿便當 ×1；冬瓜茶 ×1", "2026-12-05 19:25", OrderStatus::Completed, 145},
+        {"#1020", "B12902005", "吳佩珊", "未指派", "排骨便當 ×2", "2026-12-04 12:05", OrderStatus::Cancelled, 180},
+        {"#1019", "B12902006", "張雅婷", "未指派", "綜合滷味 ×1", "2026-12-02 18:30", OrderStatus::Refunded, 120},
+        {"#1018", "B12902007", "黃俊傑", "蔡先生", "雞腿便當 ×1", "2026-11-29 11:42", OrderStatus::Completed, 100},
     };
 }
 
@@ -147,18 +150,24 @@ bool validTimestamp(const std::string& value) {
 
 bool parseOrder(const std::vector<std::string>& fields, OrderRecord& order) {
     if (fields.size() != CSV_HEADER.size() || fields[0].empty() || fields[1].empty() || fields[2].empty() ||
-        fields[3].empty() || !validTimestamp(fields[4]) || !parseStatus(fields[5], order.status)) {
+        fields[3].empty() || fields[4].empty() || !validTimestamp(fields[5]) ||
+        !parseStatus(fields[6], order.status)) {
         return false;
     }
-    const auto totalPrice = common::parseInt(fields[6]);
+    const std::string studentId = account::normalizeStudentId(fields[1]);
+    if (!account::isValidStudentId(studentId) || !account::isValidNickname(fields[2])) {
+        return false;
+    }
+    const auto totalPrice = common::parseInt(fields[7]);
     if (!totalPrice || *totalPrice < 0) {
         return false;
     }
     order.id = fields[0];
-    order.customer = fields[1];
-    order.courier = fields[2];
-    order.items = fields[3];
-    order.orderedAt = fields[4];
+    order.studentId = studentId;
+    order.nickname = fields[2];
+    order.courier = fields[3];
+    order.items = fields[4];
+    order.orderedAt = fields[5];
     order.totalPrice = *totalPrice;
     return true;
 }
@@ -175,8 +184,9 @@ std::string csvField(const std::string& value) {
 }
 
 void writeCsvRow(std::ostream& out, const OrderRecord& order) {
-    out << csvField(order.id) << ',' << csvField(order.customer) << ',' << csvField(order.courier) << ','
-        << csvField(order.items) << ',' << csvField(order.orderedAt) << ',' << csvField(statusText(order.status))
+    out << csvField(order.id) << ',' << csvField(order.studentId) << ',' << csvField(order.nickname) << ','
+        << csvField(order.courier) << ',' << csvField(order.items) << ',' << csvField(order.orderedAt) << ','
+        << csvField(statusText(order.status))
         << ',' << order.totalPrice << '\n';
 }
 
@@ -189,14 +199,33 @@ std::string money(int amount) {
 }
 
 void showOrderDetails(ui::Io& io, const OrderRecord& order) {
-    ui::runScreen(io, [&](ui::Hotkeys&) {
+    ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        const std::vector<blacklist::BehaviorRecord> records =
+            blacklist::store().recordsOf(order.studentId);
+        std::string aliasSummary = "尚無";
+        for (const auto& record : records) {
+            if (const blacklist::CustomerAlias* alias = blacklist::store().findAlias(record.aliasId)) {
+                if (aliasSummary == "尚無") {
+                    aliasSummary = alias->name;
+                } else if (aliasSummary.find(alias->name) == std::string::npos) {
+                    aliasSummary += "、" + alias->name;
+                }
+            }
+        }
         const ui::Block lines = {
-            ui::t("顧客：", "Customer: ") + order.customer,
+            ui::t("顧客：", "Customer: ") + blacklist::maskedNickname(order.nickname),
+            ui::t("奧客名：", "Blacklist names: ") + aliasSummary,
+            ui::t("奧客紀錄：", "Blacklist records: ") +
+                std::to_string(records.size()) + ui::t(" 筆", " records"),
             ui::t("外送員：", "Courier: ") + order.courier,
             ui::t("餐點：", "Items: ") + order.items,
             ui::t("訂餐時間：", "Ordered at: ") + order.orderedAt,
             ui::t("狀態：", "Status: ") + statusLabel(order.status),
             ui::t("總金額：", "Total: ") + money(order.totalPrice),
+            keys.add([order](ui::Io& actionIo) {
+                blacklist::runCustomerRecordScreen(
+                    actionIo, order.studentId, order.nickname, order.orderedAt);
+            }) + " " + ui::t("查看／新增奧客紀錄", "View/add blacklist record"),
         };
         std::size_t width = 64;
         for (const auto& line : lines) {
@@ -231,14 +260,16 @@ void showHistory(ui::Io& io, const std::vector<OrderRecord>& orders) {
             rows.push_back({
                 keys.add([order](ui::Io& actionIo) { showOrderDetails(actionIo, order); }) + " 詳情",
                 order.id,
-                order.customer,
+                blacklist::maskedNickname(order.nickname),
+                std::to_string(blacklist::store().recordCount(order.studentId)),
                 order.orderedAt,
                 money(order.totalPrice),
             });
         }
         std::istringstream table(ui::renderTable(
             {ui::t("開啟", "Open"), ui::t("訂單編號", "Order"), ui::t("顧客", "Customer"),
-             ui::t("訂餐時間", "Ordered at"), ui::t("總金額", "Total")},
+             ui::t("奧客紀錄", "Blacklist"), ui::t("訂餐時間", "Ordered at"),
+             ui::t("總金額", "Total")},
             rows));
         std::string line;
         while (std::getline(table, line)) {

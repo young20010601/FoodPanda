@@ -18,7 +18,8 @@ enum class OrderStatus {
 
 struct OrderRecord {
     std::string id;
-    std::string customer;
+    std::string studentId;
+    std::string nickname;
     std::string courier;
     std::string items;
     std::string orderedAt;
