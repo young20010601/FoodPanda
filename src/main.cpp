@@ -6,6 +6,7 @@
 #include "account/screen.h"
 #include "blacklist/screen.h"
 #include "cart/screen.h"
+#include "complaint/screen.h"
 #include "distance/screen.h"
 #include "menu/screen.h"
 #include "order_history/order_history.h"
@@ -27,6 +28,7 @@ int main() {
     ranking::registerRankingFeature();
     schedule::registerScheduleFeature();  // 要在 menu 之後：預約要查店家和餐點
     pickup::registerPickupFeature();      // 要在 schedule 之後：🔔 要算到時間的預約
+    complaint::registerComplaintFeature();  // 要在 menu 之後：客訴要選店家
     ads::registerAdsFeature();
     store_account::registerStoreAccountFeature();
     ui::Io io{std::cin, std::cout};
