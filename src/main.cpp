@@ -4,6 +4,7 @@
 
 #include "ads/screen.h"
 #include "account/screen.h"
+#include "blacklist/screen.h"
 #include "cart/screen.h"
 #include "distance/screen.h"
 #include "menu/screen.h"
@@ -21,6 +22,7 @@ int main() {
     menu::registerMenuFeature();
     distance::registerDistanceFeature();
     cart::registerCartFeatures();
+    blacklist::registerBlacklistFeature();
     order_history::registerOrderHistoryFeature();
     ranking::registerRankingFeature();
     schedule::registerScheduleFeature();  // 要在 menu 之後：預約要查店家和餐點
