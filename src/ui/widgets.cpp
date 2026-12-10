@@ -77,7 +77,11 @@ std::string paint(const std::string& text, const char* code) {
 }
 
 // 先設定白底再清畫面，終端機會用目前的背景色填滿整個畫面；
-// 清畫面照 AGENTS.md 規定只用 \x1b[2J\x1b[H（清除畫面、游標移到左上角）
+// 清畫面照 AGENTS.md 規定用 \x1b[2J\x1b[3J\x1b[H：
+//   \x1b[2J 清除畫面、\x1b[3J 清除捲動紀錄、\x1b[H 游標移到左上角。
+// 加 3J 是因為有些終端機（例如 Windows 的 VS Code 終端機）收到 2J 時會把舊畫面捲進捲動紀錄，
+// 往上捲還看得到上一頁；一併清掉捲動紀錄，畫面才真的換成新的一頁
+
 namespace {
 // 清過幾次畫面：runScreen 用它判斷動作有沒有換到別的畫面（有的話回來時要播轉場）
 unsigned long clearCount = 0;
@@ -85,10 +89,11 @@ unsigned long clearCount = 0;
 
 void clearScreen(std::ostream& out) {
     ++clearCount;
-    out << color::BASE << "\x1b[2J\x1b[H";
+    out << color::BASE << "\x1b[2J\x1b[3J\x1b[H";
 }
 
-void restoreTerminal(std::ostream& out) { out << "\x1b[0m\x1b[2J\x1b[H"; }
+// 離開程式：先恢復終端機原本的顏色，再用跟 clearScreen 一樣的序列清畫面和捲動紀錄
+void restoreTerminal(std::ostream& out) { out << "\x1b[0m\x1b[2J\x1b[3J\x1b[H"; }
 
 std::size_t displayWidth(std::string_view text) {
     std::size_t width = 0;
