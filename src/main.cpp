@@ -14,6 +14,7 @@
 #include "order_history/order_history.h"
 #include "payment/screen.h"
 #include "pickup/screen.h"
+#include "review/screen.h"
 #include "ranking/ranking.h"
 #include "schedule/screen.h"
 #include "store_account/screen.h"
@@ -32,6 +33,7 @@ int main() {
     pickup::registerPickupFeature();      // 要在 schedule 之後：🔔 要算到時間的預約
     complaint::registerComplaintFeature();  // 要在 menu 之後：客訴要選店家
     customer_orders::registerCustomerOrdersFeature();
+    review::registerReviewFeature();  // 要在 menu 之後：看評論要選店家
     ads::registerAdsFeature();
     store_account::registerStoreAccountFeature();
     finance_report::registerFinanceReportFeature();
