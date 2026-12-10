@@ -11,6 +11,7 @@
 
 #include "account/account.h"
 #include "cart/screen.h"
+#include "customer_orders/screen.h"
 #include "menu/screen.h"
 #include "payment/screen.h"
 #include "ranking/ranking.h"
@@ -342,6 +343,7 @@ TEST(CartScreenTest, CashAndSelectedCardPaymentsClearCartAndRecordOrders) {
     menu::registerMenuFeature(dir / "stores.txt");
     payment::registerPaymentFeature(dir / "payment_cards.txt");
     ranking::registerRankingFeature(dir / "dept_orders.txt");
+    customer_orders::registerCustomerOrdersFeature(dir / "customer_orders.txt");
     const std::filesystem::path cartPath = dir / "cart_data.txt";
     cart::registerCartFeatures(cartPath, dir / "group_orders.txt", dir / "abandoned_meals.txt");
     const common::User user{"B12902001", "測試顧客", "資工系"};

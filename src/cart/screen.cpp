@@ -1,6 +1,7 @@
 #include "cart/screen.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -21,6 +22,9 @@
 #include "menu/screen.h"
 #include "payment/screen.h"
 #include "ranking/ranking.h"
+#include "customer_orders/customer_orders.h"
+#include "customer_orders/screen.h"
+#include "schedule/schedule.h"
 #include "ui/features.h"
 
 namespace cart {
@@ -516,6 +520,42 @@ std::string abandonedMealResultMessage(AbandonedMealResult result) {
 
 std::string money(int amount) { return "$" + std::to_string(amount); }
 
+std::vector<int> allocateProportionally(int amount, const std::vector<int>& weights,
+                                        const std::vector<int>& storeIds) {
+    std::vector<int> allocations(weights.size(), 0);
+    if (amount <= 0 || weights.empty()) {
+        return allocations;
+    }
+
+    std::int64_t totalWeight = 0;
+    for (int weight : weights) {
+        totalWeight += weight;
+    }
+    if (totalWeight == 0) {
+        allocations.front() = amount;
+        return allocations;
+    }
+
+    std::vector<std::pair<std::int64_t, std::size_t>> remainders;
+    int allocated = 0;
+    for (std::size_t i = 0; i < weights.size(); ++i) {
+        const std::int64_t weightedAmount = static_cast<std::int64_t>(amount) * weights[i];
+        allocations[i] = static_cast<int>(weightedAmount / totalWeight);
+        allocated += allocations[i];
+        remainders.emplace_back(weightedAmount % totalWeight, i);
+    }
+    std::sort(remainders.begin(), remainders.end(), [&storeIds](const auto& left, const auto& right) {
+        if (left.first != right.first) {
+            return left.first > right.first;
+        }
+        return storeIds[left.second] < storeIds[right.second];
+    });
+    for (int i = 0; i < amount - allocated; ++i) {
+        ++allocations[remainders[static_cast<std::size_t>(i)].second];
+    }
+    return allocations;
+}
+
 void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
                              payment::PaymentMethod method, int tipAmount, std::string& notice) {
     const common::User* user = account::currentUser();
@@ -554,10 +594,74 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         return;
     }
 
+    customer_orders::OrderRecord order;
+    order.studentId = user->studentId;
+    order.orderedAt = schedule::formatTime(schedule::nowTaipei());
+    order.paymentMethod = method;
+    order.itemSubtotal = pricing.quote->itemSubtotal;
+    order.deliveryFee = pricing.quote->deliveryFee;
+    order.itemDiscount = pricing.quote->itemDiscount;
+    order.deliveryDiscount = pricing.quote->deliveryDiscount;
+    order.tip = tipAmount;
+    order.totalPaid = *amount;
+    std::vector<int> storeIds;
+    std::vector<int> itemSubtotals;
+    for (const StoreQuote& quote : pricing.quote->stores) {
+        storeIds.push_back(quote.storeId);
+        itemSubtotals.push_back(quote.itemSubtotal);
+    }
+    const std::vector<int> storeItemDiscounts =
+        allocateProportionally(pricing.quote->itemDiscount, itemSubtotals, storeIds);
+    std::vector<int> storeTipWeights;
+    for (std::size_t i = 0; i < pricing.quote->stores.size(); ++i) {
+        const StoreQuote& quote = pricing.quote->stores[i];
+        storeTipWeights.push_back(quote.itemSubtotal - storeItemDiscounts[i] + quote.deliveryPayable);
+    }
+    const std::vector<int> storeTips = allocateProportionally(tipAmount, storeTipWeights, storeIds);
+    for (std::size_t i = 0; i < pricing.quote->stores.size(); ++i) {
+        const StoreQuote& quote = pricing.quote->stores[i];
+        customer_orders::StoreOrder storeOrder;
+        storeOrder.storeId = quote.storeId;
+        storeOrder.storeName = quote.storeName;
+        storeOrder.itemSubtotal = quote.itemSubtotal;
+        storeOrder.deliveryFee = quote.deliveryFee;
+        storeOrder.deliveryPayable = quote.deliveryPayable;
+        storeOrder.itemDiscount = storeItemDiscounts[i];
+        storeOrder.tip = storeTips[i];
+        const std::int64_t storeTotal = static_cast<std::int64_t>(storeOrder.itemSubtotal) -
+                                        storeOrder.itemDiscount + storeOrder.deliveryPayable + storeOrder.tip;
+        if (storeTotal < 0 || storeTotal > std::numeric_limits<int>::max()) {
+            notice = ui::t("店家訂單金額超出可計算範圍，無法保存訂單。",
+                           "Store order total exceeds the supported range; the order was not saved.");
+            return;
+        }
+        storeOrder.totalPaid = static_cast<int>(storeTotal);
+        for (const CartLine& line : customerCart.cart.items()) {
+            if (line.storeId == quote.storeId) {
+                storeOrder.items.push_back(
+                    {line.itemId, line.itemName, line.unitPrice, line.quantity});
+            }
+        }
+        order.stores.push_back(std::move(storeOrder));
+    }
+
+    std::string orderError;
+    if (!customer_orders::orders().add(std::move(order), orderError)) {
+        notice = ui::t("模擬付款成功，但訂單紀錄無法保存；購物車保留。請先確認資料檔，不要再次結帳。",
+                       "The simulated payment succeeded, but the order could not be saved. The cart was kept; "
+                       "check the data file and do not check out again.") +
+                 " " + orderError;
+        return;
+    }
+
     const bool rankingUpdated = ranking::recordOrder(*user);
     customerCart.cart.clear();
     const bool cartSaved = saveCustomerCarts();
     notice = payment::paymentErrorMessage(payment::PaymentError::None);
+    const std::string budgetNotice = customer_orders::budgetAlert(user->studentId, schedule::nowTaipei());
+    if (!budgetNotice.empty()) {
+        notice += " " + budgetNotice;
+    }
     if (!rankingUpdated) {
         notice += " " + ui::t("但系所排行榜更新失敗。", "Department ranking could not be updated.");
     }
@@ -1509,6 +1613,73 @@ void registerCartFeatures(const std::filesystem::path& path, const std::filesyst
     ui::registerFeature(ui::Feature::PlaceOrder, openCheckoutFeature);
     ui::registerFeature(ui::Feature::AbandonedDeals, openAbandonedDeals);
     ui::registerFeature(ui::Feature::MergeOrder, openGroupOrderFeature);
+}
+
+CartImportResult addCurrentMenuItems(const std::vector<CartLine>& items) {
+    CartImportResult result;
+    const common::User* user = account::currentUser();
+    if (user == nullptr) {
+        result.error = ui::t("請先登入顧客帳號。", "Log in to your customer account first.");
+        return result;
+    }
+    if (!cartStorageReady()) {
+        result.error = cartStorageNotice();
+        return result;
+    }
+
+    struct RequestedItems {
+        CartLine line;
+        std::vector<CartLine> originals;
+        bool invalid = false;
+    };
+    std::map<std::pair<int, int>, RequestedItems> requested;
+    for (const CartLine& line : items) {
+        const auto key = std::make_pair(line.storeId, line.itemId);
+        RequestedItems& group = requested[key];
+        group.originals.push_back(line);
+        if (line.storeId <= 0 || line.itemId <= 0 || line.quantity <= 0 ||
+            line.quantity > std::numeric_limits<int>::max() - group.line.quantity) {
+            group.invalid = true;
+            continue;
+        }
+        if (group.line.quantity == 0) {
+            group.line.storeId = line.storeId;
+            group.line.itemId = line.itemId;
+        }
+        group.line.quantity += line.quantity;
+    }
+
+    CustomerCart& customerCart = customerCarts()[user->studentId];
+    const Cart previousCart = customerCart.cart;
+    for (const auto& [key, group] : requested) {
+        const common::Store* store = menu::catalog().findStore(key.first);
+        if (group.invalid || store == nullptr) {
+            result.skipped.insert(result.skipped.end(), group.originals.begin(), group.originals.end());
+            continue;
+        }
+        const auto foundItem = std::find_if(store->items.begin(), store->items.end(),
+                                            [itemId = key.second](const common::MenuItem& item) {
+                                                return item.id == itemId;
+                                            });
+        if (foundItem == store->items.end() || foundItem->stock == 0) {
+            result.skipped.insert(result.skipped.end(), group.originals.begin(), group.originals.end());
+            continue;
+        }
+        const CartLine currentLine{store->id, store->name, foundItem->id, foundItem->name, foundItem->price,
+                                   group.line.quantity, 0};
+        if (customerCart.cart.addItem(currentLine, foundItem->stock) != CartChangeResult::Ok) {
+            result.skipped.insert(result.skipped.end(), group.originals.begin(), group.originals.end());
+            continue;
+        }
+        result.added.push_back(currentLine);
+    }
+
+    if (!result.added.empty() && !saveCustomerCarts()) {
+        customerCart.cart = previousCart;
+        result.added.clear();
+        result.error = cartStorageNotice();
+    }
+    return result;
 }
 
 }  // namespace cart

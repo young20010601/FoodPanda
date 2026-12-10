@@ -1,0 +1,317 @@
+#include "customer_orders/screen.h"
+
+#include <limits>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "account/account.h"
+#include "cart/screen.h"
+#include "common/input.h"
+#include "complaint/complaint.h"
+#include "complaint/screen.h"
+#include "menu/screen.h"
+#include "ui/features.h"
+
+namespace customer_orders {
+
+namespace {
+
+std::string& loadNotice() {
+    static std::string notice;
+    return notice;
+}
+
+std::string money(int amount) {
+    return "$" + std::to_string(amount);
+}
+
+std::optional<int> readInt(ui::Io& io, const std::string& prompt, int minimum, int maximum) {
+    while (true) {
+        const std::optional<std::string> line = ui::readLine(io, prompt);
+        if (!line) {
+            return std::nullopt;
+        }
+        const std::optional<int> value = common::parseInt(*line);
+        if (value && *value >= minimum && *value <= maximum) {
+            return value;
+        }
+        io.out << ui::t("請輸入 ", "Enter a number from ") << minimum << ui::t(" 到 ", " to ") << maximum
+               << "。\n";
+    }
+}
+
+std::string orderStatusName(const OrderRecord& order) {
+    bool allCompleted = true;
+    bool anyCompleted = false;
+    for (const StoreOrder& store : order.stores) {
+        allCompleted = allCompleted && store.status == OrderStatus::Completed;
+        anyCompleted = anyCompleted || store.status == OrderStatus::Completed;
+    }
+    if (allCompleted) {
+        return ui::t("已完成", "Completed");
+    }
+    if (anyCompleted) {
+        return ui::t("部分完成", "Partially completed");
+    }
+    return ui::t("已付款，待確認收餐", "Paid; awaiting receipt confirmation");
+}
+
+std::string storeOrderStatusName(OrderStatus status) {
+    return status == OrderStatus::Completed ? ui::t("已完成", "Completed")
+                                            : ui::t("已付款，待確認收餐", "Paid; awaiting receipt confirmation");
+}
+
+std::string itemSummary(const StoreOrder& store) {
+    std::string result;
+    for (const OrderLine& item : store.items) {
+        if (!result.empty()) {
+            result += "、";
+        }
+        result += item.itemName + "×" + std::to_string(item.quantity);
+    }
+    return result;
+}
+
+std::string storesSummary(const OrderRecord& order) {
+    std::string result;
+    for (const StoreOrder& store : order.stores) {
+        if (!result.empty()) {
+            result += "、";
+        }
+        result += store.storeName;
+    }
+    return result;
+}
+
+std::string budgetStateName(BudgetState state) {
+    switch (state) {
+        case BudgetState::NotSet: return ui::t("尚未設定月上限", "No monthly limit set");
+        case BudgetState::WithinLimit: return ui::t("預算正常", "Within budget");
+        case BudgetState::NearLimit: return ui::t("接近月上限（已達 80%）", "Near monthly limit (80% used)");
+        case BudgetState::LimitReached: return ui::t("已達或超過月上限", "Monthly limit reached or exceeded");
+    }
+    return ui::t("預算狀態無法辨識", "Budget status is unavailable");
+}
+
+std::vector<complaint::OrderChoice> complaintOrders(const std::string& studentId) {
+    std::vector<complaint::OrderChoice> result;
+    for (const OrderRecord* order : orders().of(studentId)) {
+        for (const StoreOrder& store : order->stores) {
+            if (store.status != OrderStatus::Completed) {
+                continue;
+            }
+            result.push_back({store.id, store.storeId, store.storeName, order->orderedAt, itemSummary(store),
+                              store.totalPaid});
+        }
+    }
+    return result;
+}
+
+void runOrderDetails(ui::Io& io, OrderStore& store, int orderId, const std::string& studentId) {
+    std::string notice;
+    ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        const OrderRecord* order = store.find(orderId);
+        if (order == nullptr || order->studentId != studentId) {
+            return ui::Block{ui::paint(ui::t("找不到這筆訂單。", "Order not found."), ui::color::RED)};
+        }
+
+        ui::Block content;
+        if (!notice.empty()) {
+            content.push_back(ui::paint(notice, ui::color::GRAY));
+            content.push_back("");
+        }
+        content.push_back(ui::t("交易編號：#", "Transaction #: ") + std::to_string(order->id));
+        content.push_back(ui::t("付款時間：", "Paid at: ") + order->orderedAt);
+        content.push_back(ui::t("付款方式：", "Payment method: ") +
+                          (order->paymentMethod == payment::PaymentMethod::Cash ? ui::t("現金", "Cash")
+                                                                              : ui::t("模擬信用卡", "Simulated card")));
+        content.push_back(ui::t("餐點小計：", "Items: ") + money(order->itemSubtotal));
+        content.push_back(ui::t("運費：", "Delivery: ") + money(order->deliveryFee));
+        content.push_back(ui::t("商品折扣：", "Item discount: ") + money(order->itemDiscount));
+        content.push_back(ui::t("運費折抵：", "Delivery discount: ") + money(order->deliveryDiscount));
+        content.push_back(ui::t("小費：", "Tip: ") + money(order->tip));
+        content.push_back(ui::paint(ui::t("實付總額：", "Paid total: ") + money(order->totalPaid),
+                                    ui::color::BOLD));
+        content.push_back("");
+
+        for (const StoreOrder& storeOrder : order->stores) {
+            content.push_back(ui::paint("#" + std::to_string(storeOrder.id) + "  " + storeOrder.storeName,
+                                        ui::color::BOLD));
+            for (const OrderLine& item : storeOrder.items) {
+                content.push_back("  " + item.itemName + " ×" + std::to_string(item.quantity) + "  " +
+                                  money(item.unitPrice) + ui::t("／份", " each"));
+            }
+            content.push_back("  " + ui::t("店家實付：", "Store total: ") + money(storeOrder.totalPaid) + "  " +
+                              storeOrderStatusName(storeOrder.status));
+            const complaint::Complaint* existingComplaint = complaint::complaints().ofOrder(storeOrder.id);
+            if (existingComplaint != nullptr) {
+                content.push_back("  " + ui::t("售後：", "After-sales: ") +
+                                  complaint::statusName(existingComplaint->status, existingComplaint->refund));
+                if (!existingComplaint->reply.empty()) {
+                    content.push_back("  " + ui::t("店家回覆：", "Reply: ") + existingComplaint->reply);
+                }
+            } else if (storeOrder.status == OrderStatus::Paid) {
+                const int storeOrderId = storeOrder.id;
+                content.push_back(keys.add([&store, &notice, storeOrderId, studentId](ui::Io&) {
+                                      std::string error;
+                                      if (store.markCompleted(storeOrderId, studentId, error)) {
+                                          notice = ui::t("已確認收到餐點。", "Receipt confirmed.");
+                                      } else {
+                                          notice = error;
+                                      }
+                                  }) +
+                                  " " + ui::t("確認已收到這家店的餐點", "Confirm receipt from this store"));
+            } else {
+                content.push_back(keys.add([](ui::Io& actionIo) {
+                                      ui::openFeature(actionIo, ui::Feature::Complaint);
+                                  }) +
+                                  " " + ui::t("回報問題／申請退款", "Report an issue / request a refund"));
+            }
+            content.push_back("");
+        }
+
+        content.push_back(keys.add([&notice, order](ui::Io&) {
+                              std::vector<cart::CartLine> lines;
+                              for (const StoreOrder& storeOrder : order->stores) {
+                                  for (const OrderLine& item : storeOrder.items) {
+                                      lines.push_back({storeOrder.storeId, storeOrder.storeName, item.itemId,
+                                                       item.itemName, item.unitPrice, item.quantity, 0});
+                                  }
+                              }
+                              const cart::CartImportResult result = cart::addCurrentMenuItems(lines);
+                              if (!result.succeeded()) {
+                                  notice = result.error;
+                                  return;
+                              }
+                              notice = ui::t("已加入購物車 ", "Added to cart: ") +
+                                       std::to_string(result.added.size()) +
+                                       ui::t(" 種品項。", " item types.");
+                              if (!result.skipped.empty()) {
+                                  notice += ui::t(" 略過缺貨或已下架品項：", " Skipped unavailable items: ");
+                                  for (std::size_t i = 0; i < result.skipped.size(); ++i) {
+                                      if (i > 0) {
+                                          notice += "、";
+                                      }
+                                      notice += result.skipped[i].itemName;
+                                  }
+                              }
+                          }) +
+                          " " + ui::t("一鍵重新訂購", "Reorder"));
+        return ui::box(content, 76, ui::color::LINE, ui::t("訂單明細", "Order details"));
+    });
+}
+
+}  // namespace
+
+std::string budgetAlert(const std::string& studentId, schedule::Minutes now) {
+    SpendingSummary summary;
+    std::string error;
+    if (!orders().spendingSummary(studentId, now, summary, error)) {
+        return ui::t("無法計算本月餐費：", "Could not calculate monthly spending: ") + error;
+    }
+    switch (orders().budgetState(studentId, summary.thisMonth)) {
+        case BudgetState::NotSet:
+        case BudgetState::WithinLimit: return "";
+        case BudgetState::NearLimit:
+            return ui::t("提醒：本月餐費已達月上限 80%。", "Reminder: this month's spending reached 80% of the limit.");
+        case BudgetState::LimitReached:
+            return ui::t("提醒：本月餐費已達或超過月上限。",
+                         "Reminder: this month's spending reached or exceeded the limit.");
+    }
+    return "";
+}
+
+void runCustomerOrders(ui::Io& io, OrderStore& store, const schedule::Clock& clock) {
+    const common::User* user = account::currentUser();
+    if (user == nullptr) {
+        ui::runScreen(io, [](ui::Hotkeys&) {
+            return ui::Block{ui::paint(ui::t("請先登入顧客帳號。", "Log in to your customer account first."),
+                                       ui::color::RED)};
+        });
+        return;
+    }
+    if (!store.ready()) {
+        ui::runScreen(io, [](ui::Hotkeys&) {
+            return ui::Block{ui::paint(loadNotice(), ui::color::RED)};
+        });
+        return;
+    }
+    const std::string studentId = user->studentId;
+    std::string notice;
+    ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        ui::Block content;
+        if (!notice.empty()) {
+            content.push_back(ui::paint(notice, ui::color::GRAY));
+            content.push_back("");
+        }
+        SpendingSummary summary;
+        std::string error;
+        if (!store.spendingSummary(studentId, clock(), summary, error)) {
+            content.push_back(ui::paint(ui::t("記帳統計失敗：", "Could not calculate spending: ") + error,
+                                        ui::color::RED));
+        } else {
+            content.push_back(ui::t("今日：", "Today: ") + money(summary.today) + "  " +
+                              ui::t("本週：", "This week: ") + money(summary.thisWeek) + "  " +
+                              ui::t("本月：", "This month: ") + money(summary.thisMonth));
+            const std::optional<int> budget = store.monthlyBudgetOf(studentId);
+            content.push_back(budget ? ui::t("月上限：", "Monthly limit: ") + money(*budget) + "  " +
+                                               budgetStateName(store.budgetState(studentId, summary.thisMonth))
+                                       : budgetStateName(BudgetState::NotSet));
+        }
+        content.push_back(keys.add([&store, &notice, studentId](ui::Io& actionIo) {
+                              const std::optional<int> amount =
+                                  readInt(actionIo, ui::t("設定每月餐費上限（元）> ", "Set monthly food limit > "), 1,
+                                          std::numeric_limits<int>::max());
+                              if (!amount) {
+                                  return;
+                              }
+                              std::string saveError;
+                              if (store.setMonthlyBudget(studentId, *amount, saveError)) {
+                                  notice = ui::t("月上限已保存。", "Monthly limit saved.");
+                              } else {
+                                  notice = saveError;
+                              }
+                          }) +
+                          " " + ui::t("設定／修改月上限", "Set / change monthly limit"));
+
+        const std::vector<const OrderRecord*> history = store.of(studentId);
+        if (history.empty()) {
+            content.push_back("");
+            content.push_back(ui::t("目前沒有已付款訂單。", "There are no paid orders yet."));
+        }
+        for (const OrderRecord* order : history) {
+            const ui::Block card = ui::card(
+                keys, [&, orderId = order->id](ui::Io& actionIo) {
+                    runOrderDetails(actionIo, store, orderId, studentId);
+                },
+                {order->orderedAt, storesSummary(*order),
+                 orderStatusName(*order) + "  " + ui::t("實付 ", "Paid ") + money(order->totalPaid)},
+                72, ui::color::LINE, "#" + std::to_string(order->id));
+            content.insert(content.end(), card.begin(), card.end());
+            content.push_back("");
+        }
+        return ui::box(content, 80, ui::color::LINE, ui::t("訂單與記帳", "Orders and spending"));
+    });
+}
+
+void registerCustomerOrdersFeature(const std::filesystem::path& path) {
+    loadNotice().clear();
+    if (!orders().load(path, loadNotice())) {
+        ui::registerFeature(ui::Feature::OrderHistory, [](ui::Io& io) {
+            ui::runScreen(io, [](ui::Hotkeys&) {
+                return ui::Block{ui::paint(ui::t("訂單資料載入失敗：", "Failed to load order data: ") +
+                                               loadNotice(),
+                                           ui::color::RED)};
+            });
+        });
+    } else {
+        ui::registerFeature(ui::Feature::OrderHistory, [](ui::Io& io) {
+            runCustomerOrders(io, orders(), schedule::nowTaipei);
+        });
+    }
+    complaint::setOrderSource(complaintOrders);
+}
+
+}  // namespace customer_orders
