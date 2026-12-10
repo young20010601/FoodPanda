@@ -1,0 +1,618 @@
+#include "customer_orders/customer_orders.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <fstream>
+#include <limits>
+#include <map>
+#include <set>
+#include <sstream>
+#include <system_error>
+#include <utility>
+
+#include "account/account.h"
+#include "common/input.h"
+#include "menu/menu.h"
+
+namespace customer_orders {
+
+namespace {
+
+constexpr char SEPARATOR = '|';
+constexpr const char* FILE_HEADER = "CUSTOMER_ORDERS";
+constexpr std::size_t ORDER_FIELDS = 12;
+constexpr std::size_t STORE_ORDER_FIELDS = 12;
+constexpr std::size_t ITEM_FIELDS = 6;
+constexpr std::size_t BUDGET_FIELDS = 3;
+
+std::vector<std::string> split(const std::string& line) {
+    std::vector<std::string> fields;
+    std::string field;
+    std::istringstream input(line);
+    while (std::getline(input, field, SEPARATOR)) {
+        fields.push_back(field);
+    }
+    if (!line.empty() && line.back() == SEPARATOR) {
+        fields.emplace_back();
+    }
+    return fields;
+}
+
+bool parseInt(const std::string& text, int& value) {
+    const std::optional<int> parsed = common::parseInt(text);
+    if (!parsed) {
+        return false;
+    }
+    value = *parsed;
+    return true;
+}
+
+bool addAmount(int amount, int& total) {
+    if (amount < 0 || total > std::numeric_limits<int>::max() - amount) {
+        return false;
+    }
+    total += amount;
+    return true;
+}
+
+bool lineSubtotal(const std::vector<OrderLine>& items, int& subtotal) {
+    subtotal = 0;
+    for (const OrderLine& item : items) {
+        if (item.itemId <= 0 || !menu::isValidName(item.itemName) || item.unitPrice <= 0 || item.quantity <= 0 ||
+            item.unitPrice > std::numeric_limits<int>::max() / item.quantity ||
+            !addAmount(item.unitPrice * item.quantity, subtotal)) {
+            return false;
+        }
+    }
+    return !items.empty();
+}
+
+bool validStoreOrder(const StoreOrder& store, std::string& error) {
+    int subtotal = 0;
+    if (store.id <= 0 || store.storeId <= 0 || !menu::isValidName(store.storeName) ||
+        !lineSubtotal(store.items, subtotal) || subtotal != store.itemSubtotal || store.deliveryFee < 0 ||
+        store.deliveryPayable < 0 || store.deliveryPayable > store.deliveryFee || store.itemDiscount < 0 ||
+        store.itemDiscount > store.itemSubtotal || store.tip < 0 || store.totalPaid < 0) {
+        error = "店家訂單明細或金額不正確。";
+        return false;
+    }
+
+    int total = store.itemSubtotal - store.itemDiscount;
+    if (!addAmount(store.deliveryPayable, total) || !addAmount(store.tip, total) || total != store.totalPaid) {
+        error = "店家訂單實付金額與明細不一致。";
+        return false;
+    }
+    return true;
+}
+
+bool validOrder(const OrderRecord& order, std::string& error) {
+    if (order.id <= 0 || !account::isValidStudentId(order.studentId) ||
+        !schedule::parseTime(order.orderedAt).has_value() || order.stores.empty() || order.itemSubtotal < 0 ||
+        order.deliveryFee < 0 || order.itemDiscount < 0 || order.deliveryDiscount < 0 || order.tip < 0 ||
+        order.totalPaid < 0) {
+        error = "訂單資料格式不正確。";
+        return false;
+    }
+    if (order.paymentMethod != payment::PaymentMethod::Cash &&
+        order.paymentMethod != payment::PaymentMethod::CreditCard) {
+        error = "訂單付款方式不正確。";
+        return false;
+    }
+
+    std::set<int> storeIds;
+    int itemSubtotal = 0;
+    int deliveryFee = 0;
+    int itemDiscount = 0;
+    int deliveryDiscount = 0;
+    int tip = 0;
+    int totalPaid = 0;
+    for (const StoreOrder& store : order.stores) {
+        std::string storeError;
+        if (!validStoreOrder(store, storeError) || !storeIds.insert(store.storeId).second) {
+            error = storeError.empty() ? "訂單中的店家重複。" : std::move(storeError);
+            return false;
+        }
+        if (!addAmount(store.itemSubtotal, itemSubtotal) || !addAmount(store.deliveryFee, deliveryFee) ||
+            !addAmount(store.itemDiscount, itemDiscount) ||
+            !addAmount(store.deliveryFee - store.deliveryPayable, deliveryDiscount) || !addAmount(store.tip, tip) ||
+            !addAmount(store.totalPaid, totalPaid)) {
+            error = "訂單金額超出可計算範圍。";
+            return false;
+        }
+    }
+    if (itemSubtotal != order.itemSubtotal || deliveryFee != order.deliveryFee ||
+        itemDiscount != order.itemDiscount || deliveryDiscount != order.deliveryDiscount || tip != order.tip ||
+        totalPaid != order.totalPaid) {
+        error = "整筆訂單金額與逐店明細不一致。";
+        return false;
+    }
+
+    int originalTotal = order.itemSubtotal;
+    if (!addAmount(order.deliveryFee, originalTotal)) {
+        error = "訂單原價超出可計算範圍。";
+        return false;
+    }
+    int discount = order.itemDiscount;
+    if (!addAmount(order.deliveryDiscount, discount) || discount > originalTotal) {
+        error = "訂單折扣金額不正確。";
+        return false;
+    }
+    int expectedTotal = originalTotal - discount;
+    if (!addAmount(order.tip, expectedTotal) || expectedTotal != order.totalPaid) {
+        error = "訂單總額與付款金額不一致。";
+        return false;
+    }
+    return true;
+}
+
+std::string paymentMethodText(payment::PaymentMethod method) {
+    return method == payment::PaymentMethod::Cash ? "CASH" : "CARD";
+}
+
+bool parsePaymentMethod(const std::string& text, payment::PaymentMethod& method) {
+    if (text == "CASH") {
+        method = payment::PaymentMethod::Cash;
+        return true;
+    }
+    if (text == "CARD") {
+        method = payment::PaymentMethod::CreditCard;
+        return true;
+    }
+    return false;
+}
+
+std::string orderStatusText(OrderStatus status) {
+    return status == OrderStatus::Completed ? "COMPLETED" : "PAID";
+}
+
+bool parseOrderStatus(const std::string& text, OrderStatus& status) {
+    if (text == "PAID") {
+        status = OrderStatus::Paid;
+        return true;
+    }
+    if (text == "COMPLETED") {
+        status = OrderStatus::Completed;
+        return true;
+    }
+    return false;
+}
+
+bool parseOrder(const std::vector<std::string>& fields, OrderRecord& order, int& storeCount) {
+    if (fields.size() != ORDER_FIELDS || fields[0] != "O" || !parseInt(fields[1], order.id) ||
+        !parseInt(fields[5], order.itemSubtotal) || !parseInt(fields[6], order.deliveryFee) ||
+        !parseInt(fields[7], order.itemDiscount) || !parseInt(fields[8], order.deliveryDiscount) ||
+        !parseInt(fields[9], order.tip) || !parseInt(fields[10], order.totalPaid) ||
+        !parseInt(fields[11], storeCount) || !parsePaymentMethod(fields[4], order.paymentMethod)) {
+        return false;
+    }
+    order.studentId = fields[2];
+    order.orderedAt = fields[3];
+    return order.id > 0 && storeCount > 0;
+}
+
+bool parseStoreOrder(const std::vector<std::string>& fields, int& orderId, StoreOrder& store) {
+    if (fields.size() != STORE_ORDER_FIELDS || fields[0] != "S" || !parseInt(fields[1], orderId) ||
+        !parseInt(fields[2], store.id) || !parseInt(fields[3], store.storeId) ||
+        !parseInt(fields[5], store.itemSubtotal) || !parseInt(fields[6], store.deliveryFee) ||
+        !parseInt(fields[7], store.deliveryPayable) || !parseInt(fields[8], store.itemDiscount) ||
+        !parseInt(fields[9], store.tip) || !parseInt(fields[10], store.totalPaid) ||
+        !parseOrderStatus(fields[11], store.status)) {
+        return false;
+    }
+    store.storeName = fields[4];
+    return orderId > 0 && store.id > 0 && store.storeId > 0;
+}
+
+bool parseItem(const std::vector<std::string>& fields, int& storeOrderId, OrderLine& item) {
+    if (fields.size() != ITEM_FIELDS || fields[0] != "L" || !parseInt(fields[1], storeOrderId) ||
+        !parseInt(fields[2], item.itemId) || !parseInt(fields[4], item.unitPrice) ||
+        !parseInt(fields[5], item.quantity)) {
+        return false;
+    }
+    item.itemName = fields[3];
+    return storeOrderId > 0;
+}
+
+bool writeOrder(std::ostream& output, const OrderRecord& order) {
+    output << "O|" << order.id << '|' << order.studentId << '|' << order.orderedAt << '|'
+           << paymentMethodText(order.paymentMethod) << '|' << order.itemSubtotal << '|' << order.deliveryFee << '|'
+           << order.itemDiscount << '|' << order.deliveryDiscount << '|' << order.tip << '|' << order.totalPaid << '|'
+           << order.stores.size() << '\n';
+    for (const StoreOrder& store : order.stores) {
+        output << "S|" << order.id << '|' << store.id << '|' << store.storeId << '|' << store.storeName << '|'
+               << store.itemSubtotal << '|' << store.deliveryFee << '|' << store.deliveryPayable << '|'
+               << store.itemDiscount << '|' << store.tip << '|' << store.totalPaid << '|'
+               << orderStatusText(store.status) << '\n';
+        for (const OrderLine& item : store.items) {
+            output << "L|" << store.id << '|' << item.itemId << '|' << item.itemName << '|' << item.unitPrice << '|'
+                   << item.quantity << '\n';
+        }
+    }
+    return static_cast<bool>(output);
+}
+
+}  // namespace
+
+OrderStore& orders() {
+    static OrderStore store;
+    return store;
+}
+
+bool OrderStore::load(const std::filesystem::path& path, std::string& error) {
+    path_ = path;
+    orders_.clear();
+    monthlyBudgets_.clear();
+    nextId_ = 1;
+    ready_ = false;
+    error.clear();
+
+    std::error_code fileError;
+    const bool exists = std::filesystem::exists(path_, fileError);
+    if (fileError) {
+        error = "無法檢查顧客訂單資料檔：" + fileError.message();
+        return false;
+    }
+    if (!exists) {
+        ready_ = true;
+        if (!save(error)) {
+            ready_ = false;
+            return false;
+        }
+        return true;
+    }
+
+    std::ifstream input(path_, std::ios::binary);
+    if (!input) {
+        error = "無法讀取顧客訂單資料檔。";
+        return false;
+    }
+    std::string line;
+    if (!std::getline(input, line)) {
+        if (input.eof()) {
+            ready_ = true;
+            return true;
+        }
+        error = "讀取顧客訂單資料檔失敗。";
+        return false;
+    }
+    if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+    }
+    const std::vector<std::string> header = split(line);
+    int nextId = 0;
+    if (header.size() != 3 || header[0] != FILE_HEADER || header[1] != "1" ||
+        !parseInt(header[2], nextId) || nextId <= 0) {
+        error = "顧客訂單資料檔標題格式錯誤。";
+        return false;
+    }
+
+    std::vector<OrderRecord> parsedOrders;
+    std::map<int, std::size_t> orderIndexes;
+    std::map<int, std::pair<std::size_t, std::size_t>> storeIndexes;
+    std::map<int, std::size_t> expectedStoreCounts;
+    std::set<int> ids;
+    std::map<std::string, int> parsedBudgets;
+    int maxId = 0;
+    std::size_t lineNumber = 1;
+    while (std::getline(input, line)) {
+        ++lineNumber;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        const std::vector<std::string> fields = split(line);
+        bool valid = false;
+        if (!fields.empty() && fields[0] == "O") {
+            OrderRecord order;
+            int storeCount = 0;
+            valid = parseOrder(fields, order, storeCount) && account::isValidStudentId(order.studentId) &&
+                    schedule::parseTime(order.orderedAt).has_value() && ids.insert(order.id).second;
+            if (valid) {
+                maxId = std::max(maxId, order.id);
+                orderIndexes.emplace(order.id, parsedOrders.size());
+                expectedStoreCounts.emplace(order.id, static_cast<std::size_t>(storeCount));
+                parsedOrders.push_back(std::move(order));
+            }
+        } else if (!fields.empty() && fields[0] == "S") {
+            StoreOrder store;
+            int orderId = 0;
+            valid = parseStoreOrder(fields, orderId, store) && orderIndexes.contains(orderId) &&
+                    ids.insert(store.id).second;
+            if (valid) {
+                maxId = std::max(maxId, store.id);
+                const std::size_t orderIndex = orderIndexes.at(orderId);
+                std::vector<StoreOrder>& stores = parsedOrders[orderIndex].stores;
+                stores.push_back(std::move(store));
+                storeIndexes.emplace(stores.back().id, std::make_pair(orderIndex, stores.size() - 1));
+            }
+        } else if (!fields.empty() && fields[0] == "L") {
+            OrderLine item;
+            int storeOrderId = 0;
+            valid = parseItem(fields, storeOrderId, item) && storeIndexes.contains(storeOrderId);
+            if (valid) {
+                const auto [orderIndex, storeIndex] = storeIndexes.at(storeOrderId);
+                StoreOrder& store = parsedOrders[orderIndex].stores[storeIndex];
+                valid = store.id == storeOrderId && menu::isValidName(item.itemName) && item.itemId > 0 &&
+                        item.unitPrice > 0 && item.quantity > 0;
+                if (valid) {
+                    store.items.push_back(std::move(item));
+                }
+            }
+        } else if (!fields.empty() && fields[0] == "B") {
+            int amount = 0;
+            valid = fields.size() == BUDGET_FIELDS && account::isValidStudentId(fields[1]) &&
+                    parseInt(fields[2], amount) && amount > 0 && !parsedBudgets.contains(fields[1]);
+            if (valid) {
+                parsedBudgets.emplace(fields[1], amount);
+            }
+        }
+
+        if (!valid) {
+            error = "顧客訂單資料檔第 " + std::to_string(lineNumber) + " 行格式錯誤。";
+            return false;
+        }
+    }
+    if (input.bad()) {
+        error = "讀取顧客訂單資料檔失敗。";
+        return false;
+    }
+    for (const OrderRecord& order : parsedOrders) {
+        if (order.stores.size() != expectedStoreCounts.at(order.id) || !validOrder(order, error)) {
+            if (error.empty()) {
+                error = "顧客訂單的店家明細不完整。";
+            }
+            return false;
+        }
+    }
+    if (nextId <= maxId) {
+        error = "顧客訂單資料檔的下一個編號不正確。";
+        return false;
+    }
+
+    orders_ = std::move(parsedOrders);
+    monthlyBudgets_ = std::move(parsedBudgets);
+    nextId_ = nextId;
+    ready_ = true;
+    return true;
+}
+
+bool OrderStore::save(std::string& error) const {
+    error.clear();
+    if (!ready_) {
+        error = "顧客訂單資料尚未成功載入。";
+        return false;
+    }
+    std::error_code filesystemError;
+    if (path_.has_parent_path()) {
+        std::filesystem::create_directories(path_.parent_path(), filesystemError);
+        if (filesystemError) {
+            error = "無法建立顧客訂單資料夾：" + filesystemError.message();
+            return false;
+        }
+    }
+
+    std::filesystem::path temporaryPath = path_;
+    temporaryPath += ".tmp";
+    {
+        std::ofstream output(temporaryPath, std::ios::binary | std::ios::trunc);
+        if (!output) {
+            error = "無法建立顧客訂單暫存檔。";
+            return false;
+        }
+        output << FILE_HEADER << "|1|" << nextId_ << '\n';
+        for (const OrderRecord& order : orders_) {
+            if (!writeOrder(output, order)) {
+                error = "寫入顧客訂單資料失敗。";
+                output.close();
+                std::filesystem::remove(temporaryPath, filesystemError);
+                return false;
+            }
+        }
+        for (const auto& [studentId, amount] : monthlyBudgets_) {
+            output << "B|" << studentId << '|' << amount << '\n';
+        }
+        output.flush();
+        if (!output) {
+            error = "寫入顧客訂單資料失敗。";
+            output.close();
+            std::filesystem::remove(temporaryPath, filesystemError);
+            return false;
+        }
+    }
+
+    std::filesystem::rename(temporaryPath, path_, filesystemError);
+    if (filesystemError) {
+        error = "無法完成顧客訂單資料保存：" + filesystemError.message();
+        std::filesystem::remove(temporaryPath, filesystemError);
+        return false;
+    }
+    return true;
+}
+
+std::optional<int> OrderStore::add(OrderRecord order, std::string& error) {
+    error.clear();
+    if (!ready_) {
+        error = "顧客訂單資料尚未成功載入。";
+        return std::nullopt;
+    }
+    const std::size_t idsNeeded = order.stores.size() + 1;
+    const std::size_t idsAvailable =
+        static_cast<std::size_t>(std::numeric_limits<int>::max() - nextId_);
+    if (idsNeeded > idsAvailable) {
+        error = "顧客訂單編號已用完。";
+        return std::nullopt;
+    }
+
+    const int oldNextId = nextId_;
+    order.id = nextId_++;
+    for (StoreOrder& store : order.stores) {
+        store.id = nextId_++;
+        store.status = OrderStatus::Paid;
+    }
+    if (!validOrder(order, error)) {
+        nextId_ = oldNextId;
+        return std::nullopt;
+    }
+
+    const int orderId = order.id;
+    orders_.push_back(std::move(order));
+    if (!save(error)) {
+        orders_.pop_back();
+        nextId_ = oldNextId;
+        return std::nullopt;
+    }
+    return orderId;
+}
+
+bool OrderStore::markCompleted(int storeOrderId, const std::string& studentId, std::string& error) {
+    error.clear();
+    if (!ready_) {
+        error = "顧客訂單資料尚未成功載入。";
+        return false;
+    }
+    for (OrderRecord& order : orders_) {
+        if (order.studentId != studentId) {
+            continue;
+        }
+        for (StoreOrder& store : order.stores) {
+            if (store.id != storeOrderId) {
+                continue;
+            }
+            if (store.status == OrderStatus::Completed) {
+                error = "這筆店家訂單已確認完成。";
+                return false;
+            }
+            store.status = OrderStatus::Completed;
+            if (!save(error)) {
+                store.status = OrderStatus::Paid;
+                return false;
+            }
+            return true;
+        }
+    }
+    error = "找不到這筆顧客訂單。";
+    return false;
+}
+
+bool OrderStore::setMonthlyBudget(const std::string& studentId, int amount, std::string& error) {
+    error.clear();
+    if (!ready_) {
+        error = "顧客訂單資料尚未成功載入。";
+        return false;
+    }
+    if (!account::isValidStudentId(studentId) || amount <= 0) {
+        error = "月餐費上限必須是正整數。";
+        return false;
+    }
+
+    const auto existing = monthlyBudgets_.find(studentId);
+    const std::optional<int> previous =
+        existing == monthlyBudgets_.end() ? std::nullopt : std::optional<int>{existing->second};
+    monthlyBudgets_[studentId] = amount;
+    if (!save(error)) {
+        if (previous) {
+            monthlyBudgets_[studentId] = *previous;
+        } else {
+            monthlyBudgets_.erase(studentId);
+        }
+        return false;
+    }
+    return true;
+}
+
+std::vector<const OrderRecord*> OrderStore::of(const std::string& studentId) const {
+    std::vector<const OrderRecord*> result;
+    for (const OrderRecord& order : orders_) {
+        if (order.studentId == studentId) {
+            result.push_back(&order);
+        }
+    }
+    std::sort(result.begin(), result.end(), [](const OrderRecord* left, const OrderRecord* right) {
+        if (left->orderedAt != right->orderedAt) {
+            return left->orderedAt > right->orderedAt;
+        }
+        return left->id > right->id;
+    });
+    return result;
+}
+
+const OrderRecord* OrderStore::find(int orderId) const {
+    const auto found = std::find_if(orders_.begin(), orders_.end(),
+                                    [orderId](const OrderRecord& order) { return order.id == orderId; });
+    return found == orders_.end() ? nullptr : &*found;
+}
+
+const StoreOrder* OrderStore::findStoreOrder(int storeOrderId) const {
+    for (const OrderRecord& order : orders_) {
+        const auto found = std::find_if(order.stores.begin(), order.stores.end(),
+                                        [storeOrderId](const StoreOrder& store) { return store.id == storeOrderId; });
+        if (found != order.stores.end()) {
+            return &*found;
+        }
+    }
+    return nullptr;
+}
+
+std::optional<int> OrderStore::monthlyBudgetOf(const std::string& studentId) const {
+    const auto found = monthlyBudgets_.find(studentId);
+    return found == monthlyBudgets_.end() ? std::nullopt : std::optional<int>{found->second};
+}
+
+bool OrderStore::spendingSummary(const std::string& studentId, schedule::Minutes now,
+                                 SpendingSummary& summary, std::string& error) const {
+    summary = {};
+    error.clear();
+    const std::chrono::local_days today = std::chrono::floor<std::chrono::days>(now);
+    const std::chrono::weekday weekday{today};
+    const std::chrono::local_days weekStart =
+        today - std::chrono::days{static_cast<int>(weekday.iso_encoding()) - 1};
+    const std::chrono::local_days weekEnd = weekStart + std::chrono::days{7};
+    const std::chrono::year_month_day date{today};
+    const std::chrono::local_days monthStart{
+        std::chrono::year_month_day{date.year(), date.month(), std::chrono::day{1}}};
+    const std::chrono::local_days nextMonthStart{
+        std::chrono::year_month_day{date.year(), date.month(), std::chrono::day{1}} + std::chrono::months{1}};
+
+    for (const OrderRecord& order : orders_) {
+        if (order.studentId != studentId) {
+            continue;
+        }
+        const std::optional<schedule::Minutes> orderedAt = schedule::parseTime(order.orderedAt);
+        if (!orderedAt) {
+            error = "訂單日期格式錯誤，無法計算支出。";
+            return false;
+        }
+        const std::chrono::local_days orderDay = std::chrono::floor<std::chrono::days>(*orderedAt);
+        if (orderDay == today && !addAmount(order.totalPaid, summary.today)) {
+            error = "今日支出超出可計算範圍。";
+            return false;
+        }
+        if (orderDay >= weekStart && orderDay < weekEnd && !addAmount(order.totalPaid, summary.thisWeek)) {
+            error = "本週支出超出可計算範圍。";
+            return false;
+        }
+        if (*orderedAt >= monthStart && *orderedAt < nextMonthStart &&
+            !addAmount(order.totalPaid, summary.thisMonth)) {
+            error = "本月支出超出可計算範圍。";
+            return false;
+        }
+    }
+    return true;
+}
+
+BudgetState OrderStore::budgetState(const std::string& studentId, int monthlySpending) const {
+    const std::optional<int> budget = monthlyBudgetOf(studentId);
+    if (!budget || monthlySpending < 0) {
+        return BudgetState::NotSet;
+    }
+    if (monthlySpending >= *budget) {
+        return BudgetState::LimitReached;
+    }
+    const std::int64_t warningThreshold =
+        (static_cast<std::int64_t>(*budget) * 4 + 4) / 5;
+    if (monthlySpending >= warningThreshold) {
+        return BudgetState::NearLimit;
+    }
+    return BudgetState::WithinLimit;
+}
+
+}  // namespace customer_orders
