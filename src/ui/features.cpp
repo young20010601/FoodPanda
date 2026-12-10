@@ -60,6 +60,28 @@ bool isBackendFeature(Feature feature) {
     }
 }
 
+// 進入功能時把「功能名稱」和「選中的項目」加進頁面路徑（麵包屑），離開功能（任何 return）時移除
+class FeatureCrumbs {
+public:
+    FeatureCrumbs(Feature feature, const std::string& item) : count_(item.empty() ? 1 : 2) {
+        const FeatureName name = featureName(feature);
+        pushPageTitle({name.zh, name.en});
+        if (!item.empty()) {
+            pushPageTitle({item, item});
+        }
+    }
+    ~FeatureCrumbs() {
+        for (int i = 0; i < count_; ++i) {
+            popPageTitle();
+        }
+    }
+    FeatureCrumbs(const FeatureCrumbs&) = delete;
+    FeatureCrumbs& operator=(const FeatureCrumbs&) = delete;
+
+private:
+    int count_;
+};
+
 void showMissingBackendAuthenticator(Io& io) {
     clearScreen(io.out);
     for (const auto& line : box({paint(t("後台登入功能尚未設定。", "Store login is not configured."), color::RED)},
@@ -162,6 +184,7 @@ void runWithFrontendAccess(Io& io, Handler handler) {
 
 void openFeature(Io& io, Feature feature, const std::string& item) {
     currentItem = item;
+    const FeatureCrumbs crumbs(feature, item);
     if (isBackendFeature(feature)) {
         runWithBackendAccess(io, [feature, item](Io& authorizedIo) {
             const auto it = registry().find(feature);

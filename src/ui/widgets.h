@@ -114,11 +114,27 @@ std::string pressedStyle(const std::string& text);
 Block card(Hotkeys& keys, Action action, const Block& content, std::size_t width, const char* borderColor,
            const std::string& title = "");
 
+// ── 麵包屑導覽列 ──
+// 一頁的標題（中英文）；zh 空白表示沒有標題，en 空白時英文介面也用 zh
+struct PageTitle {
+    std::string zh;
+    std::string en;
+};
+// 目前所在的頁面路徑（由外到內）。runScreen 傳了標題、openFeature 進入功能時會自動加入，離開時移除
+void pushPageTitle(const PageTitle& title);
+void popPageTitle();
+const std::vector<PageTitle>& pagePath();
+// 把路徑排成導覽列文字（目前語言，用「 › 」隔開）；超過 width 時從左邊省略，開頭加「…」
+std::string breadcrumbText(const std::vector<PageTitle>& path, std::size_t width);
+
 // 畫面迴圈：每次呼叫 render 重畫，讀「號碼 + Enter」執行對應動作；
 // 0 返回、L 切換語言（號碼用 color::KEY 標示），輸入結束（EOF）也會返回。
 // 換到新畫面時（剛進來、或從別的畫面回來）一行一行由上往下輸出（頁面轉場）；
-// 輸入有效號碼時，先用 setPressed 重畫一次「按下」的樣子，停 pressDelay() 再執行動作
-void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render);
+// 輸入有效號碼時，先用 setPressed 重畫一次「按下」的樣子，停 pressDelay() 再執行動作。
+// title（選填）：這頁的標題，會加進頁面路徑，畫面最上方先空一行，再顯示灰色導覽列「首頁 › 菜單 › 店名」。
+// 沒傳 title 的畫面不顯示導覽列，維持原樣；只有 openFeature 進入功能後的第一個 runScreen
+// 會用 openFeature 自動加的標題（功能名稱、選中的項目）顯示導覽列
+void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title = {});
 // 按下回饋停留的時間，預設 150 毫秒；測試設成 0
 void setPressDelay(std::chrono::milliseconds delay);
 std::chrono::milliseconds pressDelay();

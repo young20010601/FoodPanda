@@ -391,11 +391,11 @@ Block renderBackend(Hotkeys& keys) {
 }
 
 void runFrontend(Io& io) {
-    runWithFrontendAccess(io, [](Io& frontendIo) { runScreen(frontendIo, renderFrontend); });
+    runWithFrontendAccess(io, [](Io& frontendIo) { runScreen(frontendIo, renderFrontend, {"首頁", "Home"}); });
 }
 
 void runBackend(Io& io) {
-    runWithBackendAccess(io, [](Io& backendIo) { runScreen(backendIo, renderBackend); });
+    runWithBackendAccess(io, [](Io& backendIo) { runScreen(backendIo, renderBackend, {"後台首頁", "Dashboard"}); });
 }
 
 void runApp(Io& io) {

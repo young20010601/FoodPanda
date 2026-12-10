@@ -52,7 +52,9 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `widgets.h` | `t(zh, en)` | 依目前語言回傳文字，顯示文字都用它包 |
 | `widgets.h` | `box(lines, width, color, title)` | 圓角框 |
 | `widgets.h` | `beside(blocks, gap)` | 多個區塊左右並排 |
-| `widgets.h` | `runScreen(io, render)`、`Hotkeys::add(action)` | 自己做一個「橘色號碼按鈕」畫面 |
+| `widgets.h` | `runScreen(io, render, title)`、`Hotkeys::add(action)` | 自己做一個「橘色號碼按鈕」畫面；`title`（選填，`{"中文", "English"}`）會顯示在最上方的導覽列 |
+| `widgets.h` | `PageTitle`、`pagePath()`、`breadcrumbText(path, width)` | 麵包屑導覽列：頁面標題、目前所在的頁面路徑、排成導覽列文字（見下方「麵包屑導覽列」） |
+| `widgets.h` | `pushPageTitle(title)`、`popPageTitle()` | 手動加入／移除路徑（`runScreen`、`openFeature` 會自己做，一般不用呼叫） |
 | `widgets.h` | `card(keys, action, content, width, borderColor, title)` | 一張卡片一個號碼：登記動作並畫框，按下時整張變淡橘底（見下方「按鈕按下回饋」） |
 | `widgets.h` | `pressedStyle(text)` | 把一段文字改成按下時的淡橘底（一個框裡有好幾個按鈕、只想反白其中一段時用） |
 | `widgets.h` | `Hotkeys::nextNumber()`、`isPressed(n)`、`setPressed(n)` | 判斷下一個號碼是不是正被按下（自己畫按下樣子時用；`setPressed` 由 `runScreen` 呼叫） |
@@ -63,6 +65,27 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `widgets.h` | `renderTable(headers, rows)` | 中文也能對齊的表格 |
 | `widgets.h` | `readLine(io, prompt)`、`waitEnter(io)` | 顯示提示再讀一行（內部用 `common::readLine`）；按 Enter 繼續 |
 | `widgets.h` | `displayWidth`、`padRight`、`center`、`fit` | 中文／emoji 寬度計算與對齊 |
+
+## 麵包屑導覽列
+
+畫面最上方先空一行（讓每一頁的開頭跟上一頁分開），再一行灰色的導覽列，顯示目前所在的路徑，例如「首頁 › 菜單 › 悟饕池上飯包」，按 0 返回後導覽列會跟著變短；按 L 切成英文時也會換成英文（「Home › Menu › 悟饕池上飯包」）。太長時從左邊省略，開頭加「…」，最裡面的頁面一定看得到。
+
+**什麼時候會出現**：
+- `runScreen` 有傳標題的畫面：前台首頁（首頁）、後台首頁（後台首頁）已經傳了，所以路徑從這兩個首頁開始。入口畫面（選顧客／店家）沒有標題，沒有導覽列。
+- 從 `openFeature`（首頁的按鈕、`ui::opener`）進入功能時，ui 會自動用「功能名稱」和「選中的項目」當標題，**功能裡的第一個 `runScreen` 畫面**會顯示導覽列。所以首頁點進去的組員畫面（菜單、購物車、排行榜……）不用改程式就會有導覽列。
+- 沒傳標題的其他畫面（功能裡更深一層的畫面、自己寫迴圈的畫面）**不顯示**，維持原樣。
+
+**組員想讓更深一層的畫面也有導覽列**：`runScreen` 多傳一個標題就好，路徑會接在後面：
+
+```cpp
+// 以前：ui::runScreen(io, render);
+ui::runScreen(io, render, {"訂單明細", "Order details"});
+// 導覽列：首頁 › 訂單與記帳 › 訂單明細
+```
+
+離開畫面（按 0、EOF、任何 return）時，標題會自動從路徑移除，不用自己處理。英文留空（`{"明細", ""}`）時英文介面也顯示中文。
+
+導覽列多佔畫面最上面 2 行（空行 + 導覽列）：前台首頁從 33 行變 35 行、後台首頁從 21 行變 23 行（含底部說明列與輸入提示），寬度仍在 92 格內。
 
 ## 開場動畫
 
@@ -97,7 +120,7 @@ ui::card(keys, action, {"2 則未讀"}, 33, ui::color::LINE, "📩 顧客訊息"
 
 注意：按下時 `render` 會被**多呼叫一次**（只拿來顯示，動作還是用第一次畫的）。`render` 裡不要做有副作用的事；如果在 `render` 裡清除一次性的提示訊息（目前 account 的 `renderAccount`、schedule 的 `renderSchedule` 會這樣做），按下那一瞬間提示會先消失、下面的內容往上移幾行，不影響功能。
 
-### 目前沒有用 runScreen、不會有按下效果和頁面轉場的組員畫面
+### 目前沒有用 runScreen、不會有按下效果、頁面轉場和導覽列的組員畫面
 
 這些畫面自己寫迴圈讀號碼，要有效果得改成 `runScreen`（由各模組負責人決定，ui 沒有動它們）：
 

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -858,4 +859,192 @@ TEST(SplashTest, RunAppPlaysSplashThenSameEntryScreen) {
         // 開場動畫之後的輸出，跟沒有動畫時一個位元都不差
         EXPECT_EQ(runAppOutput(input), splashOutput() + withoutSplash) << input;
     }
+}
+
+// ── 麵包屑導覽列 ──
+
+namespace {
+
+std::string capture(const std::string& input, const std::function<void(ui::Io&)>& body) {
+    std::istringstream in(input);
+    std::ostringstream out;
+    ui::Io io{in, out};
+    body(io);
+    ui::setLang(ui::Lang::Zh);
+    return out.str();
+}
+
+// 畫面最上面的空行加灰色導覽列那一行（drawScreen 每行結尾都有 \x1b[K）
+std::string barLine(const std::string& text) { return "\x1b[K\n" + ui::paint(text, ui::color::GRAY) + "\x1b[K\n"; }
+
+ui::Block oneButton(ui::Hotkeys& keys, const std::string& text, ui::Action action) {
+    return ui::Block{text, keys.add(std::move(action)) + " 按鈕"};
+}
+
+const ui::PageTitle HOME{"首頁", "Home"};
+
+}  // namespace
+
+TEST(BreadcrumbTest, JoinsTitlesInCurrentLanguage) {
+    const std::vector<ui::PageTitle> path{HOME, {"菜單", "Menu"}, {"椰林雞腿便當", "椰林雞腿便當"}};
+    EXPECT_EQ(ui::breadcrumbText(path, 92), "首頁 › 菜單 › 椰林雞腿便當");
+    ui::setLang(ui::Lang::En);
+    EXPECT_EQ(ui::breadcrumbText(path, 92), "Home › Menu › 椰林雞腿便當");
+    EXPECT_EQ(ui::breadcrumbText({{"只有中文", ""}}, 92), "只有中文");  // 沒有英文就用中文
+    ui::setLang(ui::Lang::Zh);
+}
+
+TEST(BreadcrumbTest, TooLongIsCutFromLeftWithEllipsis) {
+    std::vector<ui::PageTitle> path(20, {"很長的頁面名稱", "A very long page name"});
+    path.push_back({"最後一頁", "Last page"});
+    for (const auto language : {ui::Lang::Zh, ui::Lang::En}) {
+        ui::setLang(language);
+        const std::string text = ui::breadcrumbText(path, 92);
+        EXPECT_LE(ui::displayWidth(text), 92u) << text;
+        EXPECT_GE(ui::displayWidth(text), 90u) << text;  // 盡量放滿，不會砍太多
+        EXPECT_TRUE(text.starts_with("…")) << text;
+        EXPECT_TRUE(text.ends_with(language == ui::Lang::Zh ? "最後一頁" : "Last page")) << text;
+    }
+    ui::setLang(ui::Lang::Zh);
+}
+
+TEST(BreadcrumbTest, ScreenWithoutTitleStaysTheSame) {
+    const std::string out =
+        capture("0\n", [](ui::Io& io) { ui::runScreen(io, [](ui::Hotkeys&) { return ui::Block{"第一行"}; }); });
+    EXPECT_TRUE(out.starts_with(CLEAR + "第一行")) << out;  // 第一行就是畫面本身，沒有多一行導覽列
+    EXPECT_FALSE(contains(out, "›"));
+    EXPECT_TRUE(ui::pagePath().empty());
+}
+
+TEST(BreadcrumbTest, TitledScreenShowsGrayBarOnTopAndPopsOnExit) {
+    const std::string out = capture(
+        "0\n", [](ui::Io& io) { ui::runScreen(io, [](ui::Hotkeys&) { return ui::Block{"第一行"}; }, HOME); });
+    EXPECT_TRUE(out.starts_with(CLEAR + barLine("首頁") + "第一行")) << out;
+    EXPECT_TRUE(ui::pagePath().empty());
+}
+
+TEST(BreadcrumbTest, OpenFeatureAddsNameAndItemThenShrinksAfterBack) {
+    std::size_t depthInside = 0;
+    ui::registerFeature(ui::Feature::Favorites, [&depthInside](ui::Io& io) {
+        depthInside = ui::pagePath().size();
+        ui::runScreen(io, [](ui::Hotkeys&) { return ui::Block{"收藏內容"}; });  // 組員的畫面：沒傳標題
+    });
+    const std::string out = capture("1\n0\n0\n", [](ui::Io& io) {
+        ui::runScreen(io, [](ui::Hotkeys& keys) {
+            return oneButton(keys, "首頁內容", ui::opener(ui::Feature::Favorites, "椰林雞腿便當"));
+        }, HOME);
+    });
+    EXPECT_EQ(depthInside, 3u);  // 首頁、收藏店家、椰林雞腿便當
+    // 功能裡第一個畫面用 openFeature 自動加的標題顯示導覽列
+    const auto deep = out.find(barLine("首頁 › 收藏店家 › 椰林雞腿便當") + "收藏內容");
+    ASSERT_NE(deep, std::string::npos) << out;
+    // 按 0 回到首頁後，導覽列變回「首頁」
+    EXPECT_NE(out.find(barLine("首頁") + "首頁內容", deep), std::string::npos);
+    EXPECT_TRUE(ui::pagePath().empty());
+}
+
+TEST(BreadcrumbTest, UntitledSubScreenInsideFeatureHasNoBar) {
+    ui::registerFeature(ui::Feature::Favorites, [](ui::Io& io) {
+        ui::runScreen(io, [](ui::Hotkeys& keys) {
+            return oneButton(keys, "第一層", [](ui::Io& inner) {
+                ui::runScreen(inner, [](ui::Hotkeys&) { return ui::Block{"第二層"}; });
+            });
+        });
+    });
+    const std::string out = capture("1\n1\n0\n0\n0\n", [](ui::Io& io) {
+        ui::runScreen(io, [](ui::Hotkeys& keys) { return oneButton(keys, "首頁內容", ui::opener(ui::Feature::Favorites)); },
+                      HOME);
+    });
+    EXPECT_TRUE(contains(out, barLine("首頁 › 收藏店家") + "第一層"));
+    EXPECT_TRUE(contains(out, CLEAR + "第二層"));  // 沒傳標題的第二層維持原樣
+    EXPECT_TRUE(ui::pagePath().empty());
+}
+
+TEST(BreadcrumbTest, SubScreenWithOwnTitleExtendsPath) {
+    ui::registerFeature(ui::Feature::Favorites, [](ui::Io& io) {
+        ui::runScreen(io, [](ui::Hotkeys& keys) {
+            return oneButton(keys, "第一層", [](ui::Io& inner) {
+                ui::runScreen(inner, [](ui::Hotkeys&) { return ui::Block{"明細內容"}; }, {"明細", "Details"});
+            });
+        });
+    });
+    const std::string out = capture("1\n1\nL\n0\n0\n0\n", [](ui::Io& io) {
+        ui::runScreen(io, [](ui::Hotkeys& keys) { return oneButton(keys, "首頁內容", ui::opener(ui::Feature::Favorites, "椰林雞腿便當")); },
+                      HOME);
+    });
+    EXPECT_TRUE(contains(out, barLine("首頁 › 收藏店家 › 椰林雞腿便當 › 明細") + "明細內容"));
+    // 按 L 換英文後，導覽列也跟著換
+    EXPECT_TRUE(contains(out, barLine("Home › Favorites › 椰林雞腿便當 › Details") + "明細內容"));
+    EXPECT_TRUE(ui::pagePath().empty());
+}
+
+TEST(BreadcrumbTest, CustomLoopFeatureStaysTheSameAndCleansUpPath) {
+    // 組員自己寫迴圈（沒用 runScreen）的畫面：不會多出導覽列，離開後路徑也清乾淨
+    ui::registerFeature(ui::Feature::Favorites, [](ui::Io& io) {
+        ui::clearScreen(io.out);
+        io.out << "自己畫的畫面\n";
+        ui::waitEnter(io);
+    });
+    const std::string out = capture("\n", [](ui::Io& io) { ui::openFeature(io, ui::Feature::Favorites, "雞腿"); });
+    EXPECT_TRUE(out.starts_with(CLEAR + "自己畫的畫面")) << out;
+    EXPECT_FALSE(contains(out, "›"));
+    EXPECT_TRUE(ui::pagePath().empty());
+}
+
+TEST(BreadcrumbTest, FrontendAndBackendStayWithin92WithBar) {
+    for (const auto language : {ui::Lang::Zh, ui::Lang::En}) {
+        for (const auto render : {ui::renderFrontend, ui::renderBackend}) {
+            // 很深的路徑也一樣：導覽列太長會從左邊省略
+            for (int i = 0; i < 15; ++i) {
+                ui::pushPageTitle({"很長的頁面名稱", "A very long page name"});
+            }
+            const std::string out = capture(language == ui::Lang::Zh ? "0\n" : "L\n0\n",
+                                            [render](ui::Io& io) { ui::runScreen(io, render, HOME); });
+            for (int i = 0; i < 15; ++i) {
+                ui::popPageTitle();
+            }
+            // 清畫面會回到左上角：測試裡沒有真的按 Enter，提示文字和下一個畫面會黏在同一行，先在清畫面處斷行
+            std::string screens = out;
+            for (auto pos = screens.find(CLEAR); pos != std::string::npos; pos = screens.find(CLEAR, pos + 1)) {
+                screens.replace(pos, CLEAR.size(), "\n");
+            }
+            for (const auto& line : splitLines(screens)) {
+                EXPECT_LE(ui::displayWidth(line), 92u) << line;
+            }
+            EXPECT_TRUE(contains(out, ui::color::GRAY + std::string("…")));
+        }
+    }
+    EXPECT_TRUE(ui::pagePath().empty());
+}
+
+TEST(BreadcrumbTest, AnimationsKeepBarInEveryFrame) {
+    const AnimationsOn on;
+    const std::string out = capture("1\n0\n", [](ui::Io& io) {
+        ui::runScreen(io, [](ui::Hotkeys& keys) { return oneButton(keys, "首頁內容", [](ui::Io&) {}); }, HOME);
+    });
+    // 第一次畫（轉場）、按下回饋、按完重畫，三次都有導覽列，位置不變
+    std::size_t count = 0;
+    for (auto pos = out.find(CLEAR + barLine("首頁")); pos != std::string::npos;
+         pos = out.find(CLEAR + barLine("首頁"), pos + 1)) {
+        ++count;
+    }
+    EXPECT_EQ(count, 3u);
+    // 轉場每行等 8 毫秒：空行和導覽列也算（空行 + 導覽列 + 2 行內容 + 空白 + 說明列 = 6 行）
+    EXPECT_EQ(std::count(waits.begin(), waits.end(), std::chrono::milliseconds{8}), 6);
+}
+
+TEST(BreadcrumbTest, EntryScreenHasNoBarSoPathStartsAtHome) {
+    // 入口沒有標題：入口畫面沒有導覽列，前台、後台的路徑從「首頁」「後台首頁」開始
+    const std::string out = runAppOutput("L\n0\n");
+    EXPECT_FALSE(contains(out, ui::color::GRAY + std::string("入口")));
+    EXPECT_FALSE(contains(out, ui::color::GRAY + std::string("Start")));
+    EXPECT_FALSE(contains(out, "›"));
+    EXPECT_TRUE(ui::pagePath().empty());
+}
+
+TEST(BreadcrumbTest, BlankLineAboveBar) {
+    const std::string out = capture(
+        "0\n", [](ui::Io& io) { ui::runScreen(io, [](ui::Hotkeys&) { return ui::Block{"第一行"}; }, HOME); });
+    // 清畫面後先是空行（只有 \x1b[K 塗白底），再來才是導覽列和畫面
+    EXPECT_TRUE(out.starts_with(CLEAR + "\x1b[K\n" + ui::paint("首頁", ui::color::GRAY) + "\x1b[K\n第一行")) << out;
 }

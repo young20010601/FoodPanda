@@ -347,12 +347,91 @@ void sleepFor(std::chrono::microseconds duration) {
     }
 }
 
-void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render) {
+namespace {
+
+constexpr std::size_t BREADCRUMB_WIDTH = 92;  // 跟前台、後台畫面同寬
+
+std::vector<PageTitle> pathStack;
+// 路徑裡前幾層已經有畫面顯示過導覽列；比它多出來的是 openFeature 剛加進來、還沒顯示的標題
+std::size_t shownDepth = 0;
+
+// 一個 runScreen 在路徑上的範圍：進來時加標題、決定要不要顯示導覽列，離開時（任何 return）還原
+class PageScope {
+public:
+    explicit PageScope(const PageTitle& title) : ownsTitle_(!title.zh.empty()), outerShownDepth_(shownDepth) {
+        if (ownsTitle_) {
+            pathStack.push_back(title);
+        }
+        showsBar_ = pathStack.size() > shownDepth;
+        if (showsBar_) {
+            shownDepth = pathStack.size();
+        }
+    }
+    ~PageScope() {
+        if (ownsTitle_ && !pathStack.empty()) {
+            pathStack.pop_back();
+        }
+        shownDepth = outerShownDepth_;
+    }
+    PageScope(const PageScope&) = delete;
+    PageScope& operator=(const PageScope&) = delete;
+
+    // 有導覽列時在畫面最上面加一個空行和灰色導覽列（空行讓每一頁的開頭跟上一頁分開）；沒有時原樣回傳
+    Block withBar(Block screen) const {
+        if (showsBar_) {
+            screen.insert(screen.begin(), {"", paint(breadcrumbText(pathStack, BREADCRUMB_WIDTH), color::GRAY)});
+        }
+        return screen;
+    }
+
+private:
+    bool ownsTitle_;
+    std::size_t outerShownDepth_;
+    bool showsBar_ = false;
+};
+
+}  // namespace
+
+void pushPageTitle(const PageTitle& title) { pathStack.push_back(title); }
+
+void popPageTitle() {
+    if (!pathStack.empty()) {
+        pathStack.pop_back();
+    }
+}
+
+const std::vector<PageTitle>& pagePath() { return pathStack; }
+
+std::string breadcrumbText(const std::vector<PageTitle>& path, std::size_t width) {
+    std::string text;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (i > 0) {
+            text += " › ";
+        }
+        text += t(path[i].zh, path[i].en.empty() ? path[i].zh : path[i].en);
+    }
+    if (displayWidth(text) <= width) {
+        return text;
+    }
+    // 太長：從左邊一個字一個字丟掉（跳過 UTF-8 的後續位元組），直到「…」加剩下的放得下，最內層的頁面一定看得到
+    const std::string ellipsis = "…";
+    std::size_t start = 0;
+    while (start < text.size() && displayWidth(ellipsis) + displayWidth(std::string_view(text).substr(start)) > width) {
+        ++start;
+        while (start < text.size() && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80) {
+            ++start;
+        }
+    }
+    return ellipsis + text.substr(start);
+}
+
+void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title) {
+    const PageScope page(title);
     std::string error;
     bool newScreen = true;  // 剛進來算換到新畫面；之後只有動作換過畫面（清過畫面）才算
     while (true) {
         Hotkeys keys;
-        drawScreen(io, render(keys), newScreen && animationsOn);
+        drawScreen(io, page.withBar(render(keys)), newScreen && animationsOn);
         newScreen = false;
         if (!error.empty()) {
             io.out << paint(error, color::RED) << '\n';
@@ -381,7 +460,7 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render) {
         if (animationsOn) {
             Hotkeys pressedKeys;
             pressedKeys.setPressed(*choice);
-            drawScreen(io, render(pressedKeys));
+            drawScreen(io, page.withBar(render(pressedKeys)));
             io.out << std::flush;
             if (currentPressDelay.count() > 0) {
                 sleepFor(currentPressDelay);
