@@ -9,6 +9,7 @@
 #include "complaint/screen.h"
 #include "customer_orders/screen.h"
 #include "distance/screen.h"
+#include "finance_report/screen.h"
 #include "menu/screen.h"
 #include "order_history/order_history.h"
 #include "payment/screen.h"
@@ -33,6 +34,7 @@ int main() {
     customer_orders::registerCustomerOrdersFeature();
     ads::registerAdsFeature();
     store_account::registerStoreAccountFeature();
+    finance_report::registerFinanceReportFeature();
     ui::Io io{std::cin, std::cout};
     ui::runApp(io);
     std::cout << "再見！\n";
