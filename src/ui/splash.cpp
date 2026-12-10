@@ -191,7 +191,7 @@ void playSplash(std::ostream& out) {
         out << std::flush;
         sleepFor(FRAME_DELAY);
     }
-    // 開場結束：先回左上角用 \x1b[J 把 Logo 原地擦成白底，再照規定清畫面。
+    // 開場結束：先回左上角用 \x1b[J 把 Logo 原地擦成白底，再照規定清畫面（含捲動紀錄）。
     // 有些終端機（例如 Windows 的 VS Code 終端機）收到 \x1b[2J 時是把用過的行捲進捲動紀錄，
     // 不是擦掉，Logo 會留在入口畫面正上方；先原地擦掉，捲上去的就只是空白
     out << color::BASE << "\x1b[H\x1b[J";

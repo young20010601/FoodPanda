@@ -749,7 +749,7 @@ TEST(SplashTest, FadesFromLightGrayToDarkInThreeSeconds) {
 
 namespace {
 
-const std::string CLEAR = std::string(ui::color::BASE) + "\x1b[2J\x1b[H";
+const std::string CLEAR = std::string(ui::color::BASE) + "\x1b[2J\x1b[3J\x1b[H";
 // 開場結束：先回左上角原地擦掉（\x1b[J），再清畫面
 const std::string SPLASH_END = std::string(ui::color::BASE) + "\x1b[H\x1b[J" + CLEAR;
 
@@ -1047,4 +1047,19 @@ TEST(BreadcrumbTest, BlankLineAboveBar) {
         "0\n", [](ui::Io& io) { ui::runScreen(io, [](ui::Hotkeys&) { return ui::Block{"第一行"}; }, HOME); });
     // 清畫面後先是空行（只有 \x1b[K 塗白底），再來才是導覽列和畫面
     EXPECT_TRUE(out.starts_with(CLEAR + "\x1b[K\n" + ui::paint("首頁", ui::color::GRAY) + "\x1b[K\n第一行")) << out;
+}
+
+// ── 清畫面 ──
+
+TEST(ClearScreenTest, ClearsScreenAndScrollbackThenHomesCursor) {
+    std::ostringstream out;
+    ui::clearScreen(out);
+    // \x1b[2J 清畫面、\x1b[3J 清捲動紀錄、\x1b[H 游標回左上角（AGENTS.md 規定的寫法）
+    EXPECT_EQ(out.str(), std::string(ui::color::BASE) + "\x1b[2J\x1b[3J\x1b[H");
+}
+
+TEST(ClearScreenTest, RestoreTerminalAlsoClearsScrollback) {
+    std::ostringstream out;
+    ui::restoreTerminal(out);
+    EXPECT_EQ(out.str(), "\x1b[0m\x1b[2J\x1b[3J\x1b[H");
 }

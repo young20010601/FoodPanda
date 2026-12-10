@@ -46,9 +46,9 @@ constexpr const char* PRESSED_BASE = "\x1b[0;38;5;235;48;5;223m"; // 按下的�
 }  // namespace color
 
 std::string paint(const std::string& text, const char* code);
-// 清畫面並把整個畫面塗成白底
+// 清畫面（含捲動紀錄）並把整個畫面塗成白底：輸出 color::BASE + \x1b[2J\x1b[3J\x1b[H
 void clearScreen(std::ostream& out);
-// 離開程式前呼叫：恢復終端機原本的顏色
+// 離開程式前呼叫：恢復終端機原本的顏色，並清畫面（含捲動紀錄）
 void restoreTerminal(std::ostream& out);
 
 // 終端機顯示寬度：中日韓全形字、emoji 算 2 格，ANSI 跳脫序列算 0 格
