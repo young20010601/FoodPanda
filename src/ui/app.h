@@ -75,6 +75,8 @@ void setRanking(const std::vector<RankEntry>& ranking);
 void setRecommended(const std::vector<StoreCard>& stores);
 // 首頁 🔔 旁的提醒數改由 counter 提供（每次畫首頁時呼叫）；沒設定時顯示 HomeData::reminders。schedule 模組用它顯示已經到時間的預約數
 void setReminderCounter(std::function<int()> counter);
+// 後台「今日營收」卡片的數字由 counter 即時提供；沒設定時沿用 StoreDashboard::todayRevenue。
+void setRevenueCounter(std::function<int()> counter);
 
 // 畫出畫面並登記每個號碼的動作（測試和預覽也用這兩個）
 Block renderFrontend(Hotkeys& keys);

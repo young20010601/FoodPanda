@@ -77,6 +77,7 @@ public:
     bool setMonthlyBudget(const std::string& studentId, int amount, std::string& error);
 
     std::vector<const OrderRecord*> of(const std::string& studentId) const;
+    std::vector<const OrderRecord*> ofStore(int storeId) const;
     const OrderRecord* find(int orderId) const;
     const StoreOrder* findStoreOrder(int storeOrderId) const;
     std::optional<int> monthlyBudgetOf(const std::string& studentId) const;

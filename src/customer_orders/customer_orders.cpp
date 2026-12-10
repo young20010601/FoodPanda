@@ -535,6 +535,23 @@ std::vector<const OrderRecord*> OrderStore::of(const std::string& studentId) con
     return result;
 }
 
+std::vector<const OrderRecord*> OrderStore::ofStore(int storeId) const {
+    std::vector<const OrderRecord*> result;
+    for (const OrderRecord& order : orders_) {
+        if (std::any_of(order.stores.begin(), order.stores.end(),
+                        [storeId](const StoreOrder& store) { return store.storeId == storeId; })) {
+            result.push_back(&order);
+        }
+    }
+    std::sort(result.begin(), result.end(), [](const OrderRecord* left, const OrderRecord* right) {
+        if (left->orderedAt != right->orderedAt) {
+            return left->orderedAt > right->orderedAt;
+        }
+        return left->id > right->id;
+    });
+    return result;
+}
+
 const OrderRecord* OrderStore::find(int orderId) const {
     const auto found = std::find_if(orders_.begin(), orders_.end(),
                                     [orderId](const OrderRecord& order) { return order.id == orderId; });
