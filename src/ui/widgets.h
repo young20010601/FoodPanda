@@ -127,6 +127,32 @@ const std::vector<PageTitle>& pagePath();
 // 把路徑排成導覽列文字（目前語言，用「 › 」隔開）；超過 width 時從左邊省略，開頭加「…」
 std::string breadcrumbText(const std::vector<PageTitle>& path, std::size_t width);
 
+// ── 外送倒數（前台導覽列那一行的右邊）──
+// 進行中的外送：哪一筆訂單、預計何時送達
+struct DeliveryStatus {
+    int orderId = 0;
+    std::chrono::system_clock::time_point arrival;
+};
+// 由負責訂單的模組註冊：回傳目前登入顧客進行中的外送，沒有就回傳 nullopt。
+// 前台的 runScreen 每次重畫（換頁、按 Enter）時呼叫一次，算出最新的剩餘時間：
+// 還沒到顯示「🛵 外送中・約 N 分鐘送達」（N 無條件進位），到了顯示「🛵 已送達」一次（同一筆訂單只顯示一次）。
+// 沒註冊或回傳 nullopt 時什麼都不加，畫面跟沒有這個功能時一樣；傳空的 function 取消註冊
+using DeliveryProvider = std::function<std::optional<DeliveryStatus>()>;
+void setDeliveryProvider(DeliveryProvider provider);
+bool hasDeliveryProvider();
+// 現在時間，預設 std::chrono::system_clock::now；測試換成假的時間，傳空的 function 恢復預設
+using Clock = std::function<std::chrono::system_clock::time_point()>;
+void setClock(Clock clock);
+// 外送倒數只在前台顯示：runFrontend 期間開啟，後台、入口畫面不顯示
+void setDeliveryCountdownVisible(bool visible);
+// 這次重畫算出的外送狀態（runScreen 每次重畫前更新），首頁底列用它跟導覽列顯示一樣的內容
+enum class DeliveryPhase { None, OnTheWay, Delivered };
+struct DeliveryView {
+    DeliveryPhase phase = DeliveryPhase::None;
+    int minutes = 0;  // OnTheWay 時的剩餘分鐘
+};
+DeliveryView currentDelivery();
+
 // 畫面迴圈：每次呼叫 render 重畫，讀「號碼 + Enter」執行對應動作；
 // 0 返回、L 切換語言（號碼用 color::KEY 標示），輸入結束（EOF）也會返回。
 // 換到新畫面時（剛進來、或從別的畫面回來）一行一行由上往下輸出（頁面轉場）；
