@@ -14,6 +14,7 @@
 
 | 時間（台灣） | 模組／項目 | 簡短摘要 | 合併者（GitHub） | PR／commit |
 | --- | --- | --- | --- | --- |
+| 2026-12-12 01:10 | account／README 補 findUser | account README 的對外 API 表補上 PR #45 新增的 `AccountStore::findUser` 與 `account::findUser(path, studentId)`（用學號查暱稱等使用者資料），讓其他模組找得到現成函式。只改文件，沒有改程式。 | joy234jy | [#46](https://github.com/young20010601/FoodPanda/pull/46) |
 | 2026-12-12 00:43 | order_history、account、blacklist／真實訂單與奧客紀錄 | 後台歷史訂單改從顧客真實逐店付款資料讀取，依登入店家篩選；顯示訂單暱稱、逐店金額與餐點，並可進入奧客紀錄。新增帳號依學號查暱稱、奧客紀錄入口依店家列出最新紀錄及點選維護。尚未串接接單／備餐狀態、真實金流、退款入帳；舊示例 CSV 不轉移。 | seanwuuuu | [45c2afe](https://github.com/young20010601/FoodPanda/commit/45c2afe) |
 | 2026-12-11 23:20 | search、ui／首頁搜尋 | 新增 search 模組：首頁按 3 進入搜尋頁（導覽列「首頁 › 搜尋」），輸入關鍵字按 Enter 列出店名、種類或商圈符合的店家、名稱符合的餐點（附所屬店家、售完標示），中文子字串比對、英文不分大小寫；一頁 10 筆可換頁，輸入號碼進入店家菜單，直接輸入新文字重新搜尋。ui 的 `runScreen` 新增選填的 `onText` 讓畫面可以輸入文字，其他畫面不受影響。新增 16 個測試。尚未完成：純數字的關鍵字會被當成按鈕號碼、只輸入 `L` 會切換語言，無法搜尋。 | wangsteven-B15611010 | [#44](https://github.com/young20010601/FoodPanda/pull/44) |
 | 2026-12-11 19:42 | partners、cart／合作店家學生優惠 | 新增合作店家示範清單與前台入口；符合系統資格的登入帳號，於個人結帳可享合作店餐點 9 折，折扣只分攤至合作店，不折運費與小費，也不和其他優惠疊加。新增相關測試。尚未完成：店家名單仍為示範資料，未確認實際合作或串接校方在學資格驗證。 | ryderchung07-lab | [1fe1539](https://github.com/young20010601/FoodPanda/commit/1fe153987e5688f868545eb68e1ebeeb896ca8ec) |
