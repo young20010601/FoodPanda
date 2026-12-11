@@ -81,6 +81,7 @@ public:
     RegisterResult registerUser(const common::User& user, const std::string& password);
     // 學號和密碼都對才回傳使用者資料
     std::optional<common::User> login(const std::string& studentId, const std::string& password) const;
+    std::optional<common::User> findUser(const std::string& studentId) const;
 
     bool contains(const std::string& studentId) const;
     std::size_t size() const { return accounts_.size(); }
@@ -97,6 +98,9 @@ private:
     std::filesystem::path path_;
     std::vector<Account> accounts_;
 };
+
+// 依學號從指定帳號檔查詢暱稱等使用者資料；檔案不存在時沿用 AccountStore 的預設帳號。
+std::optional<common::User> findUser(const std::filesystem::path& path, const std::string& studentId);
 
 // ── 目前登入的使用者（程式關閉就會登出，不存檔）──
 

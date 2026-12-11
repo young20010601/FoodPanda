@@ -1,11 +1,8 @@
 #include "order_history/order_history.h"
 
 #include <algorithm>
-#include <array>
-#include <charconv>
-#include <chrono>
 #include <fstream>
-#include <set>
+#include <optional>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -14,39 +11,12 @@
 #include "blacklist/screen.h"
 #include "blacklist/blacklist.h"
 #include "account/account.h"
+#include "store_account/screen.h"
 #include "ui/features.h"
 
 namespace order_history {
 
 namespace {
-
-constexpr std::array<const char*, 8> CSV_HEADER = {
-    "id", "student_id", "nickname", "courier", "items", "ordered_at", "status", "total_price",
-};
-
-std::vector<OrderRecord> defaultOrders() {
-    return {
-        {"#1024", "B12902001", "示範同學", "陳先生", "雞腿便當 ×2；紅茶 ×1", "2026-12-06 15:10", OrderStatus::Pending, 230},
-        {"#1023", "B12902002", "王小華", "李小姐", "排骨便當 ×1；滷蛋 ×1", "2026-12-06 14:40", OrderStatus::Preparing, 130},
-        {"#1022", "B12902003", "陳怡君", "張先生", "控肉便當 ×1", "2026-12-06 13:15", OrderStatus::Delivering, 105},
-        {"#1021", "B12902004", "周家豪", "林先生", "雞腿便當 ×1；冬瓜茶 ×1", "2026-12-05 19:25", OrderStatus::Completed, 145},
-        {"#1020", "B12902005", "吳佩珊", "未指派", "排骨便當 ×2", "2026-12-04 12:05", OrderStatus::Cancelled, 180},
-        {"#1019", "B12902006", "張雅婷", "未指派", "綜合滷味 ×1", "2026-12-02 18:30", OrderStatus::Refunded, 120},
-        {"#1018", "B12902007", "黃俊傑", "蔡先生", "雞腿便當 ×1", "2026-11-29 11:42", OrderStatus::Completed, 100},
-    };
-}
-
-const char* statusText(OrderStatus status) {
-    switch (status) {
-        case OrderStatus::Pending: return "待處理";
-        case OrderStatus::Preparing: return "製作中";
-        case OrderStatus::Delivering: return "配送中";
-        case OrderStatus::Completed: return "已完成";
-        case OrderStatus::Cancelled: return "已取消";
-        case OrderStatus::Refunded: return "已退款";
-    }
-    return "";
-}
 
 std::string statusLabel(OrderStatus status) {
     switch (status) {
@@ -60,134 +30,17 @@ std::string statusLabel(OrderStatus status) {
     return "";
 }
 
-bool parseStatus(const std::string& value, OrderStatus& status) {
-    for (const auto candidate : {OrderStatus::Pending, OrderStatus::Preparing, OrderStatus::Delivering,
-                                 OrderStatus::Completed, OrderStatus::Cancelled, OrderStatus::Refunded}) {
-        if (value == statusText(candidate)) {
-            status = candidate;
-            return true;
-        }
-    }
-    return false;
-}
-
-bool parseCsvRow(const std::string& line, std::vector<std::string>& fields) {
-    fields.clear();
+std::vector<std::string> splitCustomerFields(const std::string& line) {
+    std::vector<std::string> fields;
     std::string field;
-    bool quoted = false;
-    bool quoteClosed = false;
-
-    for (std::size_t i = 0; i < line.size(); ++i) {
-        const char ch = line[i];
-        if (quoted) {
-            if (ch != '"') {
-                field.push_back(ch);
-            } else if (i + 1 < line.size() && line[i + 1] == '"') {
-                field.push_back('"');
-                ++i;
-            } else {
-                quoted = false;
-                quoteClosed = true;
-            }
-        } else if (quoteClosed) {
-            if (ch != ',') {
-                return false;
-            }
-            fields.push_back(std::move(field));
-            field.clear();
-            quoteClosed = false;
-        } else if (ch == ',') {
-            fields.push_back(std::move(field));
-            field.clear();
-        } else if (ch == '"') {
-            if (!field.empty()) {
-                return false;
-            }
-            quoted = true;
-        } else {
-            field.push_back(ch);
-        }
+    std::istringstream input(line);
+    while (std::getline(input, field, '|')) {
+        fields.push_back(field);
     }
-
-    if (quoted) {
-        return false;
+    if (!line.empty() && line.back() == '|') {
+        fields.emplace_back();
     }
-    fields.push_back(std::move(field));
-    return true;
-}
-
-bool parseDigits(const std::string& value, std::size_t start, std::size_t length, int& number) {
-    for (std::size_t i = start; i < start + length; ++i) {
-        if (value[i] < '0' || value[i] > '9') {
-            return false;
-        }
-    }
-    const char* begin = value.data() + start;
-    const char* end = begin + length;
-    const auto [ptr, error] = std::from_chars(begin, end, number);
-    return error == std::errc() && ptr == end;
-}
-
-bool validTimestamp(const std::string& value) {
-    if (value.size() != 16 || value[4] != '-' || value[7] != '-' || value[10] != ' ' || value[13] != ':') {
-        return false;
-    }
-    int yearValue = 0;
-    int monthValue = 0;
-    int dayValue = 0;
-    int hourValue = 0;
-    int minuteValue = 0;
-    if (!parseDigits(value, 0, 4, yearValue) || !parseDigits(value, 5, 2, monthValue) ||
-        !parseDigits(value, 8, 2, dayValue) || !parseDigits(value, 11, 2, hourValue) ||
-        !parseDigits(value, 14, 2, minuteValue)) {
-        return false;
-    }
-    const std::chrono::year_month_day date{std::chrono::year{yearValue},
-                                           std::chrono::month{static_cast<unsigned int>(monthValue)},
-                                           std::chrono::day{static_cast<unsigned int>(dayValue)}};
-    return date.ok() && hourValue >= 0 && hourValue <= 23 && minuteValue >= 0 && minuteValue <= 59;
-}
-
-bool parseOrder(const std::vector<std::string>& fields, OrderRecord& order) {
-    if (fields.size() != CSV_HEADER.size() || fields[0].empty() || fields[1].empty() || fields[2].empty() ||
-        fields[3].empty() || fields[4].empty() || !validTimestamp(fields[5]) ||
-        !parseStatus(fields[6], order.status)) {
-        return false;
-    }
-    const std::string studentId = account::normalizeStudentId(fields[1]);
-    if (!account::isValidStudentId(studentId) || !account::isValidNickname(fields[2])) {
-        return false;
-    }
-    const auto totalPrice = common::parseInt(fields[7]);
-    if (!totalPrice || *totalPrice < 0) {
-        return false;
-    }
-    order.id = fields[0];
-    order.studentId = studentId;
-    order.nickname = fields[2];
-    order.courier = fields[3];
-    order.items = fields[4];
-    order.orderedAt = fields[5];
-    order.totalPrice = *totalPrice;
-    return true;
-}
-
-std::string csvField(const std::string& value) {
-    std::string result = "\"";
-    for (const char ch : value) {
-        if (ch == '"') {
-            result.push_back('"');
-        }
-        result.push_back(ch);
-    }
-    return result + '"';
-}
-
-void writeCsvRow(std::ostream& out, const OrderRecord& order) {
-    out << csvField(order.id) << ',' << csvField(order.studentId) << ',' << csvField(order.nickname) << ','
-        << csvField(order.courier) << ',' << csvField(order.items) << ',' << csvField(order.orderedAt) << ','
-        << csvField(statusText(order.status))
-        << ',' << order.totalPrice << '\n';
+    return fields;
 }
 
 std::string money(int amount) {
@@ -213,7 +66,7 @@ void showOrderDetails(ui::Io& io, const OrderRecord& order) {
             }
         }
         const ui::Block lines = {
-            ui::t("顧客：", "Customer: ") + blacklist::maskedNickname(order.nickname),
+            ui::t("顧客：", "Customer: ") + order.nickname,
             ui::t("奧客名：", "Blacklist names: ") + aliasSummary,
             ui::t("奧客紀錄：", "Blacklist records: ") +
                 std::to_string(records.size()) + ui::t(" 筆", " records"),
@@ -242,8 +95,8 @@ void showHistory(ui::Io& io, const std::vector<OrderRecord>& orders) {
     ui::runScreen(io, [&](ui::Hotkeys& keys) {
         ui::Block screen = {
             ui::paint(ui::t("訂單歷史紀錄", "Order history"), ui::color::BOLD),
-            ui::paint(ui::t("本機資料（預設為範例資料；尚未串接實際下單）",
-                            "Local records (sample data by default; order placement is not connected)."),
+            ui::paint(ui::t("顧客付款訂單（只顯示目前登入店家的逐店紀錄）",
+                            "Customer payment orders (current store only)."),
                       ui::color::GRAY),
         };
         if (orders.empty()) {
@@ -260,7 +113,7 @@ void showHistory(ui::Io& io, const std::vector<OrderRecord>& orders) {
             rows.push_back({
                 keys.add([order](ui::Io& actionIo) { showOrderDetails(actionIo, order); }) + " 詳情",
                 order.id,
-                blacklist::maskedNickname(order.nickname),
+                order.nickname,
                 std::to_string(blacklist::store().recordCount(order.studentId)),
                 order.orderedAt,
                 money(order.totalPrice),
@@ -286,64 +139,34 @@ void showHistory(ui::Io& io, const std::vector<OrderRecord>& orders) {
     });
 }
 
-bool writeDefaultFile(const std::filesystem::path& path, std::vector<OrderRecord>& orders, std::string& error) {
-    const auto parent = path.parent_path();
-    std::error_code fileError;
-    if (!parent.empty()) {
-        std::filesystem::create_directories(parent, fileError);
-        if (fileError) {
-            error = "無法建立資料夾：" + fileError.message();
-            return false;
-        }
-    }
-
-    orders = defaultOrders();
-    std::ofstream output(path, std::ios::binary);
-    if (!output) {
-        error = "無法建立訂單資料檔。";
-        return false;
-    }
-    for (std::size_t i = 0; i < CSV_HEADER.size(); ++i) {
-        if (i > 0) {
-            output << ',';
-        }
-        output << CSV_HEADER[i];
-    }
-    output << '\n';
-    for (const auto& order : orders) {
-        writeCsvRow(output, order);
-    }
-    output.close();
-    if (!output) {
-        std::error_code removeError;
-        std::filesystem::remove(path, removeError);
-        error = "無法完整寫入預設訂單資料檔。";
-        orders.clear();
-        return false;
-    }
-    return true;
-}
-
 }  // namespace
 
 bool loadOrders(const std::filesystem::path& path, std::vector<OrderRecord>& orders, std::string& error) {
+    return loadOrders(path, -1, orders, error);
+}
+
+bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<OrderRecord>& orders,
+                std::string& error) {
     orders.clear();
     error.clear();
+    const auto fail = [&orders, &error](const std::string& message) {
+        orders.clear();
+        error = message;
+        return false;
+    };
 
     std::error_code fileError;
     const bool exists = std::filesystem::exists(path, fileError);
     if (fileError) {
-        error = "無法檢查訂單資料檔：" + fileError.message();
-        return false;
+        return fail("無法檢查訂單資料檔：" + fileError.message());
     }
     if (!exists) {
-        return writeDefaultFile(path, orders, error);
+        return true;
     }
 
     std::ifstream input(path, std::ios::binary);
     if (!input) {
-        error = "無法讀取訂單資料檔。";
-        return false;
+        return fail("無法讀取訂單資料檔。");
     }
 
     std::string line;
@@ -351,55 +174,118 @@ bool loadOrders(const std::filesystem::path& path, std::vector<OrderRecord>& ord
         if (input.eof()) {
             return true;
         }
-        error = "讀取訂單資料檔失敗。";
-        return false;
+        return fail("讀取訂單資料檔失敗。");
     }
-    if (!line.empty() && line.back() == '\r') {
-        line.pop_back();
+    const std::vector<std::string> header = splitCustomerFields(line);
+    if (header.size() != 3 || header[0] != "CUSTOMER_ORDERS" || header[1] != "1") {
+        return fail("資料檔第 1 行標題格式錯誤。");
     }
-    std::vector<std::string> fields;
-    if (!parseCsvRow(line, fields) || fields.size() != CSV_HEADER.size()) {
-        error = "資料檔第 1 行標題格式錯誤。";
-        return false;
-    }
-    for (std::size_t i = 0; i < CSV_HEADER.size(); ++i) {
-        if (fields[i] != CSV_HEADER[i]) {
-            error = "資料檔第 1 行標題格式錯誤。";
-            return false;
-        }
+    const std::optional<int> nextId = common::parseInt(header[2]);
+    if (!nextId || *nextId <= 0) {
+        return fail("資料檔第 1 行標題格式錯誤。");
     }
 
-    std::vector<OrderRecord> parsed;
-    std::set<std::string> ids;
+    std::string studentId;
+    std::string orderedAt;
+    int currentStoreId = 0;
+    int currentStoreOrderId = 0;
+    bool currentStoreCompleted = false;
+    int currentStoreTotal = 0;
+    std::string currentItemSummary;
+    bool pendingStore = false;
+
+    auto appendPendingStore = [&]() {
+        if (!pendingStore || (storeId >= 0 && currentStoreId != storeId)) {
+            pendingStore = false;
+            currentItemSummary.clear();
+            return;
+        }
+        OrderRecord order;
+        order.id = "#" + std::to_string(currentStoreOrderId);
+        order.studentId = studentId;
+        const std::optional<common::User> customer =
+            account::findUser(account::DEFAULT_PATH, studentId);
+        order.nickname = customer ? customer->nickname : "顧客";
+        order.courier = "未指派";
+        order.items = currentItemSummary;
+        order.orderedAt = orderedAt;
+        order.status = currentStoreCompleted ? OrderStatus::Completed : OrderStatus::Pending;
+        order.totalPrice = currentStoreTotal;
+        orders.push_back(std::move(order));
+        pendingStore = false;
+        currentItemSummary.clear();
+    };
+
     std::size_t lineNumber = 1;
     while (std::getline(input, line)) {
         ++lineNumber;
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
         }
-        if (!parseCsvRow(line, fields)) {
-            error = "資料檔第 " + std::to_string(lineNumber) + " 行 CSV 格式錯誤。";
-            return false;
+        const std::vector<std::string> fields = splitCustomerFields(line);
+        if (fields.empty()) {
+            return fail("資料檔第 " + std::to_string(lineNumber) + " 行格式錯誤。");
         }
-        OrderRecord order;
-        if (!parseOrder(fields, order) || !ids.insert(order.id).second) {
-            error = "資料檔第 " + std::to_string(lineNumber) + " 行欄位資料錯誤或訂單編號重複。";
-            return false;
+        if (fields[0] == "O") {
+            appendPendingStore();
+            if (fields.size() != 12) {
+                return fail("資料檔第 " + std::to_string(lineNumber) + " 行欄位資料錯誤。");
+            }
+            studentId = account::normalizeStudentId(fields[2]);
+            orderedAt = fields[3];
+            if (!account::isValidStudentId(studentId) || orderedAt.empty()) {
+                return fail("資料檔第 " + std::to_string(lineNumber) + " 行欄位資料錯誤。");
+            }
+        } else if (fields[0] == "S") {
+            appendPendingStore();
+            if (fields.size() != 12) {
+                return fail("資料檔第 " + std::to_string(lineNumber) + " 行欄位資料錯誤。");
+            }
+            const std::optional<int> storeOrderId = common::parseInt(fields[2]);
+            const std::optional<int> parsedStoreId = common::parseInt(fields[3]);
+            const std::optional<int> totalPaid = common::parseInt(fields[10]);
+            if (!storeOrderId || *storeOrderId <= 0 || !parsedStoreId || *parsedStoreId <= 0 ||
+                !totalPaid || *totalPaid < 0 ||
+                (fields[11] != "PAID" && fields[11] != "COMPLETED")) {
+                return fail("資料檔第 " + std::to_string(lineNumber) + " 行欄位資料錯誤。");
+            }
+            currentStoreOrderId = *storeOrderId;
+            currentStoreId = *parsedStoreId;
+            currentStoreCompleted = fields[11] == "COMPLETED";
+            currentStoreTotal = *totalPaid;
+            currentItemSummary.clear();
+            pendingStore = true;
+        } else if (fields[0] == "L") {
+            if (fields.size() != 6) {
+                return fail("資料檔第 " + std::to_string(lineNumber) + " 行欄位資料錯誤。");
+            }
+            const std::optional<int> lineStoreOrderId = common::parseInt(fields[1]);
+            const std::optional<int> quantity = common::parseInt(fields[5]);
+            if (!lineStoreOrderId || *lineStoreOrderId != currentStoreOrderId ||
+                !quantity || *quantity <= 0 || fields[3].empty()) {
+                return fail("資料檔第 " + std::to_string(lineNumber) + " 行欄位資料錯誤。");
+            }
+            if (!currentItemSummary.empty()) {
+                currentItemSummary += "；";
+            }
+            currentItemSummary += fields[3] + " ×" + std::to_string(*quantity);
+        } else if (fields[0] == "B") {
+            appendPendingStore();
+        } else {
+            return fail("資料檔第 " + std::to_string(lineNumber) + " 行格式錯誤。");
         }
-        parsed.push_back(std::move(order));
     }
+    appendPendingStore();
     if (input.bad()) {
-        error = "讀取訂單資料檔失敗。";
-        return false;
+        return fail("讀取訂單資料檔失敗。");
     }
 
-    std::sort(parsed.begin(), parsed.end(), [](const OrderRecord& left, const OrderRecord& right) {
+    std::sort(orders.begin(), orders.end(), [](const OrderRecord& left, const OrderRecord& right) {
         if (left.orderedAt != right.orderedAt) {
             return left.orderedAt > right.orderedAt;
         }
         return left.id > right.id;
     });
-    orders = std::move(parsed);
     return true;
 }
 
@@ -407,7 +293,8 @@ void registerOrderHistoryFeature() {
     ui::registerFeature(ui::Feature::StoreOrders, [](ui::Io& io) {
         std::vector<OrderRecord> orders;
         std::string error;
-        if (!loadOrders("data/order_history.csv", orders, error)) {
+        const std::optional<int> currentStoreId = store_account::currentStoreId();
+        if (!loadOrders("data/customer_orders.txt", currentStoreId ? *currentStoreId : 0, orders, error)) {
             ui::runScreen(io, [&](ui::Hotkeys&) {
                 return ui::Block{ui::paint(ui::t("訂單資料載入失敗：", "Failed to load order records: ") + error,
                                             ui::color::RED)};

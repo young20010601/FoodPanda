@@ -4,7 +4,7 @@
 
 提供店家後台的唯讀訂單歷史紀錄。從後台儀表板選擇「今日訂單／訂單紀錄」即可開啟清單、翻頁及查看訂單詳情；清單依訂餐時間由新到舊顯示，每頁最多 5 筆。
 
-目前讀取本機 CSV 範例訂單，不建立新訂單、修改訂單狀態或串接實際下單流程。資料檔預設代表單一店家，範例店家為「椰林雞腿便當」。訂單內含顧客學號與暱稱快照供黑名單配對；店家畫面只顯示暱稱遮罩與奧客名，不顯示學號。
+目前從顧客真實付款資料 `data/customer_orders.txt` 讀取逐店訂單，只顯示目前登入店家的紀錄、不建立或修改訂單狀態。真實訂單只保存學號，模組會經帳號資料查詢暱稱並直接顯示，不做遮蔽；學號供黑名單配對，店家畫面不直接顯示學號。查不到帳號時顯示「顧客」。
 
 ## 編譯與執行
 
@@ -34,13 +34,20 @@ bool loadOrders(
     std::vector<OrderRecord>& orders,
     std::string& error
 );
+bool loadOrders(
+    const std::filesystem::path& path,
+    int storeId,
+    std::vector<OrderRecord>& orders,
+    std::string& error
+);
 ```
 
 - **參數**
-  - `path`：要讀取的 CSV 路徑。
+  - `path`：要讀取的顧客訂單資料檔路徑。
+  - `storeId`：店家編號；傳入時只載入該店逐店訂單，省略時載入全部逐店訂單。
   - `orders`：載入成功時會被替換為由新到舊排序的訂單；失敗時會清空。
   - `error`：載入失敗或資料格式錯誤時的繁體中文說明。
-- **回傳值**：成功為 `true`，失敗為 `false`。檔案不存在時會建立目錄與預設範例檔案並載入成功；已存在的空檔案代表零筆訂單。
+- **回傳值**：成功為 `true`，失敗為 `false`。檔案不存在或為空時代表零筆訂單，不建立示例資料。
 
 ```cpp
 void registerOrderHistoryFeature();
@@ -71,14 +78,14 @@ struct OrderRecord {
 };
 ```
 
-`OrderRecord` 包含訂單編號、顧客學號、暱稱快照、外送員、餐點文字、訂餐時間、狀態與總金額。學號只供內部配對，不在店家畫面顯示；暱稱會透過 blacklist 模組遮罩。金額單位為新台幣元；時間格式為 `YYYY-MM-DD HH:MM`。
+`OrderRecord` 包含逐店訂單編號、顧客學號、暱稱、外送員、餐點文字、訂餐時間、狀態與店家實付金額。暱稱由帳號資料依學號即時查詢並直接顯示；查不到時顯示「顧客」。真實資料不保存外送員，因此顯示「未指派」。學號只供內部配對，不在店家畫面顯示。金額單位為新台幣元；時間格式為 `YYYY-MM-DD HH:MM`。
 
 使用範例：
 
 ```cpp
 std::vector<order_history::OrderRecord> orders;
 std::string error;
-if (!order_history::loadOrders("data/order_history.csv", orders, error)) {
+if (!order_history::loadOrders("data/customer_orders.txt", 10, orders, error)) {
     // 顯示 error，不可假設 orders 有部分資料可用。
 }
 order_history::registerOrderHistoryFeature();

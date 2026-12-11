@@ -83,6 +83,30 @@ TEST(BlacklistTest, OnlyAllowsOwningStoreToDeleteRecord) {
     EXPECT_TRUE(store.removeRecord(records.front().id, 7));
 }
 
+TEST(BlacklistTest, ListsOnlyRecordsCreatedByTheSelectedStoreNewestFirst) {
+    TemporaryBlacklist file;
+    blacklist::BlacklistStore store;
+    std::string error;
+
+    ASSERT_TRUE(store.load(file.path(), error)) << error;
+    ASSERT_EQ(store.addAlias("B12902001", "暴怒哥"), blacklist::AddResult::Ok);
+    const auto aliases = store.aliasesOf("B12902001");
+    ASSERT_EQ(store.addRecord("B12902001", aliases.front().id, 7,
+                              "較早紀錄", "2026-12-08 12:00"),
+              blacklist::AddResult::Ok);
+    ASSERT_EQ(store.addRecord("B12902001", aliases.front().id, 7,
+                              "較新紀錄", "2026-12-10 12:00"),
+              blacklist::AddResult::Ok);
+    ASSERT_EQ(store.addRecord("B12902001", aliases.front().id, 8,
+                              "別店紀錄", "2026-12-11 12:00"),
+              blacklist::AddResult::Ok);
+
+    const std::vector<blacklist::BehaviorRecord> records = store.recordsOfStore(7);
+    ASSERT_EQ(records.size(), 2u);
+    EXPECT_EQ(records.front().behavior, "較新紀錄");
+    EXPECT_EQ(records.back().behavior, "較早紀錄");
+}
+
 TEST(BlacklistTest, MasksOnlyNicknameAndKeepsBehaviorValidation) {
     EXPECT_EQ(blacklist::maskedNickname("張無忌"), "張O忌");
     EXPECT_EQ(blacklist::maskedNickname("張三"), "張O");

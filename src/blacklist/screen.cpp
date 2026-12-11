@@ -134,11 +134,14 @@ void editRecord(ui::Io& io, BlacklistStore& records,
 }  // namespace
 
 void runCustomerRecordScreen(ui::Io& io, const std::string& studentId,
-                             const std::string& nickname, const std::string& orderedAt) {
+                             const std::string&, const std::string& orderedAt) {
     std::string notice;
     ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        const std::optional<common::User> customer =
+            account::findUser(account::DEFAULT_PATH, studentId);
+        const std::string customerName = customer ? customer->nickname : "顧客";
         ui::Block content = {
-            ui::paint("顧客：" + maskedNickname(nickname), ui::color::BOLD),
+            ui::paint("顧客：" + customerName, ui::color::BOLD),
         };
         if (!notice.empty()) {
             content.push_back(notice);
@@ -174,14 +177,31 @@ void runCustomerRecordScreen(ui::Io& io, const std::string& studentId,
 
 void runBlacklistScreen(ui::Io& io) {
     const auto storeId = store_account::currentStoreId();
-    ui::runScreen(io, [&](ui::Hotkeys&) {
+    ui::runScreen(io, [&](ui::Hotkeys& keys) {
         if (!storeId) {
             return ui::Block{"請先登入店家後台。"};
         }
-        return ui::Block{
-            ui::paint("奧客紀錄", ui::color::BOLD),
-            "請由「今日訂單／訂單紀錄」的訂單詳情查看並新增。",
-        };
+        ui::Block content = {ui::paint("奧客紀錄", ui::color::BOLD)};
+        const std::vector<BehaviorRecord> records = store().recordsOfStore(*storeId);
+        if (records.empty()) {
+            content.push_back("目前沒有本店建立的奧客紀錄。");
+            return content;
+        }
+        for (const BehaviorRecord& record : records) {
+            const CustomerAlias* alias = store().findAlias(record.aliasId);
+            const std::string aliasName = alias == nullptr ? "未命名" : alias->name;
+            const std::optional<common::User> customer =
+                account::findUser(account::DEFAULT_PATH, record.studentId);
+            const std::string customerName = customer ? customer->nickname : "顧客";
+            content.push_back(keys.add([studentId = record.studentId,
+                                        customerName,
+                                        orderedAt = record.occurredAt](ui::Io& actionIo) {
+                                  runCustomerRecordScreen(actionIo, studentId, customerName, orderedAt);
+                              }) +
+                              " " + customerName + "｜" + aliasName + "｜" +
+                              record.occurredAt + "｜" + record.behavior);
+        }
+        return content;
     });
 }
 
