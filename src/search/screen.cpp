@@ -1,0 +1,128 @@
+#include "search/screen.h"
+
+#include <algorithm>
+
+#include "menu/screen.h"
+#include "ui/features.h"
+
+namespace search {
+
+namespace {
+
+constexpr std::size_t SCREEN_WIDTH = 92;
+constexpr std::size_t MAIN_WIDTH = 46;    // 店名／餐點名稱那一欄
+constexpr std::size_t DETAIL_WIDTH = 34;  // 後面灰色的說明（種類、所屬店家）
+
+// 一筆結果的一行：號碼 + 圖示 + 名稱 + 灰色說明，最寬 2 + 1 + 2 + 1 + 46 + 3 + 34 = 89 格
+std::string resultLine(const SearchResult& r, const std::string& key) {
+    std::string icon = "🏪";
+    std::string main = r.storeName;
+    std::string detail;
+    switch (r.kind) {
+        case MatchKind::StoreName:
+            detail = r.category + "・" + r.area;
+            break;
+        case MatchKind::StoreCategory:
+            detail = ui::t("種類符合：", "Category: ") + r.category;
+            break;
+        case MatchKind::StoreArea:
+            detail = ui::t("商圈符合：", "Area: ") + r.area;
+            break;
+        case MatchKind::Item:
+            icon = "🍴";
+            main = r.itemName + " $" + std::to_string(r.price) + (r.soldOut ? ui::t("（售完）", " (sold out)") : "");
+            detail = r.storeName;
+            break;
+    }
+    return key + " " + icon + " " + ui::padRight(ui::fit(main, MAIN_WIDTH), MAIN_WIDTH) +
+           ui::paint(" · " + ui::fit(detail, DETAIL_WIDTH), ui::color::GRAY);
+}
+
+std::string statusLine(const SearchState& state) {
+    switch (state.status) {
+        case Status::Idle:
+            return ui::paint(ui::t("輸入店名、餐點、種類或商圈後按 Enter，例如：雞腿、拉麵、便當、公館",
+                                   "Type a store, dish, category or area and press Enter, e.g. 拉麵"),
+                             ui::color::GRAY);
+        case Status::EmptyKeyword:
+            return ui::paint(ui::t("請輸入關鍵字", "Please enter a keyword"), ui::color::RED);
+        case Status::NoResult:
+            return ui::paint(ui::t("找不到相關的餐廳或餐點", "No matching restaurants or dishes"), ui::color::YELLOW);
+        case Status::Found: {
+            const std::size_t pages = pageCount(state.results.size());
+            std::string text = ui::t("找到 ", "Found ") + std::to_string(state.results.size()) + ui::t(" 筆", " results");
+            if (pages > 1) {
+                text += ui::t("　第 ", "  page ") + std::to_string(state.page + 1) + "／" + std::to_string(pages) +
+                        ui::t(" 頁", "");
+            }
+            return ui::paint(text, ui::color::BOLD);
+        }
+    }
+    return "";
+}
+
+}  // namespace
+
+void applyKeyword(SearchState& state, const std::vector<common::Store>& stores, const std::string& text) {
+    state.keyword = text;
+    state.page = 0;
+    state.results = searchStores(stores, text);
+    if (text.find_first_not_of(" \t") == std::string::npos) {
+        state.status = Status::EmptyKeyword;
+    } else {
+        state.status = state.results.empty() ? Status::NoResult : Status::Found;
+    }
+}
+
+ui::Block renderSearch(ui::Hotkeys& keys, SearchState& state, const StoreOpener& openStore) {
+    const std::string box = state.keyword.empty()
+                                ? ui::paint(ui::t("搜尋店家、餐點…", "Search stores or dishes..."), ui::color::GRAY)
+                                : ui::paint(ui::fit(state.keyword, SCREEN_WIDTH - 8), ui::color::BOLD);
+    ui::Block screen = ui::box({"🔍 " + box}, SCREEN_WIDTH, ui::color::LINE);
+    screen.push_back("");
+    screen.push_back(statusLine(state));
+    if (state.status != Status::Found) {
+        return screen;
+    }
+
+    screen.push_back("");
+    const std::size_t pages = pageCount(state.results.size());
+    state.page = std::min(state.page, pages - 1);
+    const std::size_t begin = state.page * PAGE_SIZE;
+    const std::size_t end = std::min(begin + PAGE_SIZE, state.results.size());
+    for (std::size_t i = begin; i < end; ++i) {
+        const std::string storeName = state.results[i].storeName;
+        const bool oneDigit = keys.nextNumber() < 10;  // 1～9 前面補一格，跟 10 對齊
+        const std::string key = keys.add([&openStore, storeName](ui::Io& io) { openStore(io, storeName); });
+        screen.push_back((oneDigit ? " " : "") + resultLine(state.results[i], key));
+    }
+
+    if (pages > 1) {
+        std::string paging;
+        if (state.page > 0) {
+            paging += keys.add([&state](ui::Io&) { --state.page; }) + " " + ui::t("上一頁", "Prev page") + "    ";
+        }
+        if (state.page + 1 < pages) {
+            paging += keys.add([&state](ui::Io&) { ++state.page; }) + " " + ui::t("下一頁", "Next page");
+        }
+        screen.push_back("");
+        screen.push_back(paging);
+    }
+    return screen;
+}
+
+void runSearch(ui::Io& io, const std::vector<common::Store>& stores, const StoreOpener& openStore) {
+    SearchState state;
+    ui::runScreen(
+        io, [&state, &openStore](ui::Hotkeys& keys) { return renderSearch(keys, state, openStore); }, {},
+        [&state, &stores](ui::Io&, const std::string& text) { applyKeyword(state, stores, text); });
+}
+
+void registerSearchFeature() {
+    ui::registerFeature(ui::Feature::Search, [](ui::Io& io) {
+        runSearch(io, menu::catalog().stores(),
+                  [](ui::Io& inner, const std::string& storeName) { ui::openFeature(inner, ui::Feature::Menu, storeName); });
+    });
+}
+
+}  // namespace search
