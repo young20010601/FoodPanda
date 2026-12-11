@@ -11,8 +11,10 @@
 
 #include "account/account.h"
 #include "cart/screen.h"
+#include "customer_orders/customer_orders.h"
 #include "customer_orders/screen.h"
 #include "menu/screen.h"
+#include "partners/partners.h"
 #include "payment/screen.h"
 #include "ranking/ranking.h"
 #include "ui/features.h"
@@ -191,6 +193,27 @@ TEST(CartPricingTest, DoesNotStackPromotions) {
     EXPECT_EQ(result.quote->amountDue, 260);
 }
 
+TEST(CartPricingTest, DiscountsAllSelectedStoresWithoutDiscountingAbandonedMeals) {
+    cart::CartLine abandonedLine = burger(1, 80);
+    abandonedLine.abandonedMealId = 1;
+    const std::vector<cart::CartLine> items = {
+        burger(1),
+        tea(1),
+        {3, "非合作店", 301, "餐點", 200, 1},
+        abandonedLine,
+    };
+    const auto result = cart::findBestPrice(
+        items, {{1, 0}, {2, 0}, {3, 0}},
+        {cart::StoreSetPercentPromotion{"合作店學生 9 折", {1, 2}, 10}});
+
+    ASSERT_EQ(result.error, cart::PricingError::None);
+    ASSERT_TRUE(result.quote.has_value());
+    EXPECT_EQ(result.quote->itemSubtotal, 430);
+    EXPECT_EQ(result.quote->itemDiscount, 15);
+    EXPECT_EQ(result.quote->amountDue, 415);
+    EXPECT_EQ(result.quote->itemDiscountStoreIds, (std::vector<int>{1, 2}));
+}
+
 TEST(CartPricingTest, AppliesFreeShippingPerStoreAtTheThreshold) {
     const auto result = cart::findBestPrice(
         {burger(1, 179), tea(1, 178)}, twoStoreFees(20, 15),
@@ -274,6 +297,16 @@ TEST(CartPricingTest, ReportsInvalidAndIncompleteInputs) {
                                   {cart::OrderPercentPromotion{"", 20}})
                   .error,
               cart::PricingError::InvalidPromotion);
+    EXPECT_EQ(cart::findBestPrice(
+                  {burger(1)}, {{1, 0}},
+                  {cart::StoreSetPercentPromotion{"空店家名單", {}, 10}})
+                  .error,
+              cart::PricingError::InvalidPromotion);
+    EXPECT_EQ(cart::findBestPrice(
+                  {burger(1)}, {{1, 0}},
+                  {cart::StoreSetPercentPromotion{"重複店家", {1, 1}, 10}})
+                  .error,
+              cart::PricingError::InvalidPromotion);
 }
 
 TEST(CartPricingTest, RejectsAmountsThatOverflowInt) {
@@ -321,6 +354,125 @@ TEST(CartScreenTest, MenuSelectionAddsItemAndCheckoutShowsPriceBreakdown) {
     EXPECT_NE(checkoutOutput.str().find("折後應付"), std::string::npos);
     EXPECT_EQ(checkoutOutput.str().find("棄單 8 折券"), std::string::npos);
     EXPECT_EQ(checkoutOutput.str().find("要離開結帳嗎"), std::string::npos);
+}
+
+TEST(CartScreenTest, AppliesStudentDiscountToLoggedInPartnerStore) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_student_partner_checkout_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        bool animationsEnabled;
+        ~Cleanup() {
+            account::logout();
+            ui::setLang(ui::Lang::Zh);
+            ui::setAnimationsEnabled(animationsEnabled);
+            std::filesystem::remove_all(path);
+        }
+    } cleanup{dir, ui::animationsEnabled()};
+
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    menu::registerMenuFeature(dir / "stores.txt");
+    cart::registerCartFeatures(dir / "cart_data.txt", dir / "group_orders.txt",
+                               dir / "abandoned_meals.txt");
+    account::setCurrentUser({"B12902001", "測試顧客", "資工系"});
+
+    const common::Store* store =
+        menu::catalog().findStore(partners::partnerStoreIds().front());
+    ASSERT_NE(store, nullptr);
+    ASSERT_FALSE(store->items.empty());
+    const common::MenuItem& item = store->items.front();
+    const std::string selection = store->name + "｜" + item.name;
+
+    std::istringstream addInput("0\n");
+    std::ostringstream addOutput;
+    ui::Io addIo{addInput, addOutput};
+    ui::openFeature(addIo, ui::Feature::Cart, selection);
+    EXPECT_NE(addOutput.str().find("已加入購物車"), std::string::npos);
+
+    std::istringstream checkoutInput("0\n");
+    std::ostringstream checkoutOutput;
+    ui::Io checkoutIo{checkoutInput, checkoutOutput};
+    ui::openFeature(checkoutIo, ui::Feature::PlaceOrder);
+
+    const int expectedDiscount = (item.price * 10 + 50) / 100;
+    EXPECT_NE(checkoutOutput.str().find("台大學生合作店 9 折（示範）"),
+              std::string::npos);
+    EXPECT_NE(checkoutOutput.str().find("折抵金額：$" + std::to_string(expectedDiscount)),
+              std::string::npos);
+}
+
+TEST(CartScreenTest, AllocatesStudentDiscountOnlyToPartnerStoresInPaidOrder) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_student_partner_order_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        bool animationsEnabled;
+        ~Cleanup() {
+            account::logout();
+            ui::setLang(ui::Lang::Zh);
+            ui::setAnimationsEnabled(animationsEnabled);
+            std::filesystem::remove_all(path);
+        }
+    } cleanup{dir, ui::animationsEnabled()};
+
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    menu::registerMenuFeature(dir / "stores.txt");
+    payment::registerPaymentFeature(dir / "payment_cards.txt");
+    ranking::registerRankingFeature(dir / "dept_orders.txt");
+    customer_orders::registerCustomerOrdersFeature(dir / "customer_orders.txt");
+    cart::registerCartFeatures(dir / "cart_data.txt", dir / "group_orders.txt",
+                               dir / "abandoned_meals.txt");
+    const common::User user{"B12902001", "測試顧客", "資工系"};
+    account::setCurrentUser(user);
+
+    const common::Store* partnerStore =
+        menu::catalog().findStore(partners::partnerStoreIds().front());
+    const common::Store* otherStore = menu::catalog().findStore(1);
+    ASSERT_NE(partnerStore, nullptr);
+    ASSERT_NE(otherStore, nullptr);
+    ASSERT_NE(partnerStore->id, otherStore->id);
+    ASSERT_FALSE(partnerStore->items.empty());
+    ASSERT_FALSE(otherStore->items.empty());
+
+    const auto addFirstItem = [](const common::Store& store) {
+        std::istringstream input("0\n");
+        std::ostringstream output;
+        ui::Io io{input, output};
+        ui::openFeature(io, ui::Feature::Cart,
+                        store.name + "｜" + store.items.front().name);
+    };
+    addFirstItem(*partnerStore);
+    addFirstItem(*otherStore);
+
+    std::istringstream checkoutInput("1\nabc\n-1\n25\n2\n0\n");
+    std::ostringstream checkoutOutput;
+    ui::Io checkoutIo{checkoutInput, checkoutOutput};
+    ui::openFeature(checkoutIo, ui::Feature::PlaceOrder);
+    EXPECT_NE(checkoutOutput.str().find("付款成功"), std::string::npos);
+
+    const std::vector<const customer_orders::OrderRecord*> orders =
+        customer_orders::orders().of(user.studentId);
+    ASSERT_EQ(orders.size(), 1u);
+    const customer_orders::OrderRecord& order = *orders.front();
+    const int expectedDiscount =
+        (partnerStore->items.front().price * 10 + 50) / 100;
+    ASSERT_EQ(order.itemDiscount, expectedDiscount);
+    const auto partnerOrder = std::find_if(
+        order.stores.begin(), order.stores.end(), [partnerStore](const auto& storeOrder) {
+            return storeOrder.storeId == partnerStore->id;
+        });
+    const auto otherOrder = std::find_if(
+        order.stores.begin(), order.stores.end(), [otherStore](const auto& storeOrder) {
+            return storeOrder.storeId == otherStore->id;
+        });
+    ASSERT_NE(partnerOrder, order.stores.end());
+    ASSERT_NE(otherOrder, order.stores.end());
+    EXPECT_EQ(partnerOrder->itemDiscount, expectedDiscount);
+    EXPECT_EQ(otherOrder->itemDiscount, 0);
 }
 
 TEST(CartScreenTest, CashAndSelectedCardPaymentsClearCartAndRecordOrders) {

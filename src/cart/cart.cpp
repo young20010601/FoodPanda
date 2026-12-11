@@ -92,6 +92,15 @@ bool validPromotion(const Promotion& promotion) {
             }
             if constexpr (std::is_same_v<Rule, StorePercentPromotion>) {
                 return rule.storeId > 0 && rule.percentOff > 0 && rule.percentOff <= 100;
+            } else if constexpr (std::is_same_v<Rule, StoreSetPercentPromotion>) {
+                if (rule.storeIds.empty() || rule.percentOff <= 0 || rule.percentOff > 100) {
+                    return false;
+                }
+                std::set<int> storeIds;
+                return std::all_of(rule.storeIds.begin(), rule.storeIds.end(),
+                                   [&storeIds](int storeId) {
+                                       return storeId > 0 && storeIds.insert(storeId).second;
+                                   });
             } else if constexpr (std::is_same_v<Rule, ItemPercentPromotion>) {
                 return rule.itemId > 0 && rule.percentOff > 0 && rule.percentOff <= 100;
             } else if constexpr (std::is_same_v<Rule, OrderPercentPromotion>) {
@@ -178,18 +187,32 @@ PricingError buildTotals(const std::vector<CartLine>& items,
 }
 
 PricingError calculatePromotion(const Promotion& promotion, const Totals& totals, int& itemDiscount,
-                                int& deliveryDiscount) {
+                                std::vector<int>& itemDiscountStoreIds, int& deliveryDiscount) {
     itemDiscount = 0;
+    itemDiscountStoreIds.clear();
     deliveryDiscount = 0;
 
     return std::visit(
-        [&totals, &itemDiscount, &deliveryDiscount](const auto& rule) {
+        [&totals, &itemDiscount, &itemDiscountStoreIds, &deliveryDiscount](const auto& rule) {
             using Rule = std::decay_t<decltype(rule)>;
             if constexpr (std::is_same_v<Rule, StorePercentPromotion>) {
                 const auto it = totals.discountableStoreItems.find(rule.storeId);
                 if (it != totals.discountableStoreItems.end()) {
                     itemDiscount = roundedPercent(it->second, rule.percentOff);
                 }
+            } else if constexpr (std::is_same_v<Rule, StoreSetPercentPromotion>) {
+                int subtotal = 0;
+                for (int storeId : rule.storeIds) {
+                    const auto it = totals.discountableStoreItems.find(storeId);
+                    if (it == totals.discountableStoreItems.end()) {
+                        continue;
+                    }
+                    if (!checkedAdd(subtotal, it->second, subtotal)) {
+                        return PricingError::AmountOverflow;
+                    }
+                    itemDiscountStoreIds.push_back(storeId);
+                }
+                itemDiscount = roundedPercent(subtotal, rule.percentOff);
             } else if constexpr (std::is_same_v<Rule, ItemPercentPromotion>) {
                 const auto it = totals.itemTotals.find(rule.itemId);
                 if (it != totals.itemTotals.end()) {
@@ -221,13 +244,14 @@ PricingError calculatePromotion(const Promotion& promotion, const Totals& totals
 }
 
 CheckoutQuote makeQuote(const Totals& totals, const std::string& promotionName, int itemDiscount,
-                        int deliveryDiscount) {
+                        const std::vector<int>& itemDiscountStoreIds, int deliveryDiscount) {
     CheckoutQuote quote;
     quote.itemSubtotal = totals.itemSubtotal;
     quote.deliveryFee = totals.deliveryFee;
     quote.originalTotal = totals.itemSubtotal + totals.deliveryFee;
     quote.promotionName = promotionName;
     quote.itemDiscount = itemDiscount;
+    quote.itemDiscountStoreIds = itemDiscountStoreIds;
     quote.deliveryDiscount = deliveryDiscount;
     quote.totalDiscount = itemDiscount + deliveryDiscount;
     quote.amountDue = quote.originalTotal - quote.totalDiscount;
@@ -906,22 +930,25 @@ PricingResult findBestPrice(const std::vector<CartLine>& items,
         return {PricingError::AmountOverflow, std::nullopt};
     }
 
-    CheckoutQuote best = makeQuote(totals, "", 0, 0);
+    CheckoutQuote best = makeQuote(totals, "", 0, {}, 0);
     for (const Promotion& promotion : promotions) {
         if (!validPromotion(promotion)) {
             return {PricingError::InvalidPromotion, std::nullopt};
         }
 
         int itemDiscount = 0;
+        std::vector<int> itemDiscountStoreIds;
         int deliveryDiscount = 0;
         const PricingError promotionError =
-            calculatePromotion(promotion, totals, itemDiscount, deliveryDiscount);
+            calculatePromotion(promotion, totals, itemDiscount, itemDiscountStoreIds,
+                               deliveryDiscount);
         if (promotionError != PricingError::None) {
             return {promotionError, std::nullopt};
         }
 
         const std::string name = std::visit([](const auto& rule) { return rule.name; }, promotion);
-        CheckoutQuote candidate = makeQuote(totals, name, itemDiscount, deliveryDiscount);
+        CheckoutQuote candidate =
+            makeQuote(totals, name, itemDiscount, itemDiscountStoreIds, deliveryDiscount);
         if (candidate.totalDiscount > best.totalDiscount ||
             (candidate.totalDiscount == best.totalDiscount && candidate.totalDiscount > 0 &&
              (best.promotionName.empty() || candidate.promotionName < best.promotionName))) {
