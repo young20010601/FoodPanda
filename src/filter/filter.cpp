@@ -28,8 +28,6 @@ bool priceMatches(int minPrice, PriceRange range) {
             return minPrice >= 101 && minPrice <= 200;
         case PriceRange::From201To300:
             return minPrice >= 201 && minPrice <= 300;
-        case PriceRange::Over300:
-            return minPrice >= 301;
     }
     return true;
 }

@@ -113,8 +113,9 @@ TEST(FilterTest, PriceRanges) {
     EXPECT_EQ(ids(filter::apply(infos, o)), (std::vector<int>{11}));
     o.price = filter::PriceRange::From201To300;
     EXPECT_EQ(ids(filter::apply(infos, o)), (std::vector<int>{12, 13}));
-    o.price = filter::PriceRange::Over300;
-    EXPECT_EQ(ids(filter::apply(infos, o)), (std::vector<int>{14}));
+    // 超過 $300 的店只有「不限」會列出
+    o.price = filter::PriceRange::Any;
+    EXPECT_EQ(ids(filter::apply(infos, o)), (std::vector<int>{11, 12, 13, 14}));
 }
 
 TEST(FilterTest, MinRatingExcludesStoresWithoutReviews) {

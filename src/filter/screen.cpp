@@ -37,8 +37,6 @@ std::string priceLabel(PriceRange price) {
             return "$101～200";
         case PriceRange::From201To300:
             return "$201～300";
-        case PriceRange::Over300:
-            return ui::t("$301 以上", "$301+");
     }
     return "";
 }
@@ -112,7 +110,7 @@ std::vector<Choice> choicesFor(Panel panel, const Options& o, const std::vector<
         }
         case Panel::Price:
             for (PriceRange p : {PriceRange::Any, PriceRange::UpTo50, PriceRange::From51To100, PriceRange::From101To200,
-                                 PriceRange::From201To300, PriceRange::Over300}) {
+                                 PriceRange::From201To300}) {
                 list.push_back({priceLabel(p), o.price == p, [p](Options& op) { op.price = p; }});
             }
             break;
