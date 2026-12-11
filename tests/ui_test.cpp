@@ -1093,3 +1093,190 @@ TEST(ClearScreenTest, RestoreTerminalAlsoClearsScrollback) {
     ui::restoreTerminal(out);
     EXPECT_EQ(out.str(), "\x1b[0m\x1b[2J\x1b[3J\x1b[H");
 }
+
+// ── 外送倒數 ──
+
+namespace {
+
+const auto ETA_T0 = std::chrono::system_clock::time_point{} + std::chrono::hours{1000};
+
+// 假的現在時間、假的 provider、前台顯示開關：測試期間設定，離開時全部恢復
+struct FakeDelivery {
+    std::chrono::system_clock::time_point now = ETA_T0;
+    std::optional<ui::DeliveryStatus> status;
+    explicit FakeDelivery(bool visible = true) {
+        ui::setLang(ui::Lang::Zh);
+        ui::setClock([this] { return now; });
+        ui::setDeliveryProvider([this] { return status; });
+        ui::setDeliveryCountdownVisible(visible);
+    }
+    ~FakeDelivery() {
+        ui::setDeliveryCountdownVisible(false);
+        ui::setDeliveryProvider({});
+        ui::setClock({});
+        ui::setLang(ui::Lang::Zh);
+    }
+    FakeDelivery(const FakeDelivery&) = delete;
+    FakeDelivery& operator=(const FakeDelivery&) = delete;
+};
+
+// 有標題的一頁（有導覽列）跑完 input，回傳輸出
+std::string runTitledPage(const std::string& input, const ui::PageTitle& title = {"訂單", "Orders"},
+                          const ui::Action& action = [](ui::Io&) {}) {
+    std::istringstream in(input);
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runScreen(io, [&](ui::Hotkeys& keys) { return ui::Block{keys.add(action) + " 按鈕"}; }, title);
+    return out.str();
+}
+
+std::string runUntitledPage(const std::string& input) {
+    std::istringstream in(input);
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runScreen(io, [](ui::Hotkeys& keys) { return ui::Block{keys.add([](ui::Io&) {}) + " 按鈕"}; });
+    return out.str();
+}
+
+std::size_t countOf(const std::string& text, const std::string& part) {
+    std::size_t n = 0;
+    for (auto pos = text.find(part); pos != std::string::npos; pos = text.find(part, pos + part.size())) {
+        ++n;
+    }
+    return n;
+}
+
+}  // namespace
+
+TEST(DeliveryCountdownTest, NoProviderOrNoOrderKeepsOutputIdentical) {
+    ui::setLang(ui::Lang::Zh);
+    const std::string titled = runTitledPage("\n0\n");
+    const std::string untitled = runUntitledPage("0\n");
+    {
+        FakeDelivery fake;  // 有 provider，但沒有進行中的訂單
+        EXPECT_EQ(runTitledPage("\n0\n"), titled);
+        EXPECT_EQ(runUntitledPage("0\n"), untitled);
+    }
+    {
+        FakeDelivery hidden(false);  // 有訂單，但不在前台（後台、入口）
+        hidden.status = ui::DeliveryStatus{1, ETA_T0 + std::chrono::minutes{5}};
+        EXPECT_EQ(runTitledPage("\n0\n"), titled);
+        EXPECT_EQ(runUntitledPage("0\n"), untitled);
+    }
+}
+
+TEST(DeliveryCountdownTest, RoundsUpAndUpdatesOnEveryRedraw) {
+    FakeDelivery fake;
+    fake.status = ui::DeliveryStatus{1, ETA_T0 + std::chrono::minutes{12} + std::chrono::seconds{30}};
+    // 按下按鈕時把假時間往後調 5 分鐘，下一次重畫就要顯示新的剩餘時間
+    const std::string out =
+        runTitledPage("1\n0\n", {"訂單", "Orders"}, [&](ui::Io&) { fake.now += std::chrono::minutes{5}; });
+    EXPECT_TRUE(contains(out, "🛵 外送中・約 13 分鐘送達"));  // 12 分 30 秒無條件進位
+    EXPECT_TRUE(contains(out, "🛵 外送中・約 8 分鐘送達"));
+    fake.now = ETA_T0 + std::chrono::minutes{12} + std::chrono::seconds{10};  // 剩 20 秒也算 1 分鐘
+    EXPECT_TRUE(contains(runTitledPage("0\n"), "約 1 分鐘送達"));
+}
+
+TEST(DeliveryCountdownTest, DeliveredShowsOnceThenDisappears) {
+    FakeDelivery fake;
+    fake.status = ui::DeliveryStatus{1, ETA_T0};
+    fake.now = ETA_T0 + std::chrono::minutes{3};
+    const std::string out = runTitledPage("\n\n0\n");  // 畫 3 次：只有第 1 次有「已送達」
+    EXPECT_EQ(countOf(out, "🛵 已送達"), 1u);
+    EXPECT_EQ(countOf(out, "訂單"), 3u);  // 導覽列還在，只是右邊的「已送達」不見了
+    EXPECT_FALSE(contains(runTitledPage("0\n"), "已送達"));                // 同一筆訂單換頁也不再顯示
+
+    fake.status = ui::DeliveryStatus{2, ETA_T0};  // 新的訂單送達：再顯示一次
+    EXPECT_EQ(countOf(runTitledPage("\n0\n"), "🛵 已送達"), 1u);
+}
+
+TEST(DeliveryCountdownTest, PressRedrawKeepsDeliveredVisible) {
+    FakeDelivery fake;
+    fake.status = ui::DeliveryStatus{3, ETA_T0};
+    const AnimationsOn on;
+    // 按 1：正常畫 + 按下回饋重畫都要有「已送達」，不會在按下時閃掉；之後的重畫沒有
+    const std::string out = runTitledPage("1\n0\n");
+    EXPECT_EQ(countOf(out, "🛵 已送達"), 2u);
+}
+
+TEST(DeliveryCountdownTest, LongPathIsTruncatedButCountdownKeptWithin92Columns) {
+    for (const auto lang : {ui::Lang::Zh, ui::Lang::En}) {
+        FakeDelivery fake;
+        ui::setLang(lang);
+        fake.status = ui::DeliveryStatus{1, ETA_T0 + std::chrono::minutes{12}};
+        ui::pushPageTitle({"首頁", "Home"});
+        ui::pushPageTitle({"搜尋", "Search"});
+        const std::string out =
+            runTitledPage("0\n", {"非常非常長的店名非常非常長的店名｜非常非常長的餐點名稱非常非常長的餐點名稱",
+                                  "A very very long store name | a very very long dish name for testing"});
+        ui::popPageTitle();
+        ui::popPageTitle();
+        const std::string countdown = lang == ui::Lang::Zh ? "🛵 外送中・約 12 分鐘送達" : "🛵 On the way · ~12 min";
+        const auto start = out.find("…");
+        ASSERT_NE(start, std::string::npos);  // 路徑有截斷
+        const auto lineStart = out.rfind('\n', start) + 1;
+        const std::string bar = out.substr(lineStart, out.find('\n', start) - lineStart);
+        EXPECT_TRUE(contains(bar, countdown));  // 倒數完整
+        EXPECT_LE(ui::displayWidth(bar), 92u) << bar;
+        EXPECT_GE(ui::displayWidth(bar), 90u);  // 倒數靠右（最多差 1 格：寬字截斷時）
+    }
+}
+
+TEST(DeliveryCountdownTest, UntitledScreenGetsCountdownLine) {
+    FakeDelivery fake;
+    fake.status = ui::DeliveryStatus{1, ETA_T0 + std::chrono::minutes{3}};
+    const std::string out = runUntitledPage("0\n");
+    EXPECT_TRUE(contains(out, "約 3 分鐘送達"));
+    // 沒有導覽列：那一行左邊是空白，倒數靠右
+    const auto pos = out.find("🛵");
+    const auto lineStart = out.rfind('\n', pos) + 1;
+    const std::string line = out.substr(lineStart, out.find('\n', pos) - lineStart);
+    EXPECT_EQ(ui::displayWidth(line), 92u);
+}
+
+TEST(DeliveryCountdownTest, FrontendOnlyAndBottomBarUsesSameData) {
+    FakeDelivery fake(false);
+    fake.status = ui::DeliveryStatus{1, ETA_T0 + std::chrono::minutes{12} + std::chrono::seconds{30}};
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runFrontend(io);
+    // 導覽列和首頁底列用字一樣、分鐘數一樣，底列跟著 provider，不是示範的 12 分鐘
+    EXPECT_EQ(countOf(out.str(), "外送中・約 13 分鐘送達"), 2u);
+    EXPECT_FALSE(contains(out.str(), "約 12 分鐘送達"));
+    // 離開前台後關掉：入口、後台這類畫面不顯示
+    EXPECT_FALSE(contains(runTitledPage("0\n"), "🛵"));
+}
+
+TEST(DeliveryCountdownTest, BottomBarWithoutOrderOrDelivered) {
+    FakeDelivery fake(false);
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runFrontend(io);  // 有 provider 但沒有訂單：底列不再顯示示範的 12 分鐘
+    EXPECT_TRUE(contains(out.str(), "目前沒有外送中的訂單"));
+    EXPECT_FALSE(contains(out.str(), "🛵 外送中"));
+
+    fake.status = ui::DeliveryStatus{1, ETA_T0};
+    std::istringstream in2("0\n");
+    std::ostringstream out2;
+    ui::Io io2{in2, out2};
+    ui::runFrontend(io2);
+    EXPECT_EQ(countOf(out2.str(), "已送達"), 2u);  // 導覽列和底列各一次，同一次重畫
+}
+
+TEST(DeliveryCountdownTest, BottomBarWordingMatchesBreadcrumb) {
+    // 沒註冊 provider：底列顯示示範的 12 分鐘，用字跟導覽列一樣
+    ui::setDeliveryProvider({});
+    for (const auto lang : {ui::Lang::Zh, ui::Lang::En}) {
+        ui::setLang(lang);
+        ui::Hotkeys keys;
+        std::string text;
+        for (const auto& line : ui::renderFrontend(keys)) {
+            text += line + "\n";
+        }
+        EXPECT_TRUE(contains(text, lang == ui::Lang::Zh ? "外送中・約 12 分鐘送達" : "On the way · ~12 min"));
+        EXPECT_FALSE(contains(text, "抵達"));
+    }
+    ui::setLang(ui::Lang::Zh);
+}

@@ -88,6 +88,35 @@ ui::runScreen(io, render, {"訂單明細", "Order details"});
 
 導覽列多佔畫面最上面 2 行（空行 + 導覽列）：前台首頁從 33 行變 35 行、後台首頁從 21 行變 23 行（含底部說明列與輸入提示），寬度仍在 92 格內。
 
+## 外送倒數
+
+前台每一頁導覽列那一行的右邊會顯示「🛵 外送中・約 12 分鐘送達」。**ui 不知道訂單**，要由負責訂單的模組註冊 provider（目前還沒有人註冊，所以畫面跟以前一樣）：
+
+```cpp
+#include "ui/widgets.h"
+
+ui::setDeliveryProvider([]() -> std::optional<ui::DeliveryStatus> {
+    // 目前登入顧客進行中的外送：訂單編號、預計送達時間（std::chrono::system_clock::time_point）
+    // 沒有就回傳 std::nullopt
+    return ui::DeliveryStatus{orderId, arrival};
+});
+```
+
+- 前台的 `runScreen` 每次重畫（換頁、按 Enter）呼叫一次 provider，用 `arrival - 現在` 算剩餘分鐘（無條件進位）。規定只能 `std::getline`，所以不會每秒自己更新。
+- 時間到了顯示「🛵 已送達」**一次**：送達後第一次畫出的那一頁顯示（同一頁的按下回饋重畫也顯示），換頁或按 Enter 後消失；同一筆訂單編號不會再顯示，新的訂單編號送達時會再顯示一次。
+- 只在前台（`runFrontend` 期間）顯示，後台、入口畫面不顯示。
+- 路徑太長時先從左邊截斷路徑，倒數一定完整；整行不超過 92 格。
+- 沒有導覽列的 `runScreen` 畫面，有進行中的外送時最上面也會多一個空行和只有倒數的一行；沒有外送時畫面不變。自己寫迴圈、沒用 `runScreen` 的畫面看不到倒數。
+- 首頁底列的「🛵 外送中・約 N 分鐘送達」（用字跟導覽列一樣）：有註冊 provider 時跟導覽列用同一份資料（`ui::currentDelivery()`）；沒註冊時沿用 `HomeData::deliveryMinutes` 示範資料。
+- 測試用 `ui::setClock(假時間)` 換掉現在時間，不靠真實時間。
+
+| 函式 | 用途 |
+| --- | --- |
+| `setDeliveryProvider(provider)`、`hasDeliveryProvider()` | 註冊／取消（傳空的 function）進行中外送的來源 |
+| `setClock(clock)` | 換掉「現在時間」，測試用；傳空的 function 恢復 `system_clock::now` |
+| `setDeliveryCountdownVisible(on)` | 前台才顯示；`runFrontend` 會自己開關，一般不用呼叫 |
+| `currentDelivery()` | 這次重畫算出的外送狀態（`DeliveryPhase::None`／`OnTheWay`／`Delivered`、剩餘分鐘） |
+
 ## 開場動畫
 
 程式一開始（`runApp`）會先顯示置中的方塊大字「台大訂餐系統」和副標「NTU Food Order」，顏色從淡灰漸層到深色，共約 3 秒；結束時清掉整個畫面，再進入口畫面。動畫關閉（`setAnimationsEnabled(false)`）時直接進入口。組員不用做任何事。
