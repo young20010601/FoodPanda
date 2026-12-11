@@ -49,6 +49,7 @@ public:
 
     std::vector<CustomerAlias> aliasesOf(const std::string& studentId) const;
     std::vector<BehaviorRecord> recordsOf(const std::string& studentId) const;
+    std::vector<BehaviorRecord> recordsOfStore(int storeId) const;
     std::size_t recordCount(const std::string& studentId) const;
     const CustomerAlias* findAlias(int aliasId) const;
 

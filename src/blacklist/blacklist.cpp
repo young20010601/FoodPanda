@@ -324,6 +324,22 @@ std::vector<BehaviorRecord> BlacklistStore::recordsOf(const std::string& student
     return result;
 }
 
+std::vector<BehaviorRecord> BlacklistStore::recordsOfStore(int storeId) const {
+    std::vector<BehaviorRecord> result;
+    for (const BehaviorRecord& record : records_) {
+        if (record.storeId == storeId) {
+            result.push_back(record);
+        }
+    }
+    std::sort(result.begin(), result.end(), [](const BehaviorRecord& left, const BehaviorRecord& right) {
+        if (left.occurredAt != right.occurredAt) {
+            return left.occurredAt > right.occurredAt;
+        }
+        return left.id > right.id;
+    });
+    return result;
+}
+
 std::size_t BlacklistStore::recordCount(const std::string& studentId) const {
     return recordsOf(studentId).size();
 }

@@ -29,6 +29,8 @@ struct OrderRecord {
 
 // 載入單一店家的歷史訂單；檔案不存在時建立預設範例資料。
 bool loadOrders(const std::filesystem::path& path, std::vector<OrderRecord>& orders, std::string& error);
+bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<OrderRecord>& orders,
+                std::string& error);
 
 void registerOrderHistoryFeature();
 

@@ -359,6 +359,16 @@ std::optional<common::User> AccountStore::login(const std::string& studentId, co
     return std::nullopt;
 }
 
+std::optional<common::User> AccountStore::findUser(const std::string& studentId) const {
+    const std::string id = normalizeStudentId(studentId);
+    for (const auto& account : accounts_) {
+        if (account.user.studentId == id) {
+            return account.user;
+        }
+    }
+    return std::nullopt;
+}
+
 bool AccountStore::contains(const std::string& studentId) const {
     const std::string id = normalizeStudentId(studentId);
     return std::any_of(accounts_.begin(), accounts_.end(),
@@ -369,6 +379,12 @@ void AccountStore::addDefaults() {
     // 示範帳號：學號 B12902001、密碼 demo1234（寫在 README，Demo 時可以直接登入）
     const std::string salt = makeSalt();
     accounts_.push_back({{"B12902001", "示範同學", "資工系"}, salt, hashPassword("demo1234", salt)});
+}
+
+std::optional<common::User> findUser(const std::filesystem::path& path, const std::string& studentId) {
+    AccountStore store;
+    store.load(path);
+    return store.findUser(studentId);
 }
 
 const common::User* currentUser() { return loggedIn() ? &*loggedIn() : nullptr; }
