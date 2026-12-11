@@ -9,6 +9,7 @@
 #include "complaint/screen.h"
 #include "customer_orders/screen.h"
 #include "distance/screen.h"
+#include "filter/screen.h"
 #include "finance_report/screen.h"
 #include "menu/screen.h"
 #include "order_history/order_history.h"
@@ -38,6 +39,7 @@ int main() {
     complaint::registerComplaintFeature();  // 要在 menu 之後：客訴要選店家
     customer_orders::registerCustomerOrdersFeature();
     review::registerReviewFeature();  // 要在 menu 之後：看評論要選店家
+    filter::registerFilterFeature();  // 要在 menu、review 之後：篩選要看店家和評分
     ads::registerAdsFeature();
     store_account::registerStoreAccountFeature();
     finance_report::registerFinanceReportFeature();
