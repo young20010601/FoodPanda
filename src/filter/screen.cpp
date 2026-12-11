@@ -15,16 +15,8 @@ namespace {
 constexpr std::size_t SCREEN_WIDTH = 92;
 constexpr std::size_t OPTION_WIDTH = 28;  // 條件按鈕一格的寬度，一行放三個
 constexpr std::size_t NAME_WIDTH = 26;    // 店名那一欄
-
-// 選項清單裡的下一個（最後一個的下一個回到第一個）
-template <typename T>
-T nextOf(const std::vector<T>& list, const T& current) {
-    const auto it = std::find(list.begin(), list.end(), current);
-    if (it == list.end() || it + 1 == list.end()) {
-        return list.front();
-    }
-    return *(it + 1);
-}
+constexpr std::size_t CHOICE_WIDTH = 17;  // 展開清單裡一個選項的寬度，一行放五個
+constexpr std::size_t CHOICES_PER_ROW = 5;
 
 std::string categoryLabel(const std::string& category) {
     if (category.empty()) {
@@ -73,14 +65,109 @@ std::string sortLabel(SortOrder sort) {
     return "";
 }
 
-// 一個條件按鈕：「號碼 名稱：目前的選項」，補到 OPTION_WIDTH 寬
-std::string optionButton(ui::Hotkeys& keys, FilterState& state, const std::string& name, const std::string& value,
-                         const std::function<void(Options&)>& change) {
-    const std::string key = keys.add([&state, change](ui::Io&) {
-        change(state.options);
-        state.page = 0;
+std::string panelName(Panel panel) {
+    switch (panel) {
+        case Panel::None:
+            return "";
+        case Panel::Category:
+            return ui::t("種類", "Type");
+        case Panel::Price:
+            return ui::t("價格", "Price");
+        case Panel::Rating:
+            return ui::t("評分", "Rating");
+        case Panel::Area:
+            return ui::t("商圈", "Area");
+        case Panel::Partner:
+            return ui::t("合作店", "Partner");
+        case Panel::Sort:
+            return ui::t("排序", "Sort");
+    }
+    return "";
+}
+
+// 展開清單裡的一個選項：顯示文字、是不是目前選的、選了要怎麼改條件
+struct Choice {
+    std::string label;
+    bool current = false;
+    std::function<void(Options&)> apply;
+};
+
+// 某個條件的所有選項
+std::vector<Choice> choicesFor(Panel panel, const Options& o, const std::vector<std::string>& areas) {
+    std::vector<Choice> list;
+    switch (panel) {
+        case Panel::None:
+            break;
+        case Panel::Category: {
+            std::vector<std::string> all = {""};
+            all.insert(all.end(), menu::categories().begin(), menu::categories().end());
+            for (const std::string& c : all) {
+                list.push_back({categoryLabel(c), o.category == c, [c](Options& op) { op.category = c; }});
+            }
+            break;
+        }
+        case Panel::Price:
+            for (PriceRange p : {PriceRange::Any, PriceRange::UpTo50, PriceRange::From51To100, PriceRange::Over100}) {
+                list.push_back({priceLabel(p), o.price == p, [p](Options& op) { op.price = p; }});
+            }
+            break;
+        case Panel::Rating:
+            for (MinRating r : {MinRating::Any, MinRating::Three, MinRating::Four, MinRating::FourHalf}) {
+                list.push_back({ratingLabel(r), o.rating == r, [r](Options& op) { op.rating = r; }});
+            }
+            break;
+        case Panel::Area: {
+            list.push_back({ui::t("全部", "All"), o.area.empty(), [](Options& op) { op.area.clear(); }});
+            for (const std::string& a : areas) {
+                list.push_back({a, o.area == a, [a](Options& op) { op.area = a; }});
+            }
+            break;
+        }
+        case Panel::Partner:
+            list.push_back({ui::t("全部", "All"), !o.partnersOnly, [](Options& op) { op.partnersOnly = false; }});
+            list.push_back({ui::t("只看合作店", "Only"), o.partnersOnly, [](Options& op) { op.partnersOnly = true; }});
+            break;
+        case Panel::Sort:
+            for (SortOrder s : {SortOrder::Default, SortOrder::RatingHigh, SortOrder::PriceLow}) {
+                list.push_back({sortLabel(s), o.sort == s, [s](Options& op) { op.sort = s; }});
+            }
+            break;
+    }
+    return list;
+}
+
+// 一個條件按鈕：「號碼 名稱：目前的選項 ▾」，補到 OPTION_WIDTH 寬。
+// 按了展開這個條件的選項清單；已經展開的再按一次收起來
+std::string panelButton(ui::Hotkeys& keys, FilterState& state, Panel panel, const std::string& value) {
+    const std::string key = keys.add([&state, panel](ui::Io&) {
+        state.open = state.open == panel ? Panel::None : panel;
     });
-    return ui::padRight(key + " " + name + "：" + ui::paint(value, ui::color::BOLD), OPTION_WIDTH);
+    const std::string arrow = state.open == panel ? " ▴" : " ▾";
+    return ui::padRight(key + " " + panelName(panel) + "：" + ui::paint(value, ui::color::BOLD) + arrow, OPTION_WIDTH);
+}
+
+// 展開的選項清單：一行 CHOICES_PER_ROW 個，目前選的打勾；選了就套用、回到第 1 頁、收起清單
+ui::Block choicePanel(ui::Hotkeys& keys, FilterState& state, const std::vector<std::string>& areas) {
+    ui::Block lines;
+    std::string row;
+    std::size_t count = 0;
+    for (const Choice& c : choicesFor(state.open, state.options, areas)) {
+        const std::string key = keys.add([&state, apply = c.apply](ui::Io&) {
+            apply(state.options);
+            state.page = 0;
+            state.open = Panel::None;
+        });
+        const std::string label = c.current ? ui::paint("✓" + c.label, ui::color::GREEN) : c.label;
+        row += ui::padRight(key + " " + label, CHOICE_WIDTH);
+        if (++count % CHOICES_PER_ROW == 0) {
+            lines.push_back(row);
+            row.clear();
+        }
+    }
+    if (!row.empty()) {
+        lines.push_back(row);
+    }
+    return ui::box(lines, SCREEN_WIDTH, ui::color::KEY, ui::t(" 選擇", " Choose ") + panelName(state.open) + " ");
 }
 
 // 評分文字：「★4.3（12 則）」，沒有評論是「尚無評論」
@@ -109,41 +196,30 @@ std::string storeLine(const StoreInfo& s, const std::string& key) {
 
 ui::Block renderFilter(ui::Hotkeys& keys, FilterState& state, const std::vector<StoreInfo>& stores,
                        const std::vector<std::string>& areas, const StoreOpener& openStore) {
-    std::vector<std::string> categoryList = {""};
-    for (const std::string& c : menu::categories()) {
-        categoryList.push_back(c);
-    }
-    std::vector<std::string> areaList = {""};
-    areaList.insert(areaList.end(), areas.begin(), areas.end());
-    const std::vector<PriceRange> priceList = {PriceRange::Any, PriceRange::UpTo50, PriceRange::From51To100,
-                                               PriceRange::Over100};
-    const std::vector<MinRating> ratingList = {MinRating::Any, MinRating::Three, MinRating::Four, MinRating::FourHalf};
-    const std::vector<SortOrder> sortList = {SortOrder::Default, SortOrder::RatingHigh, SortOrder::PriceLow};
     const Options& o = state.options;
-
-    std::string row1 = optionButton(keys, state, ui::t("種類", "Type"), categoryLabel(o.category),
-                                    [categoryList](Options& op) { op.category = nextOf(categoryList, op.category); });
-    row1 += optionButton(keys, state, ui::t("價格", "Price"), priceLabel(o.price),
-                         [priceList](Options& op) { op.price = nextOf(priceList, op.price); });
-    row1 += optionButton(keys, state, ui::t("評分", "Rating"), ratingLabel(o.rating),
-                         [ratingList](Options& op) { op.rating = nextOf(ratingList, op.rating); });
-    std::string row2 = optionButton(keys, state, ui::t("商圈", "Area"), o.area.empty() ? ui::t("全部", "All") : o.area,
-                                    [areaList](Options& op) { op.area = nextOf(areaList, op.area); });
-    row2 += optionButton(keys, state, ui::t("合作店", "Partner"),
-                         o.partnersOnly ? ui::t("只看合作店", "Only") : ui::t("全部", "All"),
-                         [](Options& op) { op.partnersOnly = !op.partnersOnly; });
-    row2 += optionButton(keys, state, ui::t("排序", "Sort"), sortLabel(o.sort),
-                         [sortList](Options& op) { op.sort = nextOf(sortList, op.sort); });
+    // 號碼要照畫面順序登記，所以每個 keys.add 分開寫
+    std::string row1 = panelButton(keys, state, Panel::Category, categoryLabel(o.category));
+    row1 += panelButton(keys, state, Panel::Price, priceLabel(o.price));
+    row1 += panelButton(keys, state, Panel::Rating, ratingLabel(o.rating));
+    std::string row2 = panelButton(keys, state, Panel::Area, o.area.empty() ? ui::t("全部", "All") : o.area);
+    row2 += panelButton(keys, state, Panel::Partner, o.partnersOnly ? ui::t("只看合作店", "Only") : ui::t("全部", "All"));
+    row2 += panelButton(keys, state, Panel::Sort, sortLabel(o.sort));
     const std::string clear = keys.add([&state](ui::Io&) {
                                   state.options = Options{};
+                                  state.open = Panel::None;
                                   state.page = 0;
                               }) +
                               " " + ui::t("清除全部條件", "Clear all");
 
     ui::Block screen = ui::box({row1, row2, clear}, SCREEN_WIDTH, ui::color::LINE, ui::t(" 🎯 篩選條件 ", " 🎯 Filters "));
-    screen.push_back(ui::paint(ui::t("按條件的號碼換下一個選項；價格看店裡最便宜的餐點",
-                                     "Press a filter's number to change it; price is the cheapest dish"),
-                               ui::color::GRAY));
+    if (state.open != Panel::None) {
+        const ui::Block panel = choicePanel(keys, state, areas);
+        screen.insert(screen.end(), panel.begin(), panel.end());
+    } else {
+        screen.push_back(ui::paint(ui::t("按條件的號碼列出選項直接選；價格看店裡最便宜的餐點",
+                                         "Press a filter's number to list its options; price is the cheapest dish"),
+                                   ui::color::GRAY));
+    }
     screen.push_back("");
 
     const std::vector<StoreInfo> results = apply(stores, state.options);

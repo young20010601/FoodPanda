@@ -134,7 +134,7 @@ TEST(FilterTest, AreasAndCategoryNames) {
     EXPECT_EQ(filter::categoryEnglish("飲料"), "Drinks");
 }
 
-TEST(FilterScreenTest, ButtonsCycleOptionsAndResetPage) {
+TEST(FilterScreenTest, ButtonsListChoicesToPickDirectly) {
     ui::setLang(ui::Lang::Zh);
     filter::FilterState state;
     state.page = 3;
@@ -151,24 +151,37 @@ TEST(FilterScreenTest, ButtonsCycleOptionsAndResetPage) {
     EXPECT_NE(text.find("合作店 9 折"), std::string::npos);
     EXPECT_EQ(state.page, 0u);  // 超過頁數時拉回最後一頁
 
-    keys.press(io, 1);  // 種類：全部 → 便當
-    EXPECT_EQ(state.options.category, "便當");
-    keys.press(io, 4);  // 商圈：全部 → 公館
+    keys.press(io, 1);  // 展開「種類」
+    EXPECT_EQ(state.open, filter::Panel::Category);
+    ui::Hotkeys opened;
+    const std::string list = joined(filter::renderFilter(opened, state, infos, areas, NO_OPEN));
+    EXPECT_NE(list.find("選擇種類"), std::string::npos);
+    EXPECT_NE(list.find("火鍋"), std::string::npos);  // 所有種類都列出來
+    // 1～6 條件、7 清除，清單從 8 開始：8 全部、9 便當、10 麵食…
+    opened.press(io, 10);
+    EXPECT_EQ(state.options.category, "麵食");
+    EXPECT_EQ(state.open, filter::Panel::None);  // 選完自動收起
+
+    ui::Hotkeys again;
+    filter::renderFilter(again, state, infos, areas, NO_OPEN);
+    again.press(io, 4);  // 展開「商圈」
+    again.press(io, 4);  // 再按一次收起來
+    EXPECT_EQ(state.open, filter::Panel::None);
+
+    ui::Hotkeys area;
+    filter::renderFilter(area, state, infos, areas, NO_OPEN);
+    area.press(io, 4);
+    ui::Hotkeys areaList;
+    filter::renderFilter(areaList, state, infos, areas, NO_OPEN);
+    areaList.press(io, 9);  // 8 全部、9 公館
     EXPECT_EQ(state.options.area, "公館");
-    keys.press(io, 5);  // 只看合作店
-    EXPECT_TRUE(state.options.partnersOnly);
-    keys.press(io, 6);
-    keys.press(io, 6);
-    keys.press(io, 6);  // 排序轉一圈回到預設
-    EXPECT_EQ(state.options.sort, filter::SortOrder::Default);
 
     ui::Hotkeys empty;
     const std::string none = joined(filter::renderFilter(empty, state, infos, areas, NO_OPEN));
-    EXPECT_NE(none.find("沒有符合條件的店家"), std::string::npos);
-
+    EXPECT_EQ(none.find("沒有符合條件的店家"), std::string::npos);  // 5 號空店是公館的麵食
     empty.press(io, 7);  // 清除全部條件
     EXPECT_EQ(state.options.category, "");
-    EXPECT_FALSE(state.options.partnersOnly);
+    EXPECT_EQ(state.options.area, "");
 }
 
 TEST(FilterScreenTest, RunFilterStartsWithCategoryAndOpensStore) {
