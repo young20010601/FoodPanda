@@ -40,6 +40,8 @@ if (const common::User* user = account::currentUser()) {
 | `account.h` | `AccountStore::load(path)`、`save()` | 讀寫帳號資料檔 |
 | `account.h` | `AccountStore::registerUser(user, password)` | 註冊，回傳 `RegisterResult` |
 | `account.h` | `AccountStore::login(studentId, password)` | 學號密碼都對才回傳 `common::User` |
+| `account.h` | `AccountStore::findUser(studentId)` | 用學號查使用者資料（暱稱、系所），不用密碼；學號會先 `normalizeStudentId`，找不到回傳 `nullopt` |
+| `account.h` | `findUser(path, studentId)` | 自己讀一次帳號檔再用學號查（檔案不存在時跟 `load` 一樣會建立含示範帳號的預設檔）；例如後台訂單紀錄用它顯示顧客暱稱：`account::findUser(account::DEFAULT_PATH, 學號)` |
 | `account.h` | `normalizeStudentId`、`isValidStudentId`、`isValidNickname`、`isValidPassword` | 格式檢查 |
 | `account.h` | `colleges()` | 台大各學院與大學部學系（`Department` 有學號代碼 `code` 和簡稱 `name`） |
 | `account.h` | `departments()`、`isValidDepartment` | 所有學系名稱攤平成一份清單（共 55 個，系所排行榜請用同一份名稱） |
