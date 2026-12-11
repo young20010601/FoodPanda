@@ -20,7 +20,7 @@
 blacklist::registerBlacklistFeature();
 ```
 
-主畫面後台已有「奧客紀錄」入口。實際新增紀錄請先從「今日訂單／訂單紀錄」開啟訂單詳情，再選「查看／新增奧客紀錄」。
+主畫面後台已有「奧客紀錄」入口；入口只列出目前登入店家建立的紀錄，依發生時間由新到舊排列，可點選進入詳情後修改或刪除本店紀錄。實際新增紀錄請先從「今日訂單／訂單紀錄」開啟訂單詳情，再選「查看／新增奧客紀錄」。
 
 ## 對外 API
 
@@ -28,6 +28,7 @@ blacklist::registerBlacklistFeature();
 | --- | --- | --- |
 | `blacklist.h` | `BlacklistStore::load/save` | 讀寫奧客紀錄資料 |
 | `blacklist.h` | `aliasesOf/recordsOf/recordCount` | 查詢顧客的奧客名與行為 |
+| `blacklist.h` | `recordsOfStore` | 查詢指定店家建立的奧客行為紀錄 |
 | `blacklist.h` | `addAlias/addRecord/updateRecord/removeRecord` | 新增及維護奧客資料 |
 | `blacklist.h` | `maskedNickname` | 回傳店家可見的暱稱遮罩 |
 | `screen.h` | `registerBlacklistFeature` | 接上後台奧客紀錄入口 |
