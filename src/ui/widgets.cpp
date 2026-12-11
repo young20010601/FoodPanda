@@ -430,7 +430,8 @@ std::string breadcrumbText(const std::vector<PageTitle>& path, std::size_t width
     return ellipsis + text.substr(start);
 }
 
-void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title) {
+void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title,
+               const TextHandler& onText) {
     const PageScope page(title);
     std::string error;
     bool newScreen = true;  // 剛進來算換到新畫面；之後只有動作換過畫面（清過畫面）才算
@@ -443,16 +444,33 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageT
             error.clear();
         }
 
-        const auto line = readLine(io, t("輸入號碼後按 Enter > ", "Enter a number > "));
+        const auto line = readLine(io, onText ? t("輸入關鍵字或號碼後按 Enter > ", "Enter a keyword or number > ")
+                                              : t("輸入號碼後按 Enter > ", "Enter a number > "));
         if (!line) {
             return;
         }
-        const auto letter = line->find_first_not_of(" \t");
-        if (letter != std::string::npos && (line->at(letter) == 'L' || line->at(letter) == 'l')) {
-            setLang(lang() == Lang::Zh ? Lang::En : Lang::Zh);
-            continue;
-        }
         const auto choice = common::parseInt(*line);
+        if (onText) {
+            // 可以輸入文字的畫面：只有剛好一個 L 才切換語言，「Lemon」這種要交給 onText
+            const auto first = line->find_first_not_of(" \t");
+            const std::string text = first == std::string::npos
+                                         ? ""
+                                         : line->substr(first, line->find_last_not_of(" \t") - first + 1);
+            if (text == "L" || text == "l") {
+                setLang(lang() == Lang::Zh ? Lang::En : Lang::Zh);
+                continue;
+            }
+            if (!choice) {
+                onText(io, text);
+                continue;
+            }
+        } else {
+            const auto letter = line->find_first_not_of(" \t");
+            if (letter != std::string::npos && (line->at(letter) == 'L' || line->at(letter) == 'l')) {
+                setLang(lang() == Lang::Zh ? Lang::En : Lang::Zh);
+                continue;
+            }
+        }
         if (choice && *choice == 0) {
             return;
         }

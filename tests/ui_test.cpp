@@ -140,6 +140,36 @@ TEST(RunScreenTest, LetterLTogglesLanguage) {
     ui::setLang(ui::Lang::Zh);
 }
 
+// 有 onText 的畫面（例如搜尋）：文字去掉前後空白交給 onText，數字照樣是按鈕，只有剛好一個 L 切換語言
+TEST(RunScreenTest, OnTextReceivesTextAndNumbersStayButtons) {
+    ui::setLang(ui::Lang::Zh);
+    std::istringstream in("  Lemon \n\n1\nl\n85度C\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    std::vector<std::string> texts;
+    int pressed = 0;
+    ui::runScreen(
+        io, [&](ui::Hotkeys& keys) { return ui::Block{keys.add([&](ui::Io&) { ++pressed; }) + " 一"}; }, {},
+        [&](ui::Io&, const std::string& text) { texts.push_back(text); });
+    EXPECT_EQ(texts, (std::vector<std::string>{"Lemon", "", "85度C"}));
+    EXPECT_EQ(pressed, 1);
+    EXPECT_EQ(ui::lang(), ui::Lang::En);  // 只有那行「l」切換語言
+    EXPECT_NE(out.str().find("輸入關鍵字或號碼後按 Enter"), std::string::npos);
+    EXPECT_EQ(out.str().find("沒有這個號碼"), std::string::npos);
+    ui::setLang(ui::Lang::Zh);
+}
+
+TEST(RunScreenTest, WithoutOnTextKeepsNumberPromptAndLetterL) {
+    ui::setLang(ui::Lang::Zh);
+    std::istringstream in("Lemon\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runScreen(io, [](ui::Hotkeys&) { return ui::Block{}; });
+    EXPECT_EQ(ui::lang(), ui::Lang::En);  // 沒有 onText：開頭是 L 就切換語言，跟以前一樣
+    EXPECT_NE(out.str().find("輸入號碼後按 Enter"), std::string::npos);
+    ui::setLang(ui::Lang::Zh);
+}
+
 TEST(FeatureTest, UnregisteredShowsComingSoonWithItem) {
     ui::setLang(ui::Lang::Zh);  // 下面檢查中文字，不依賴其他測試留下的語言
     std::istringstream in("\n");
