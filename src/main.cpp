@@ -18,6 +18,7 @@
 #include "review/screen.h"
 #include "ranking/ranking.h"
 #include "schedule/screen.h"
+#include "search/screen.h"
 #include "store_account/screen.h"
 
 int main() {
@@ -26,6 +27,7 @@ int main() {
     payment::registerPaymentFeature();
     menu::registerMenuFeature();
     partners::registerPartnersFeature();
+    search::registerSearchFeature();
     distance::registerDistanceFeature();
     cart::registerCartFeatures();
     blacklist::registerBlacklistFeature();
