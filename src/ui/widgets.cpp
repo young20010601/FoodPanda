@@ -355,6 +355,7 @@ void sleepFor(std::chrono::microseconds duration) {
 namespace {
 
 constexpr std::size_t BREADCRUMB_WIDTH = 92;  // 跟前台、後台畫面同寬
+constexpr std::size_t COUNTDOWN_GAP = 2;      // 路徑和外送倒數之間至少空幾格
 
 std::vector<PageTitle> pathStack;
 // 路徑裡前幾層已經有畫面顯示過導覽列；比它多出來的是 openFeature 剛加進來、還沒顯示的標題
@@ -381,11 +382,23 @@ public:
     PageScope(const PageScope&) = delete;
     PageScope& operator=(const PageScope&) = delete;
 
-    // 有導覽列時在畫面最上面加一個空行和灰色導覽列（空行讓每一頁的開頭跟上一頁分開）；沒有時原樣回傳
-    Block withBar(Block screen) const {
-        if (showsBar_) {
-            screen.insert(screen.begin(), {"", paint(breadcrumbText(pathStack, BREADCRUMB_WIDTH), color::GRAY)});
+    // 有導覽列時在畫面最上面加一個空行和灰色導覽列（空行讓每一頁的開頭跟上一頁分開）；沒有時原樣回傳。
+    // countdown（外送倒數）不是空的時放在那一行最右邊，路徑寬度不夠就先截斷路徑，倒數一定完整；
+    // 沒有導覽列的畫面也加一個空行和只有倒數的一行，前台每一頁都看得到
+    Block withBar(Block screen, const std::string& countdown) const {
+        if (!showsBar_ && countdown.empty()) {
+            return screen;
         }
+        std::string line;
+        if (countdown.empty()) {
+            line = paint(breadcrumbText(pathStack, BREADCRUMB_WIDTH), color::GRAY);
+        } else {
+            const std::size_t right = displayWidth(countdown);
+            const std::string path =
+                showsBar_ ? paint(breadcrumbText(pathStack, BREADCRUMB_WIDTH - right - COUNTDOWN_GAP), color::GRAY) : "";
+            line = padRight(path, BREADCRUMB_WIDTH - right) + countdown;
+        }
+        screen.insert(screen.begin(), {"", line});
         return screen;
     }
 
@@ -430,6 +443,69 @@ std::string breadcrumbText(const std::vector<PageTitle>& path, std::size_t width
     return ellipsis + text.substr(start);
 }
 
+namespace {
+
+DeliveryProvider deliveryProvider;
+Clock clockNow;
+bool countdownVisible = false;
+std::optional<int> deliveredShownId;  // 已經顯示過「已送達」的訂單，不再顯示
+DeliveryView lastDelivery;
+
+// 問 provider、用現在時間算出這次重畫的外送狀態；送達的訂單只有第一次會得到 Delivered
+DeliveryView refreshDelivery() {
+    lastDelivery = {};
+    if (!countdownVisible || !deliveryProvider) {
+        return lastDelivery;
+    }
+    const std::optional<DeliveryStatus> status = deliveryProvider();
+    if (!status) {
+        return lastDelivery;
+    }
+    const auto now = clockNow ? clockNow() : std::chrono::system_clock::now();
+    if (now < status->arrival) {
+        // 剩 12 分 30 秒顯示「約 13 分鐘」，剩不到 1 分鐘也顯示 1 分鐘
+        lastDelivery = {DeliveryPhase::OnTheWay,
+                        static_cast<int>(std::chrono::ceil<std::chrono::minutes>(status->arrival - now).count())};
+    } else if (deliveredShownId != status->orderId) {
+        deliveredShownId = status->orderId;
+        lastDelivery = {DeliveryPhase::Delivered, 0};
+    }
+    return lastDelivery;
+}
+
+std::string countdownText(const DeliveryView& view) {
+    switch (view.phase) {
+        case DeliveryPhase::OnTheWay:
+            return paint(t("🛵 外送中・約 ", "🛵 On the way · ~") + std::to_string(view.minutes) +
+                             t(" 分鐘送達", " min"),
+                         color::GREEN);
+        case DeliveryPhase::Delivered:
+            return paint(t("🛵 已送達", "🛵 Delivered"), color::GREEN);
+        case DeliveryPhase::None:
+            break;
+    }
+    return "";
+}
+
+}  // namespace
+
+void setDeliveryProvider(DeliveryProvider provider) {
+    deliveryProvider = std::move(provider);
+    deliveredShownId.reset();
+    lastDelivery = {};
+}
+
+bool hasDeliveryProvider() { return static_cast<bool>(deliveryProvider); }
+
+void setClock(Clock clock) { clockNow = std::move(clock); }
+
+void setDeliveryCountdownVisible(bool visible) {
+    countdownVisible = visible;
+    lastDelivery = {};
+}
+
+DeliveryView currentDelivery() { return lastDelivery; }
+
 void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title,
                const TextHandler& onText) {
     const PageScope page(title);
@@ -437,7 +513,9 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageT
     bool newScreen = true;  // 剛進來算換到新畫面；之後只有動作換過畫面（清過畫面）才算
     while (true) {
         Hotkeys keys;
-        drawScreen(io, page.withBar(render(keys)), newScreen && animationsOn);
+        // 每次重畫算一次外送倒數；同一次的按下回饋重畫沿用同一個結果，「已送達」不會閃掉
+        const std::string countdown = countdownText(refreshDelivery());
+        drawScreen(io, page.withBar(render(keys), countdown), newScreen && animationsOn);
         newScreen = false;
         if (!error.empty()) {
             io.out << paint(error, color::RED) << '\n';
@@ -483,7 +561,7 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageT
         if (animationsOn) {
             Hotkeys pressedKeys;
             pressedKeys.setPressed(*choice);
-            drawScreen(io, page.withBar(render(pressedKeys)));
+            drawScreen(io, page.withBar(render(pressedKeys), countdown));
             io.out << std::flush;
             if (currentPressDelay.count() > 0) {
                 sleepFor(currentPressDelay);

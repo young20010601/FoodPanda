@@ -259,12 +259,17 @@ Block bottomBar(Hotkeys& keys) {
     const HomeData& d = home();
     // 底列是一個框裡放三個號碼：外送進度一段、購物車＋結帳一段，按下時只把那一段變淡橘底
     const bool deliveryPressed = keys.isPressed(keys.nextNumber());
-    const std::string delivery =
-        keys.add(opener(Feature::DeliveryMap)) + " 🛵 " +
-        (d.deliveryMinutes > 0
-             ? paint(t("外送中・約 ", "On the way · ") + std::to_string(d.deliveryMinutes) + t(" 分鐘抵達", " min"),
-                     color::GREEN)
-             : paint(t("目前沒有外送中的訂單", "No active delivery"), color::GRAY));
+    // 有註冊外送倒數時，跟導覽列用同一份資料（這次重畫算出的 currentDelivery）；沒註冊時沿用 HomeData 的示範資料
+    const DeliveryView view = currentDelivery();
+    const int minutes = hasDeliveryProvider() ? (view.phase == DeliveryPhase::OnTheWay ? view.minutes : 0)
+                                              : d.deliveryMinutes;
+    const std::string status =
+        minutes > 0
+            ? paint(t("外送中・約 ", "On the way · ~") + std::to_string(minutes) + t(" 分鐘送達", " min"), color::GREEN)
+        : hasDeliveryProvider() && view.phase == DeliveryPhase::Delivered
+            ? paint(t("已送達", "Delivered"), color::GREEN)
+            : paint(t("目前沒有外送中的訂單", "No active delivery"), color::GRAY);
+    const std::string delivery = keys.add(opener(Feature::DeliveryMap)) + " 🛵 " + status;
     const int cartNumber = keys.nextNumber();
     std::string cart = keys.add(opener(Feature::Cart)) + " 🛒 " + std::to_string(d.cartCount) +
                        t(" 件 ", " items ") + paint(money(d.cartTotal), color::BOLD) + "   ";
@@ -391,6 +396,11 @@ Block renderBackend(Hotkeys& keys) {
 }
 
 void runFrontend(Io& io) {
+    // 外送倒數只在前台顯示：進前台時開啟，離開時（任何 return）關掉，後台和入口畫面不受影響
+    struct CountdownScope {
+        CountdownScope() { setDeliveryCountdownVisible(true); }
+        ~CountdownScope() { setDeliveryCountdownVisible(false); }
+    } countdown;
     runWithFrontendAccess(io, [](Io& frontendIo) { runScreen(frontendIo, renderFrontend, {"首頁", "Home"}); });
 }
 
