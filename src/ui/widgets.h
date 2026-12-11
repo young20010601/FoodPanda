@@ -133,8 +133,13 @@ std::string breadcrumbText(const std::vector<PageTitle>& path, std::size_t width
 // 輸入有效號碼時，先用 setPressed 重畫一次「按下」的樣子，停 pressDelay() 再執行動作。
 // title（選填）：這頁的標題，會加進頁面路徑，畫面最上方先空一行，再顯示灰色導覽列「首頁 › 菜單 › 店名」。
 // 沒傳 title 的畫面不顯示導覽列，維持原樣；只有 openFeature 進入功能後的第一個 runScreen
-// 會用 openFeature 自動加的標題（功能名稱、選中的項目）顯示導覽列
-void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title = {});
+// 會用 openFeature 自動加的標題（功能名稱、選中的項目）顯示導覽列。
+// onText（選填）：讓畫面也能輸入文字（例如搜尋）。有傳時，純數字照舊是按鈕號碼（0 返回），
+// 去掉前後空白後剛好是 L／l 才切換語言，其他輸入（包含空白輸入）去掉前後空白後交給 onText，
+// 輸入提示改成「輸入關鍵字或號碼後按 Enter >」；沒傳時行為完全不變
+using TextHandler = std::function<void(Io&, const std::string&)>;
+void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title = {},
+               const TextHandler& onText = {});
 // 按下回饋停留的時間，預設 150 毫秒；測試設成 0
 void setPressDelay(std::chrono::milliseconds delay);
 std::chrono::milliseconds pressDelay();

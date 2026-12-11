@@ -53,6 +53,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `widgets.h` | `box(lines, width, color, title)` | 圓角框 |
 | `widgets.h` | `beside(blocks, gap)` | 多個區塊左右並排 |
 | `widgets.h` | `runScreen(io, render, title)`、`Hotkeys::add(action)` | 自己做一個「橘色號碼按鈕」畫面；`title`（選填，`{"中文", "English"}`）會顯示在最上方的導覽列 |
+| `widgets.h` | `runScreen(io, render, title, onText)` | 畫面也能輸入文字（例如搜尋）：純數字照舊是按鈕、0 返回，剛好一個 `L` 切換語言，其他輸入（含空白輸入）去掉前後空白後交給 `onText(io, 文字)`，提示改成「輸入關鍵字或號碼後按 Enter >」；不傳就跟以前完全一樣 |
 | `widgets.h` | `PageTitle`、`pagePath()`、`breadcrumbText(path, width)` | 麵包屑導覽列：頁面標題、目前所在的頁面路徑、排成導覽列文字（見下方「麵包屑導覽列」） |
 | `widgets.h` | `pushPageTitle(title)`、`popPageTitle()` | 手動加入／移除路徑（`runScreen`、`openFeature` 會自己做，一般不用呼叫） |
 | `widgets.h` | `card(keys, action, content, width, borderColor, title)` | 一張卡片一個號碼：登記動作並畫框，按下時整張變淡橘底（見下方「按鈕按下回饋」） |
