@@ -98,8 +98,23 @@ TEST(FilterTest, PriceRanges) {
     EXPECT_EQ(ids(filter::apply(sampleInfos(), o)), (std::vector<int>{2}));
     o.price = filter::PriceRange::From51To100;
     EXPECT_EQ(ids(filter::apply(sampleInfos(), o)), (std::vector<int>{1, 3}));
-    o.price = filter::PriceRange::Over100;
+    o.price = filter::PriceRange::From101To200;
     EXPECT_EQ(ids(filter::apply(sampleInfos(), o)), (std::vector<int>{4}));  // 沒有餐點的店不算
+
+    // 邊界：200、201、300、301
+    const std::vector<common::Store> pricey = {
+        {11, "A", "火鍋", "公館", {{1101, "鍋", 200, -1}}},
+        {12, "B", "火鍋", "公館", {{1201, "鍋", 201, -1}}},
+        {13, "C", "火鍋", "公館", {{1301, "鍋", 300, -1}}},
+        {14, "D", "火鍋", "公館", {{1401, "鍋", 301, -1}}},
+    };
+    const auto infos = filter::describe(pricey, {}, {});
+    o.price = filter::PriceRange::From101To200;
+    EXPECT_EQ(ids(filter::apply(infos, o)), (std::vector<int>{11}));
+    o.price = filter::PriceRange::From201To300;
+    EXPECT_EQ(ids(filter::apply(infos, o)), (std::vector<int>{12, 13}));
+    o.price = filter::PriceRange::Over300;
+    EXPECT_EQ(ids(filter::apply(infos, o)), (std::vector<int>{14}));
 }
 
 TEST(FilterTest, MinRatingExcludesStoresWithoutReviews) {
