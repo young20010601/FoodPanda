@@ -24,6 +24,7 @@
 #include "ranking/ranking.h"
 #include "customer_orders/customer_orders.h"
 #include "customer_orders/screen.h"
+#include "partners/partners.h"
 #include "schedule/schedule.h"
 #include "ui/features.h"
 
@@ -471,8 +472,31 @@ std::vector<DeliveryCharge> deliveryCharges(const std::vector<CartLine>& items) 
     return charges;
 }
 
-std::vector<Promotion> availablePromotions() {
-    return {FreeShippingPromotion{"滿 $179 免運"}};
+std::string studentPartnerPromotionName() {
+    return ui::t("台大學生合作店 9 折（示範）",
+                 "NTU student partner-store 10% off (demo)");
+}
+
+std::vector<Promotion> availablePromotions(const std::vector<CartLine>& items) {
+    std::vector<Promotion> promotions = {FreeShippingPromotion{"滿 $179 免運"}};
+    if (account::currentUser() == nullptr) {
+        return promotions;
+    }
+
+    std::set<int> eligibleStoreIds;
+    for (const CartLine& line : items) {
+        if (line.abandonedMealId == 0 && partners::isPartnerStore(line.storeId)) {
+            eligibleStoreIds.insert(line.storeId);
+        }
+    }
+    if (!eligibleStoreIds.empty()) {
+        promotions.emplace_back(StoreSetPercentPromotion{
+            studentPartnerPromotionName(),
+            std::vector<int>(eligibleStoreIds.begin(), eligibleStoreIds.end()),
+            10,
+        });
+    }
+    return promotions;
 }
 
 std::string pricingErrorMessage(PricingError error) {
@@ -566,7 +590,7 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
 
     const PricingResult pricing =
         findBestPrice(customerCart.cart.items(), deliveryCharges(customerCart.cart.items()),
-                      availablePromotions());
+                      availablePromotions(customerCart.cart.items()));
     if (!pricing.quote) {
         notice = pricingErrorMessage(pricing.error);
         return;
@@ -606,12 +630,25 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
     order.totalPaid = *amount;
     std::vector<int> storeIds;
     std::vector<int> itemSubtotals;
-    for (const StoreQuote& quote : pricing.quote->stores) {
+    std::vector<std::size_t> discountStoreIndexes;
+    for (std::size_t i = 0; i < pricing.quote->stores.size(); ++i) {
+        const StoreQuote& quote = pricing.quote->stores[i];
+        if (!pricing.quote->itemDiscountStoreIds.empty() &&
+            std::find(pricing.quote->itemDiscountStoreIds.begin(),
+                      pricing.quote->itemDiscountStoreIds.end(), quote.storeId) ==
+                pricing.quote->itemDiscountStoreIds.end()) {
+            continue;
+        }
         storeIds.push_back(quote.storeId);
         itemSubtotals.push_back(quote.itemSubtotal);
+        discountStoreIndexes.push_back(i);
     }
-    const std::vector<int> storeItemDiscounts =
+    const std::vector<int> allocatedDiscounts =
         allocateProportionally(pricing.quote->itemDiscount, itemSubtotals, storeIds);
+    std::vector<int> storeItemDiscounts(pricing.quote->stores.size(), 0);
+    for (std::size_t i = 0; i < allocatedDiscounts.size(); ++i) {
+        storeItemDiscounts[discountStoreIndexes[i]] = allocatedDiscounts[i];
+    }
     std::vector<int> storeTipWeights;
     for (std::size_t i = 0; i < pricing.quote->stores.size(); ++i) {
         const StoreQuote& quote = pricing.quote->stores[i];
@@ -759,7 +796,7 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
         content.push_back("");
         const auto result =
             findBestPrice(customerCart.cart.items(), deliveryCharges(customerCart.cart.items()),
-                          availablePromotions());
+                          availablePromotions(customerCart.cart.items()));
         if (result.quote) {
             content.push_back(ui::t("餐點小計：", "Items: ") + money(result.quote->itemSubtotal));
         } else {
@@ -836,7 +873,12 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
     }
 
     const auto charges = deliveryCharges(customerCart.cart.items());
-    const auto result = findBestPrice(customerCart.cart.items(), charges, availablePromotions());
+    const auto promotions = availablePromotions(customerCart.cart.items());
+    const bool studentPromotionAvailable =
+        std::any_of(promotions.begin(), promotions.end(), [](const Promotion& promotion) {
+            return std::holds_alternative<StoreSetPercentPromotion>(promotion);
+        });
+    const auto result = findBestPrice(customerCart.cart.items(), charges, promotions);
     if (!result.quote) {
         content.push_back(ui::paint(pricingErrorMessage(result.error), ui::color::RED));
         return ui::box(content, 72, ui::color::LINE, ui::t("結帳明細", "Checkout"));
@@ -858,6 +900,21 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
     content.push_back(ui::t("套用優惠：", "Promotion: ") +
                       (quote.promotionName.empty() ? ui::t("無", "None") : quote.promotionName));
     content.push_back(ui::t("折抵金額：", "Discount: ") + money(quote.totalDiscount));
+    if (studentPromotionAvailable &&
+        quote.promotionName != studentPartnerPromotionName()) {
+        if (quote.promotionName.empty()) {
+            content.push_back(ui::paint(
+                ui::t("符合資格，但本次學生折扣計算後沒有折抵金額。",
+                      "You qualify, but the student discount rounded to zero this time."),
+                ui::color::GRAY));
+        } else {
+            content.push_back(ui::paint(
+                ui::t("符合學生折扣資格；本次採用「", "Eligible for the student discount; applied \"") +
+                    quote.promotionName +
+                    ui::t("」，優惠不疊加。", "\" instead; offers do not stack."),
+                ui::color::GRAY));
+        }
+    }
     content.push_back(ui::paint(ui::t("折後應付：", "Amount due: ") + money(quote.amountDue),
                                 ui::color::BOLD));
     content.push_back(ui::t("小費：", "Tip: ") +

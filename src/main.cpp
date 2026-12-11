@@ -13,6 +13,7 @@
 #include "menu/screen.h"
 #include "order_history/order_history.h"
 #include "payment/screen.h"
+#include "partners/screen.h"
 #include "pickup/screen.h"
 #include "review/screen.h"
 #include "ranking/ranking.h"
@@ -24,6 +25,7 @@ int main() {
     account::registerAccountFeature();
     payment::registerPaymentFeature();
     menu::registerMenuFeature();
+    partners::registerPartnersFeature();
     distance::registerDistanceFeature();
     cart::registerCartFeatures();
     blacklist::registerBlacklistFeature();

@@ -32,6 +32,12 @@ struct StorePercentPromotion {
     int percentOff = 0;
 };
 
+struct StoreSetPercentPromotion {
+    std::string name;
+    std::vector<int> storeIds;
+    int percentOff = 0;
+};
+
 struct ItemPercentPromotion {
     std::string name;
     int itemId = 0;
@@ -55,8 +61,8 @@ struct FreeShippingPromotion {
 };
 
 using Promotion =
-    std::variant<StorePercentPromotion, ItemPercentPromotion, OrderPercentPromotion, BuyXGetYPromotion,
-                 FreeShippingPromotion>;
+    std::variant<StorePercentPromotion, StoreSetPercentPromotion, ItemPercentPromotion,
+                 OrderPercentPromotion, BuyXGetYPromotion, FreeShippingPromotion>;
 
 struct StoreQuote {
     int storeId = 0;
@@ -72,6 +78,7 @@ struct CheckoutQuote {
     int originalTotal = 0;
     std::string promotionName;
     int itemDiscount = 0;
+    std::vector<int> itemDiscountStoreIds;
     int deliveryDiscount = 0;
     int totalDiscount = 0;
     int amountDue = 0;
