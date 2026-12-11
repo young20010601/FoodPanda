@@ -66,7 +66,7 @@ void showOrderDetails(ui::Io& io, const OrderRecord& order) {
             }
         }
         const ui::Block lines = {
-            ui::t("顧客：", "Customer: ") + blacklist::maskedNickname(order.nickname),
+            ui::t("顧客：", "Customer: ") + order.nickname,
             ui::t("奧客名：", "Blacklist names: ") + aliasSummary,
             ui::t("奧客紀錄：", "Blacklist records: ") +
                 std::to_string(records.size()) + ui::t(" 筆", " records"),
@@ -113,7 +113,7 @@ void showHistory(ui::Io& io, const std::vector<OrderRecord>& orders) {
             rows.push_back({
                 keys.add([order](ui::Io& actionIo) { showOrderDetails(actionIo, order); }) + " 詳情",
                 order.id,
-                blacklist::maskedNickname(order.nickname),
+                order.nickname,
                 std::to_string(blacklist::store().recordCount(order.studentId)),
                 order.orderedAt,
                 money(order.totalPrice),
@@ -203,7 +203,9 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
         OrderRecord order;
         order.id = "#" + std::to_string(currentStoreOrderId);
         order.studentId = studentId;
-        order.nickname = "顧客";
+        const std::optional<common::User> customer =
+            account::findUser(account::DEFAULT_PATH, studentId);
+        order.nickname = customer ? customer->nickname : "顧客";
         order.courier = "未指派";
         order.items = currentItemSummary;
         order.orderedAt = orderedAt;

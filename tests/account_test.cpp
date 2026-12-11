@@ -167,6 +167,18 @@ TEST_F(AccountFileTest, FileDoesNotContainPlainPassword) {
     EXPECT_NE(content.find("B11901099|小明|電機系|"), std::string::npos);
 }
 
+TEST_F(AccountFileTest, FindUserReturnsRegisteredNickname) {
+    {
+        account::AccountStore store;
+        store.load(path_);
+        ASSERT_EQ(store.registerUser(NEW_USER, "secret1"), account::RegisterResult::Ok);
+    }
+
+    const std::optional<common::User> user = account::findUser(path_, "b11901099");
+    ASSERT_TRUE(user.has_value());
+    EXPECT_EQ(user->nickname, "小明");
+}
+
 TEST_F(AccountFileTest, RegisterThenReloadAndLogin) {
     {
         account::AccountStore store;

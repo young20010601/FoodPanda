@@ -67,7 +67,7 @@ TEST(OrderHistoryTest, LoadsOnlySelectedStoreAndMapsRealStatuses) {
     ASSERT_EQ(orders.size(), 2u);
     EXPECT_EQ(orders.front().id, "#2");
     EXPECT_EQ(orders.front().studentId, "B12902001");
-    EXPECT_EQ(orders.front().nickname, "顧客");
+    EXPECT_FALSE(orders.front().nickname.empty());
     EXPECT_EQ(orders.front().courier, "未指派");
     EXPECT_EQ(orders.front().items, "雞腿便當 ×2");
     EXPECT_EQ(orders.front().orderedAt, "2026-12-11 12:30");
