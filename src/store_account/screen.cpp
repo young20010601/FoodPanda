@@ -61,28 +61,51 @@ std::optional<int> readChoice(ui::Io& io, const std::string& prompt, int min, in
     }
 }
 
-bool doLogin(ui::Io& io, StoreAccountStore& store, std::string& notice) {
-    const auto username = readText(io, ui::t("帳號（輸入 0 返回）：", "Username (0 to go back): "));
-    if (!username) {
-        return false;
+bool doLogin(ui::Io& io, StoreAccountStore& store) {
+    while (true) {
+        const auto username = readText(io, ui::t("帳號（輸入 0 返回）：", "Username (0 to go back): "));
+        if (!username) {
+            return false;
+        }
+        if (!isValidUsername(*username)) {
+            io.out << ui::paint(resultMessage(Result::InvalidUsername), ui::color::RED) << '\n';
+            continue;
+        }
+        if (!store.hasUsername(*username)) {
+            io.out << ui::paint(ui::t("查無此帳號，請重新輸入。", "Username not found. Please try again."),
+                                ui::color::RED)
+                   << '\n';
+            continue;
+        }
+
+        io.out << ui::paint(ui::t("密碼輸入會顯示在終端機。", "Password input is visible in the terminal."),
+                            ui::color::YELLOW)
+               << '\n';
+        while (true) {
+            io.out << ui::t("密碼（輸入 0 重輸帳號）：", "Password (0 to re-enter username): ");
+            const auto password = common::readLine(io.in);
+            if (!password) {
+                return false;
+            }
+            if (*password == "0") {
+                break;
+            }
+            const auto storeId = store.login(*username, *password);
+            if (!storeId) {
+                const std::string error =
+                    account::isValidPassword(*password)
+                        ? ui::t("密碼錯誤，請重新輸入。", "Incorrect password. Please try again.")
+                        : resultMessage(Result::InvalidPassword);
+                io.out << ui::paint(error, ui::color::RED) << '\n';
+                continue;
+            }
+            loggedInStoreId() = *storeId;
+            if (const common::Store* current = currentStore()) {
+                ui::setBackendStoreName(current->name);
+            }
+            return true;
+        }
     }
-    io.out << ui::paint(ui::t("密碼輸入會顯示在終端機。", "Password input is visible in the terminal."),
-                        ui::color::YELLOW)
-           << '\n';
-    const auto password = readText(io, ui::t("密碼（輸入 0 返回）：", "Password (0 to go back): "));
-    if (!password) {
-        return false;
-    }
-    const auto storeId = store.login(*username, *password);
-    if (!storeId) {
-        notice = ui::t("帳號或密碼錯誤。", "Incorrect username or password.");
-        return false;
-    }
-    loggedInStoreId() = *storeId;
-    if (const common::Store* current = currentStore()) {
-        ui::setBackendStoreName(current->name);
-    }
-    return true;
 }
 
 bool doCreateAccount(ui::Io& io, StoreAccountStore& store, std::string& notice) {
@@ -184,7 +207,7 @@ bool runStoreAccountScreen(ui::Io& io, StoreAccountStore& store, const std::stri
         }
         notice.clear();
         if (*choice == 1) {
-            if (doLogin(io, store, notice)) {
+            if (doLogin(io, store)) {
                 return true;
             }
         } else if (doCreateAccount(io, store, notice)) {
