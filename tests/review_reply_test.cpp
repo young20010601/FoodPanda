@@ -115,6 +115,17 @@ TEST_F(ReviewReplyTest, InvalidReplyAsksAgain) {
     EXPECT_EQ(errors, 3u);
 }
 
+TEST_F(ReviewReplyTest, SaveFailureShowsRedAndKeepsReply) {
+    const int id = addReview(SHOP, 1);
+    // 資料檔換成同名資料夾，存檔一定失敗
+    std::filesystem::remove(path_);
+    std::filesystem::create_directory(path_);
+    const std::string out = run("1\n謝謝\n0\n");
+    EXPECT_EQ(reply(id), "");
+    EXPECT_NE(out.find(ui::paint("回覆存檔失敗，請稍後再試。", ui::color::RED)), std::string::npos);
+    EXPECT_EQ(out.find("顧客在前台馬上看得到"), std::string::npos);
+}
+
 TEST_F(ReviewReplyTest, CancelKeepsReply) {
     const int id = addReview(SHOP, 1);
     const std::string out = run("1\n0\n0\n");

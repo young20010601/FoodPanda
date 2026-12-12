@@ -56,11 +56,17 @@ std::string summaryText(const review::ReviewStore& store, int storeId) {
            ui::t(" 則待回覆", " to reply");
 }
 
+// 列表最上面的結果訊息；失敗用紅色，才不會被誤認成已經回覆
+struct Notice {
+    std::string text;
+    const char* color = ui::color::GREEN;
+};
+
 // 顯示這則評論，讀回覆直到合法或取消；回傳要顯示在列表上的訊息
-std::string doReply(ui::Io& io, review::ReviewStore& store, int reviewId) {
+Notice doReply(ui::Io& io, review::ReviewStore& store, int reviewId) {
     const review::Review* r = store.find(reviewId);
     if (r == nullptr) {
-        return ui::t("找不到這則評論。", "Review not found.");
+        return {ui::t("找不到這則評論。", "Review not found."), ui::color::RED};
     }
     ui::Block content;
     addReview(content, *r, "");
@@ -74,7 +80,7 @@ std::string doReply(ui::Io& io, review::ReviewStore& store, int reviewId) {
     while (true) {
         const auto text = ui::readLine(io, ui::t("回覆 > ", "Reply > "));
         if (!text || *text == "0") {
-            return ui::t("已取消回覆。", "Reply cancelled.");
+            return {ui::t("已取消回覆。", "Reply cancelled.")};
         }
         if (!review::isValidText(*text, false)) {
             io.out << ui::paint(ui::t("回覆不可空白、不可含 | 或控制字元，且最多 300 位元組，請重新輸入。",
@@ -84,21 +90,21 @@ std::string doReply(ui::Io& io, review::ReviewStore& store, int reviewId) {
             continue;
         }
         if (!store.reply(reviewId, *text)) {
-            return ui::t("回覆存檔失敗，請稍後再試。", "Could not save the reply. Please try again.");
+            return {ui::t("回覆存檔失敗，請稍後再試。", "Could not save the reply. Please try again."), ui::color::RED};
         }
-        return ui::t("已回覆，顧客在前台馬上看得到。", "Reply posted. Customers can see it now.");
+        return {ui::t("已回覆，顧客在前台馬上看得到。", "Reply posted. Customers can see it now.")};
     }
 }
 
 ui::Block renderList(ui::Hotkeys& keys, review::ReviewStore& store, int storeId, std::size_t& page,
-                     std::string& notice) {
+                     Notice& notice) {
     const auto list = store.ofStore(storeId, review::SortOrder::Newest);
     const std::size_t pages = std::max<std::size_t>(1, (list.size() + PAGE_SIZE - 1) / PAGE_SIZE);
     page = std::min(page, pages - 1);
 
     ui::Block content = {ui::paint(summaryText(store, storeId), ui::color::BOLD), ""};
-    if (!notice.empty()) {
-        content.push_back(ui::paint(notice, ui::color::GREEN));
+    if (!notice.text.empty()) {
+        content.push_back(ui::paint(notice.text, notice.color));
         content.push_back("");
     }
     if (list.empty()) {
@@ -111,10 +117,10 @@ ui::Block renderList(ui::Hotkeys& keys, review::ReviewStore& store, int storeId,
     if (pages > 1) {
         std::string row;
         if (page > 0) {
-            row += keys.add([&page, &notice](ui::Io&) { --page; notice.clear(); }) + ui::t(" 上一頁  ", " Prev  ");
+            row += keys.add([&page, &notice](ui::Io&) { --page; notice = {}; }) + ui::t(" 上一頁  ", " Prev  ");
         }
         if (page + 1 < pages) {
-            row += keys.add([&page, &notice](ui::Io&) { ++page; notice.clear(); }) + ui::t(" 下一頁  ", " Next  ");
+            row += keys.add([&page, &notice](ui::Io&) { ++page; notice = {}; }) + ui::t(" 下一頁  ", " Next  ");
         }
         row += ui::paint(ui::t("第 ", "Page ") + std::to_string(page + 1) + " / " + std::to_string(pages) +
                              ui::t(" 頁", ""),
@@ -143,7 +149,7 @@ void runReviewReply(ui::Io& io, review::ReviewStore& store, std::optional<int> s
         return;
     }
     std::size_t page = 0;
-    std::string notice;
+    Notice notice;
     const int id = *storeId;
     ui::runScreen(io, [&](ui::Hotkeys& keys) { return renderList(keys, store, id, page, notice); });
 }
