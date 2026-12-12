@@ -190,6 +190,36 @@ TEST_F(ReviewFileTest, SortSummaryReplyAndReload) {
     EXPECT_EQ(reloaded.add(draft(10, 1, 5)), 10);  // 編號接著用
 }
 
+TEST_F(ReviewFileTest, TwoProgramsDoNotOverwriteEachOther) {
+    // store_ 是前台、backend 是同時開著的後台，兩個都在一開始讀檔
+    review::ReviewStore backend;
+    backend.load(path_);
+    const int first = store_.add(draft(1, shop_->id, 4));
+    ASSERT_GT(first, 0);
+
+    // 後台回覆前台剛寫的評論，不會蓋掉它
+    EXPECT_TRUE(backend.reply(first, "謝謝"));
+    // 前台再寫一則，不會蓋掉後台的回覆，編號也不重複
+    const int second = store_.add(draft(2, shop_->id, 5));
+    EXPECT_GT(second, first);
+    // 同一筆訂單在另一個程式已經評過，不能再評
+    EXPECT_EQ(backend.add(draft(1, shop_->id, 3)), 0);
+
+    review::ReviewStore reloaded;
+    reloaded.load(path_);
+    ASSERT_NE(reloaded.find(first), nullptr);
+    EXPECT_EQ(reloaded.find(first)->reply, "謝謝");
+    EXPECT_NE(reloaded.find(second), nullptr);
+    EXPECT_EQ(reloaded.ofStore(shop_->id).size(), 2u);
+
+    // 檔案讀不到（這裡換成同名資料夾）時不重新讀，記憶體裡的評論不會被清掉
+    std::filesystem::remove(path_);
+    std::filesystem::create_directory(path_);
+    EXPECT_EQ(store_.add(draft(3, shop_->id, 5)), 0);
+    EXPECT_NE(store_.find(first), nullptr);
+    EXPECT_EQ(store_.ofStore(shop_->id).size(), 2u);
+}
+
 TEST_F(ReviewFileTest, SkipsBrokenLines) {
     writeFile("R|1|B12902001|張無忌|1|1|2026-12-11 12:00|5|好吃|\r\n"  // Windows 換行也要能讀
               "\n"
