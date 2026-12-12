@@ -77,6 +77,10 @@ void setRecommended(const std::vector<StoreCard>& stores);
 void setReminderCounter(std::function<int()> counter);
 // 後台「今日營收」卡片的數字由 counter 即時提供；沒設定時沿用 StoreDashboard::todayRevenue。
 void setRevenueCounter(std::function<int()> counter);
+// 後台「店家評分」卡片的評分（×10，例如 43 代表 4.3；0 表示沒有評論，顯示「尚無評論」）由 counter 即時提供；沒設定時沿用 StoreDashboard::rating10
+void setRatingCounter(std::function<int()> counter);
+// 後台「店家評分」卡片的「N 則評論待回覆」由 counter 即時提供；沒設定時沿用 StoreDashboard::newReviews
+void setPendingReviewCounter(std::function<int()> counter);
 
 // 畫出畫面並登記每個號碼的動作（測試和預覽也用這兩個）
 Block renderFrontend(Hotkeys& keys);
