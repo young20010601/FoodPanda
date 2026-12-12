@@ -69,6 +69,10 @@ TEST_F(StoreAccountFileTest, CreatesAccountAndReloadsHashedCredentials) {
     EXPECT_EQ(store_->login("shop.one", "secret1"), 1);
     EXPECT_EQ(store_->login("SHOP.ONE", "secret1"), 1);
     EXPECT_FALSE(store_->login("shop.one", "wrong12").has_value());
+    EXPECT_TRUE(store_->hasUsername("shop.one"));
+    EXPECT_TRUE(store_->hasUsername("SHOP.ONE"));
+    EXPECT_FALSE(store_->hasUsername("missing"));
+    EXPECT_FALSE(store_->hasUsername("bad name"));
 
     std::ifstream file(path_);
     const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -154,16 +158,19 @@ TEST_F(StoreAccountFileTest, FirstClaimAutomaticallyLogsIn) {
 
 TEST_F(StoreAccountFileTest, FailedLoginCanRetryAndCancel) {
     ASSERT_EQ(store_->createAccount(1, "owner.one", "secret1"), store_account::Result::Ok);
-    std::istringstream input("1\nowner.one\nwrong12\n1\nOWNER.ONE\nsecret1\n");
+    std::istringstream input("1\nbad name\nnobody\nOWNER.ONE\nwrong12\nsecret1\n");
     std::ostringstream output;
     ui::Io io{input, output};
 
     ASSERT_TRUE(store_account::runStoreAccountScreen(io, *store_));
     EXPECT_EQ(store_account::currentStoreId(), 1);
-    EXPECT_NE(output.str().find("帳號或密碼錯誤"), std::string::npos);
+    EXPECT_NE(output.str().find("帳號限 1～32"), std::string::npos);
+    EXPECT_NE(output.str().find("查無此帳號"), std::string::npos);
+    EXPECT_NE(output.str().find("密碼錯誤"), std::string::npos);
     store_account::logout();
 
-    std::istringstream cancelInput("0\n");
+    // 密碼階段輸入 0 退回重輸帳號；帳號階段輸入 0 返回登入／認領選單，再輸入 0 離開。
+    std::istringstream cancelInput("1\nowner.one\n0\n0\n0\n");
     std::ostringstream cancelOutput;
     ui::Io cancelIo{cancelInput, cancelOutput};
     EXPECT_FALSE(store_account::runStoreAccountScreen(cancelIo, *store_));

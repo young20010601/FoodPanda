@@ -76,6 +76,8 @@ Result StoreAccountStore::createAccount(
     const std::string& password
 );
 
+bool StoreAccountStore::hasUsername(const std::string& username) const;
+
 std::optional<int> StoreAccountStore::login(
     const std::string& username,
     const std::string& password
@@ -83,7 +85,7 @@ std::optional<int> StoreAccountStore::login(
 ```
 
 - **參數**：`storeId` 是要認領的店家編號、`username` 是帳號、`password` 是密碼。
-- **回傳值**：`createAccount` 回傳 `Result`；成功登入時 `login` 回傳綁定店家編號，失敗回傳空 optional。
+- **回傳值**：`createAccount` 回傳 `Result`；`hasUsername` 在帳號格式合法且已存在時回傳 `true`（不分大小寫）；成功登入時 `login` 回傳綁定店家編號，失敗回傳空 optional。
 
 使用範例：
 

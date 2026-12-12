@@ -197,6 +197,16 @@ Result StoreAccountStore::createAccount(int storeId, const std::string& username
     return Result::Ok;
 }
 
+bool StoreAccountStore::hasUsername(const std::string& username) const {
+    if (!isValidUsername(username)) {
+        return false;
+    }
+    const std::string normalizedUsername = normalizeUsername(username);
+    return std::any_of(accounts_.begin(), accounts_.end(), [&normalizedUsername](const Account& account) {
+        return account.username == normalizedUsername;
+    });
+}
+
 std::optional<int> StoreAccountStore::login(const std::string& username, const std::string& password) const {
     if (!isValidUsername(username) || !account::isValidPassword(password)) {
         return std::nullopt;

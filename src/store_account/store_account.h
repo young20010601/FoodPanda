@@ -39,6 +39,7 @@ public:
     bool save() const;
 
     Result createAccount(int storeId, const std::string& username, const std::string& password);
+    bool hasUsername(const std::string& username) const;
     std::optional<int> login(const std::string& username, const std::string& password) const;
     bool hasAccountForStore(int storeId) const;
     std::vector<const common::Store*> unclaimedStores() const;
