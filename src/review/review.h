@@ -75,6 +75,9 @@ public:
     bool reply(int id, const std::string& text);
 
 private:
+    // 已經 load 過、檔案也讀得到時重新讀檔（add、reply 修改前呼叫）
+    void reloadIfLoaded();
+
     std::filesystem::path path_;
     std::vector<Review> reviews_;
     int nextId_ = 1;

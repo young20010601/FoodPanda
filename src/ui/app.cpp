@@ -70,6 +70,16 @@ std::function<int()>& revenueCounter() {
     return counter;
 }
 
+std::function<int()>& ratingCounter() {
+    static std::function<int()> counter;
+    return counter;
+}
+
+std::function<int()>& pendingReviewCounter() {
+    static std::function<int()> counter;
+    return counter;
+}
+
 StoreDashboard& dashboard() {
     static StoreDashboard data = demoDashboard();
     return data;
@@ -345,6 +355,10 @@ void setReminderCounter(std::function<int()> counter) { reminderCounter() = std:
 
 void setRevenueCounter(std::function<int()> counter) { revenueCounter() = std::move(counter); }
 
+void setRatingCounter(std::function<int()> counter) { ratingCounter() = std::move(counter); }
+
+void setPendingReviewCounter(std::function<int()> counter) { pendingReviewCounter() = std::move(counter); }
+
 Block renderFrontend(Hotkeys& keys) {
     Block screen = {titleBar("🍱 " + t("台大點餐", "NTU Eats"), t("前台", "Customer"), color::DARK_BAR)};
     screen = append(screen, topBar(keys));
@@ -362,6 +376,8 @@ Block renderBackend(Hotkeys& keys) {
     const StoreDashboard& d = dashboard();
     const std::string storeName = backendStoreName().empty() ? d.storeName : backendStoreName();
     const int revenue = revenueCounter() ? revenueCounter()() : d.todayRevenue;
+    const int rating10 = ratingCounter() ? ratingCounter()() : d.rating10;
+    const int pendingReviews = pendingReviewCounter() ? pendingReviewCounter()() : d.newReviews;
     Block screen = {titleBar("🏪 " + t("台大點餐｜店家後台", "NTU Eats | Store admin"), storeName, color::NAVY_BAR), ""};
     screen = append(screen, beside({
                                 statCard(keys, Feature::FinanceReport, "💵 " + t("今日營收", "Revenue"),
@@ -369,8 +385,8 @@ Block renderBackend(Hotkeys& keys) {
                                 statCard(keys, Feature::StoreOrders, "📦 " + t("今日訂單", "Orders"),
                                          std::to_string(d.todayOrders) + t(" 單", ""), t("訂單紀錄 →", "Records →")),
                                 statCard(keys, Feature::ReplyReviews, "⭐ " + t("店家評分", "Rating"),
-                                         rating(d.rating10),
-                                         std::to_string(d.newReviews) + t(" 則新評論待回覆", " new reviews")),
+                                         rating10 > 0 ? rating(rating10) : t("尚無評論", "No reviews"),
+                                         std::to_string(pendingReviews) + t(" 則評論待回覆", " to reply")),
                                 statCard(keys, Feature::UserLog, "📈 " + t("使用者紀錄", "User logs"),
                                          t("顧客行為", "Customers"), t("查看分析 →", "Analysis →")),
                             }));

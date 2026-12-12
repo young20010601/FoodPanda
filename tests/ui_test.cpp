@@ -207,6 +207,38 @@ TEST(BackendTest, EveryBackFeatureIsOnTheDashboard) {
     ui::setBackendAccessHandlers({}, {});
 }
 
+TEST(BackendTest, RatingCardUsesCounters) {
+    ui::setLang(ui::Lang::Zh);
+    const auto screenText = [] {
+        ui::Hotkeys keys;
+        std::string text;
+        for (const auto& line : ui::renderBackend(keys)) {
+            text += line + '\n';
+        }
+        return text;
+    };
+    // 沒設定時沿用示範資料
+    EXPECT_NE(screenText().find("3 則評論待回覆"), std::string::npos);
+
+    ui::setRatingCounter([] { return 43; });
+    ui::setPendingReviewCounter([] { return 2; });
+    std::string text = screenText();
+    EXPECT_NE(text.find("4.3"), std::string::npos);
+    EXPECT_NE(text.find("2 則評論待回覆"), std::string::npos);
+
+    // 評分 0 代表沒有評論，不顯示 0.0
+    ui::setRatingCounter([] { return 0; });
+    ui::setPendingReviewCounter([] { return 0; });
+    text = screenText();
+    EXPECT_NE(text.find("尚無評論"), std::string::npos);
+    EXPECT_EQ(text.find("0.0"), std::string::npos);
+    EXPECT_NE(text.find("0 則評論待回覆"), std::string::npos);
+
+    ui::setRatingCounter({});
+    ui::setPendingReviewCounter({});
+    EXPECT_NE(screenText().find("4.8"), std::string::npos);
+}
+
 TEST(BackendAccessTest, MainBackendEntryAuthenticatesAndLogsOut) {
     int authenticationCalls = 0;
     int logoutCalls = 0;

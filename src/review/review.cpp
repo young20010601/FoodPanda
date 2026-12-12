@@ -98,6 +98,16 @@ int ReviewStore::load(const std::filesystem::path& path) {
     return skipped;
 }
 
+void ReviewStore::reloadIfLoaded() {
+    // 前台、後台可能是兩個同時開著的程式：修改前先讀最新的檔案，存檔才不會蓋掉對方剛寫的資料。
+    // 檔案不存在或打不開時保留記憶體裡的資料，否則接著存檔會把其他評論洗掉
+    std::error_code ec;
+    if (path_.empty() || !std::filesystem::is_regular_file(path_, ec) || !std::ifstream(path_)) {
+        return;
+    }
+    load(path_);
+}
+
 bool ReviewStore::save() const {
     if (path_.empty()) {
         return false;
@@ -119,6 +129,7 @@ bool ReviewStore::save() const {
 }
 
 int ReviewStore::add(const Review& draft) {
+    reloadIfLoaded();
     Review r = draft;
     r.id = nextId_;
     r.reply.clear();
@@ -191,6 +202,7 @@ bool ReviewStore::reply(int id, const std::string& text) {
     if (!isValidText(text, false)) {
         return false;
     }
+    reloadIfLoaded();
     const auto it = std::find_if(reviews_.begin(), reviews_.end(), [id](const Review& r) { return r.id == id; });
     if (it == reviews_.end()) {
         return false;

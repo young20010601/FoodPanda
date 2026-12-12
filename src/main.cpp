@@ -17,6 +17,7 @@
 #include "partners/screen.h"
 #include "pickup/screen.h"
 #include "review/screen.h"
+#include "review_reply/screen.h"
 #include "ranking/ranking.h"
 #include "schedule/screen.h"
 #include "search/screen.h"
@@ -39,6 +40,7 @@ int main() {
     complaint::registerComplaintFeature();  // 要在 menu 之後：客訴要選店家
     customer_orders::registerCustomerOrdersFeature();
     review::registerReviewFeature();  // 要在 menu 之後：看評論要選店家
+    review_reply::registerReviewReplyFeature();  // 要在 review 之後：評論要先讀檔
     filter::registerFilterFeature();  // 要在 menu、review 之後：篩選要看店家和評分
     ads::registerAdsFeature();
     store_account::registerStoreAccountFeature();
