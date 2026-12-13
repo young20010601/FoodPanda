@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "common/input.h"
+#include "complaint/complaint.h"
 #include "blacklist/screen.h"
 #include "blacklist/blacklist.h"
 #include "account/account.h"
@@ -74,7 +75,10 @@ void showOrderDetails(ui::Io& io, const OrderRecord& order) {
             ui::t("餐點：", "Items: ") + order.items,
             ui::t("訂餐時間：", "Ordered at: ") + order.orderedAt,
             ui::t("狀態：", "Status: ") + statusLabel(order.status),
-            ui::t("總金額：", "Total: ") + money(order.totalPrice),
+            ui::t("總金額：", "Total: ") + money(order.totalPrice) +
+                (order.refunded > 0
+                     ? "  " + ui::paint(ui::t("已退款 ", "Refunded ") + money(order.refunded), ui::color::RED)
+                     : ""),
             keys.add([order](ui::Io& actionIo) {
                 blacklist::runCustomerRecordScreen(
                     actionIo, order.studentId, order.nickname, order.orderedAt);
@@ -116,7 +120,9 @@ void showHistory(ui::Io& io, const std::vector<OrderRecord>& orders) {
                 order.nickname,
                 std::to_string(blacklist::store().recordCount(order.studentId)),
                 order.orderedAt,
-                money(order.totalPrice),
+                money(order.totalPrice) + (order.refunded > 0 ? ui::t("（已退款 ", " (refunded ") +
+                                                                    money(order.refunded) + ui::t("）", ")")
+                                                              : ""),
             });
         }
         std::istringstream table(ui::renderTable(
@@ -211,6 +217,8 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
         order.orderedAt = orderedAt;
         order.status = currentStoreCompleted ? OrderStatus::Completed : OrderStatus::Pending;
         order.totalPrice = currentStoreTotal;
+        const complaint::Complaint* refund = complaint::complaints().ofOrder(currentStoreOrderId);
+        order.refunded = refund && refund->status == complaint::Status::Accepted ? refund->refund : 0;
         orders.push_back(std::move(order));
         pendingStore = false;
         currentItemSummary.clear();
