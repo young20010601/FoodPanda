@@ -34,4 +34,4 @@ distance::registerDistanceFeature();
 
 缺少座標或規則檔時會在程式內建立預設資料。店家座標可日後以 `S|店家編號|緯度|經度` 加入；沒有精確座標時回退商圈座標。
 
-依賴：`menu::catalog()` 取得店家商圈、`account::currentUser()` 取得學號、`ui` 畫面元件。
+依賴：`menu::catalog()` 取得店家商圈、`account::currentUser()` 取得學號、`prep_time::minutesOf()` 取得店家備餐時間、`ui` 畫面元件。
