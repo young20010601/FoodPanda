@@ -161,6 +161,38 @@ TEST_F(ComplaintFileTest, ResolveAndStoreQueries) {
     EXPECT_EQ(reloaded.add(draft(1)), 4);  // 編號接著用
 }
 
+TEST_F(ComplaintFileTest, TwoProgramsDoNotOverwriteEachOther) {
+    // store_ 是前台、backend 是同時開著的後台，兩個都在一開始讀檔
+    complaint::ComplaintStore backend;
+    backend.load(path_);
+    const int first = store_.add(draft(1, 11));
+    ASSERT_GT(first, 0);
+
+    // 後台處理前台剛送的客訴，不會蓋掉它
+    EXPECT_TRUE(backend.resolve(first, complaint::Status::Accepted, "已退款"));
+    // 前台再送一筆，不會蓋掉後台的處理結果，編號也不重複
+    const int second = store_.add(draft(1, 12));
+    EXPECT_GT(second, first);
+    // 同一筆訂單在另一個程式已經客訴過，不能再送
+    EXPECT_EQ(backend.add(draft(1, 11)), 0);
+
+    complaint::ComplaintStore reloaded;
+    reloaded.load(path_);
+    ASSERT_NE(reloaded.find(first), nullptr);
+    EXPECT_EQ(reloaded.find(first)->status, complaint::Status::Accepted);
+    EXPECT_NE(reloaded.find(second), nullptr);
+
+    // reload 看得到另一個程式寫的資料
+    backend.reload();
+    EXPECT_NE(backend.find(second), nullptr);
+
+    // 檔案讀不到（換成同名資料夾）時不重新讀，記憶體裡的客訴不會被清掉
+    std::filesystem::remove(path_);
+    std::filesystem::create_directory(path_);
+    EXPECT_EQ(store_.add(draft(1, 13)), 0);
+    EXPECT_EQ(store_.ofStore(1).size(), 2u);
+}
+
 TEST_F(ComplaintFileTest, SkipsBrokenLines) {
     writeFile("C|1|B12902001|0|1|2026-12-09 12:00|missing|15|pending|少蛋|\r\n"  // Windows 換行也要能讀
               "\n"

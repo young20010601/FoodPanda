@@ -26,6 +26,7 @@ struct PeriodRow {
     std::string label;
     int netSales = 0;
     int orderCount = 0;
+    int refunds = 0;  // 這一期訂單已同意的客訴退款（已從 netSales 扣掉）
 };
 
 struct HotItem {

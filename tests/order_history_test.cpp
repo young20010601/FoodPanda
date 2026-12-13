@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include "complaint/complaint.h"
 #include "order_history/order_history.h"
 
 namespace {
@@ -108,4 +109,45 @@ TEST(OrderHistoryTest, RejectsMalformedCustomerOrderRows) {
     EXPECT_FALSE(order_history::loadOrders(file.path(), 10, orders, error));
     EXPECT_TRUE(orders.empty());
     EXPECT_NE(error.find("第 2 行"), std::string::npos);
+}
+
+TEST(OrderHistoryTest, ShowsAcceptedComplaintRefundOnly) {
+    TemporaryOrderFile file;
+    writeFile(file.path(),
+              "CUSTOMER_ORDERS|1|20\n"
+              "O|1|B12902001|2026-12-11 12:30|CASH|300|30|0|0|0|300|3\n"
+              "S|1|2|10|椰林雞腿便當|100|10|10|0|0|110|COMPLETED\n"
+              "L|2|101|雞腿便當|100|1\n"
+              "S|1|3|10|椰林雞腿便當|100|10|10|0|0|110|COMPLETED\n"
+              "L|3|101|雞腿便當|100|1\n"
+              "S|1|4|10|椰林雞腿便當|100|10|10|0|0|110|COMPLETED\n"
+              "L|4|101|雞腿便當|100|1\n");
+    const std::filesystem::path complaintPath =
+        std::filesystem::temp_directory_path() / "foodpanda_order_history_complaints.txt";
+    std::filesystem::remove(complaintPath);
+    complaint::complaints().load(complaintPath);
+    const auto fileComplaint = [](int storeOrderId) {
+        complaint::Complaint c;
+        c.studentId = "B12902001";
+        c.orderId = storeOrderId;
+        c.storeId = 10;
+        c.description = "少送";
+        c.refund = 40;
+        return complaint::complaints().add(c);
+    };
+    ASSERT_TRUE(complaint::complaints().resolve(fileComplaint(2), complaint::Status::Accepted, "已退款"));
+    ASSERT_TRUE(complaint::complaints().resolve(fileComplaint(3), complaint::Status::Rejected, "不退"));
+    ASSERT_GT(fileComplaint(4), 0);  // 待處理
+
+    std::vector<order_history::OrderRecord> orders;
+    std::string error;
+    ASSERT_TRUE(order_history::loadOrders(file.path(), 10, orders, error)) << error;
+    ASSERT_EQ(orders.size(), 3u);
+    for (const auto& order : orders) {
+        EXPECT_EQ(order.refunded, order.id == "#2" ? 40 : 0) << order.id;
+        EXPECT_EQ(order.totalPrice, 110);  // 原金額不變
+    }
+
+    complaint::complaints() = complaint::ComplaintStore{};  // 不影響其他測試
+    std::filesystem::remove(complaintPath);
 }

@@ -14,6 +14,7 @@
 
 | 時間（台灣） | 模組／項目 | 簡短摘要 | 合併者（GitHub） | PR／commit |
 | --- | --- | --- | --- | --- |
+| 2026-12-13 15:05 | complaint_review、complaint、ui、finance_report、order_history／後台客訴退款審核 | 新增 complaint_review 模組：後台儀表板「💵 客訴退款」列出登入店家收到的客訴（最新在前、一頁 10 筆可換頁，顯示暱稱、不顯示學號），按號碼看內容，待處理的可同意退款（沒申請退款時為已處理）或駁回，輸入回覆並再確認一次才送出，處理後不能修改，顧客在前台「我的客訴」馬上看得到；輸入錯誤會要求重輸，每一步可輸入 0 取消。ui 新增 `setPendingRefundCounter`，卡片改顯示真實待審核件數。complaint 新增 `reload()`，`add`、`resolve` 修改前先重新讀檔，前台、後台兩個程式同時開著不會互相蓋掉客訴。finance_report 的淨額與今日營收扣除已同意的退款（扣在原訂單那一期，最多扣到該筆淨額），報表顯示本區間退款；order_history 在被退款的訂單顯示「已退款 $N」。新增 10 個 complaint_review 測試，complaint、ui、finance_report、order_history 各新增 1 個測試。尚未完成：退款只記錄狀態，沒有真的金流；處理後不能重開；不能篩選或排序；沒指定訂單（舊資料訂單編號 0）的客訴不計入報表與歷史訂單；熱門餐點不扣退款。 | seanwuuuu | [#52](https://github.com/young20010601/FoodPanda/pull/52) |
 | 2026-12-13 03:44 | docs／README 進度表欄位錯位 | PR #50 那筆進度的摘要裡有沒跳脫的直線符號，表格多切出一欄，合併者與 PR 欄錯位；改成反斜線跳脫的寫法。只改文件，沒有改程式。尚未完成：無。 | seanwuuuu | [#51](https://github.com/young20010601/FoodPanda/pull/51) |
 | 2026-12-13 00:04 | review_reply、review、ui／後台回覆評論 | 新增 review_reply 模組：後台儀表板「⭐ 店家評分」點進去列出登入店家的評論（最新在前、一頁 10 則可換頁，顯示完整暱稱、不顯示學號），按號碼回覆或修改回覆，回覆存進 review 的 data/reviews.txt，顧客前台馬上看得到；回覆空白、含 `\|`、過長會要求重輸。ui 新增 `setRatingCounter`、`setPendingReviewCounter`，儀表板評分卡片改顯示真實平均星等與「N 則評論待回覆」，沒有評論顯示「尚無評論」。新增 11 個 review_reply 測試、1 個 ui 測試。另修 review 的 `add`、`reply` 修改前先重新讀檔（讀不到就保留記憶體資料），前台、後台兩個程式同時開著時不會互相蓋掉評論或回覆，新增 1 個 review 測試。尚未完成：不能刪除回覆、沒有排序切換或只看未回覆；review 模組 README 裡「後台還沒有畫面」的說明要由 review 負責人更新。 | seanwuuuu | [#50](https://github.com/young20010601/FoodPanda/pull/50) |
 | 2026-12-12 15:32 | store_account／登入帳密錯誤重試 | 店家登入改為分開即時驗證帳號與密碼：帳號格式錯誤或查無此帳號時留在帳號輸入重輸；密碼錯誤時留在密碼輸入只重輸密碼，密碼階段輸入 `0` 退回重輸帳號、帳號階段輸入 `0` 返回登入選單。新增 `StoreAccountStore::hasUsername` 並更新 gtest 與模組文件。尚未完成：認領／建立帳號流程（`doCreateAccount`）仍維持原退回選單設計，忘記密碼與隱藏密碼輸入仍未實作。 | seanwuuuu | [#49](https://github.com/young20010601/FoodPanda/pull/49) |
@@ -80,6 +81,7 @@
 │   ├── blacklist/       匿名奧客名與奧客行為紀錄
 │   ├── cart/            購物車、優惠最低價試算與結帳摘要
 │   ├── complaint/       客訴（前台 📢 選店家客訴、申請退款；後台審核函式）
+│   ├── complaint_review/ 後台客訴退款審核（店家看自己店的客訴、同意退款或駁回並回覆；儀表板待審核件數）
 │   ├── common/          多個模組共用的程式（輸入工具 input.h、使用者 user.h、店家與餐點 store.h）
 │   ├── customer_orders/ 顧客訂單歷史、一鍵重訂、售後與日週月記帳
 │   ├── distance/        離線距離、交通工具時間與示範外送費估算

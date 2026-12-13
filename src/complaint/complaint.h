@@ -59,6 +59,9 @@ public:
     int load(const std::filesystem::path& path);
     // 寫回 load 時的檔案；寫不進去回傳 false
     bool save() const;
+    // 重新讀 load 時的檔案，看得到另一個同時開著的程式（前台／後台）剛寫的客訴；
+    // 還沒 load、檔案不存在或打不開時保留記憶體裡的資料。之前拿到的 Complaint 指標會失效
+    void reload();
 
     // 新增一筆客訴（id、status、reply 會被忽略，一律是新編號、待處理、沒有回覆）並存檔，回傳新的編號。
     // 學號、店家編號、說明或退款金額不對、指定的訂單已經客訴過，或寫不進資料檔，回傳 0，什麼都不改
