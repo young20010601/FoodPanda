@@ -7,6 +7,7 @@
 #include "blacklist/screen.h"
 #include "cart/screen.h"
 #include "complaint/screen.h"
+#include "complaint_review/screen.h"
 #include "customer_orders/screen.h"
 #include "distance/screen.h"
 #include "filter/screen.h"
@@ -38,6 +39,7 @@ int main() {
     schedule::registerScheduleFeature();  // 要在 menu 之後：預約要查店家和餐點
     pickup::registerPickupFeature();      // 要在 schedule 之後：🔔 要算到時間的預約
     complaint::registerComplaintFeature();  // 要在 menu 之後：客訴要選店家
+    complaint_review::registerComplaintReviewFeature();  // 要在 complaint 之後：客訴要先讀檔
     customer_orders::registerCustomerOrdersFeature();
     review::registerReviewFeature();  // 要在 menu 之後：看評論要選店家
     review_reply::registerReviewReplyFeature();  // 要在 review 之後：評論要先讀檔

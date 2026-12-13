@@ -2,7 +2,7 @@
 
 前台「📢 客訴」（`ui::Feature::Complaint`，首頁 27 號）：顧客選店家送出客訴，可以申請退款；之後在「我的客訴」看處理狀態和店家回覆。
 
-後台「💵 客訴退款」（`ui::Feature::RefundReview`）還沒有畫面，由負責後台的組員用下面「給後台用」的函式接上；資料前後台共用，顧客送出後店家馬上查得到，店家處理後顧客馬上看得到。
+後台「💵 客訴退款」（`ui::Feature::RefundReview`）由 `complaint_review` 模組負責，用下面「給後台用」的函式；資料前後台共用，顧客送出後店家馬上查得到，店家處理後顧客馬上看得到。
 
 namespace 是 `complaint`。資料存在 `data/complaints.txt`，不存在時自動建立空檔。
 
@@ -40,32 +40,13 @@ complaint::setOrderSource([](const std::string& studentId) {
 
 `OrderChoice` 的欄位：`orderId`（大於 0、不重複）、`storeId`（`menu::catalog()` 的店家編號）、`storeName`、`time`（例如 `"2026-12-09 12:05"`）、`items`（餐點摘要）、`total`（訂單金額，新台幣元）。`orderId` 或 `storeId` 不大於 0、`total` 是負數的訂單會被略過。
 
-### 給負責後台的組員：做「💵 客訴退款」畫面
+### 後台「💵 客訴退款」
 
-顧客送出的客訴已經存好、也記了是哪一家店，但後台還沒有畫面，店家目前看不到。要做的事：
+畫面在 `src/complaint_review/`（見那裡的 README），用 `ofStore`、`pendingCount`、`resolve`；處理過的客訴不能再改，回覆要符合 `isValidText`，店家畫面不顯示學號。
 
-1. 寫一個畫面，用 `ui::registerFeature(ui::Feature::RefundReview, ...)` 接到後台「💵 客訴退款」卡片（目前沒有任何模組註冊這個入口）。
-2. 畫面裡用 `store_account::currentStore()` 取得登入的店家，再用 `ofStore(店家編號)` 列出這家店收到的客訴；類別、狀態的名稱用 `categoryName`、`statusName`（會跟著介面語言切換）。
-3. 待處理的客訴讓店家選「同意」（有申請退款時是同意退款，沒有時是已處理）或「駁回」，再輸入回覆，呼叫 `resolve`。回覆要符合 `isValidText`；處理過的 `resolve` 會回傳 `false`，不能再改。
-4. 不要在店家畫面顯示顧客學號（跟 blacklist 的規則一樣）。
-5. 卡片上的「N 件待審核」目前是 ui 的示範數字；要顯示真實件數 `pendingCount(店家編號)`，需要請負責 ui 的組員加一個設定這個數字的函式（類似前台 🔔 的 `setReminderCounter`）。
+### 前台、後台同時開著
 
-不需要改 complaint 的程式；資料存在 `data/complaints.txt`，前台和後台共用 `complaints()` 這一份，店家處理後顧客在前台「我的客訴」馬上看得到。
-
-### 後台接「💵 客訴退款」的範例
-
-```cpp
-#include "complaint/complaint.h"
-#include "store_account/screen.h"
-
-complaint::ComplaintStore& store = complaint::complaints();
-const int storeId = store_account::currentStore()->id;
-int pending = store.pendingCount(storeId);                 // 待處理幾件
-for (const complaint::Complaint* c : store.ofStore(storeId)) {  // 這家店收到的客訴，由新到舊
-    // c->category、c->description、c->refund、c->status、c->reply
-}
-store.resolve(id, complaint::Status::Accepted, "已退款，抱歉");  // 同意（或 Rejected 駁回），一定要回覆
-```
+`add`、`resolve` 修改前會先 `reload()` 重新讀檔，存檔不會蓋掉另一個程式剛寫的客訴。`reload()` 也可以單獨呼叫（後台進畫面時用），檔案讀不到時保留記憶體裡的資料。**重新讀檔後，之前拿到的 `const Complaint*` 會失效**，要用編號重新 `find` 或重新 `ofStore`。
 
 ## 對外 API
 
@@ -73,7 +54,7 @@ store.resolve(id, complaint::Status::Accepted, "已退款，抱歉");  // 同意
 | --- | --- | --- |
 | `complaint.h` | `Complaint`、`Category`、`Status` | 一筆客訴、客訴類別（餐點有問題、少送、太慢、態度、其他）、處理狀態（待處理、已處理／同意退款、駁回） |
 | `complaint.h` | `complaints()` | 全域客訴資料 |
-| `complaint.h` | `ComplaintStore::load(path)`、`save()` | 讀寫資料檔 |
+| `complaint.h` | `ComplaintStore::load(path)`、`save()`、`reload()` | 讀寫資料檔；`reload` 重讀 load 時的檔案（讀不到就不動） |
 | `complaint.h` | `ComplaintStore::add(draft)` | 送出客訴，回傳新編號；格式不對或存不進去回傳 0 |
 | `complaint.h` | `find(id)`、`of(studentId)`、`ofOrder(orderId)` | 查一筆、查某位顧客的客訴（由新到舊）、查某筆訂單的客訴（預留） |
 | `complaint.h` | `ofStore(storeId)`、`pendingCount(storeId)`、`resolve(id, status, reply)` | 給後台用：某家店收到的客訴、待處理件數、處理一筆待處理的客訴並回覆 |
