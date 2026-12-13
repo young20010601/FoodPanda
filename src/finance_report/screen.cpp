@@ -129,8 +129,8 @@ ui::Block renderReport(ui::Hotkeys& keys, customer_orders::OrderStore& store,
     content.push_back(ui::paint(ui::t("店家：", "Store: ") + storeInfo->name, ui::color::BOLD));
     content.push_back(ui::t("淨銷售額：餐點小計－餐點折扣（不含運費與小費）",
                             "Net sales: item subtotal - item discount (excluding delivery and tip)."));
-    content.push_back(ui::paint(ui::t("已包含 Paid／Completed；尚未串接退款扣除。",
-                                      "Includes Paid/Completed; refund deduction is not connected yet."),
+    content.push_back(ui::paint(ui::t("已包含 Paid／Completed，已扣除同意的客訴退款（退款最多扣到該筆淨額）。",
+                                      "Includes Paid/Completed, minus approved complaint refunds."),
                                 ui::color::GRAY));
     content.push_back("");
     if (!notice.empty()) {
@@ -188,6 +188,11 @@ ui::Block renderReport(ui::Hotkeys& keys, customer_orders::OrderStore& store,
                               ui::t(" 筆，平均 ", " orders, average ") +
                               money(row.orderCount == 0 ? 0 : row.netSales / row.orderCount));
         }
+        int refunds = 0;
+        for (const PeriodRow& row : rows) {
+            refunds += row.refunds;
+        }
+        content.push_back(ui::paint(ui::t("本區間退款 ", "Refunds in range ") + money(refunds), ui::color::RED));
     }
 
     if (pageCount > 1) {

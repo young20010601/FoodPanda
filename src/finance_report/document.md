@@ -6,11 +6,12 @@
 
 ## 資料來源
 
-只讀取 `customer_orders::OrderStore`，資料在 `data/customer_orders.txt`。店家只依 `StoreOrder.storeId` 篩選。
+讀取 `customer_orders::OrderStore`（`data/customer_orders.txt`），店家只依 `StoreOrder.storeId` 篩選；退款用 `complaint::complaints().ofOrder(StoreOrder.id)` 查（`data/complaints.txt`），只算狀態是 Accepted 的。不另外存資料，customer_orders 不用改。
 
 ## 計算規格
 
-- 單筆店家淨銷售額：`itemSubtotal - itemDiscount`。
+- 單筆店家淨銷售額：`itemSubtotal - itemDiscount` 減掉已同意的客訴退款（退款最多扣到 0）。
+- 退款扣在原訂單成交的那一期；今日營收也一樣（今天的訂單被退款，今天的營收就少）。
 - 許可狀態：`Paid`、`Completed`。
 - 訂單數：逐店訂單數，不是顧客總訂單數。
 - 平均訂單額：淨銷售額／該期間逐店訂單數。
@@ -29,5 +30,8 @@
 ## 已知限制
 
 - 不含運費與小費，不代表店家完整現金流。
-- 不扣客訴退款，因退款審核尚未回寫逐店訂單。
+- 客訴退款扣在原訂單成交的那一期，不是店家同意的那天（complaint 沒記處理時間）。
+- 退款最多扣到該筆餐點淨額；客訴的退款上限是含運費、小費的實付金額，超出淨額的部分不在報表內。
+- 沒指定訂單（訂單編號 0）的舊客訴對不到訂單，不扣。
+- 熱門餐點的數量與金額不扣退款（退款是整筆，對不到是哪一道餐點）。
 - 沒有成本資料，因此不是會計毛利或淨利。

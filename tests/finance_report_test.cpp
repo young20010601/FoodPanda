@@ -2,6 +2,7 @@
 
 #include <filesystem>
 
+#include "complaint/complaint.h"
 #include "customer_orders/customer_orders.h"
 #include "finance_report/finance_report.h"
 #include "payment/payment.h"
@@ -142,3 +143,52 @@ TEST(FinanceReportTest, RejectsInvalidRangeAndRanksTopItems) {
 }
 
 }  // namespace
+
+TEST(FinanceReportTest, DeductsAcceptedComplaintRefunds) {
+    customer_orders::OrderStore store;
+    std::string error;
+    ASSERT_TRUE(loadEmptyStore(store, error)) << error;
+    const std::filesystem::path complaintPath =
+        std::filesystem::temp_directory_path() / "foodpanda_finance_report_complaints.txt";
+    std::filesystem::remove(complaintPath);
+    complaint::complaints().load(complaintPath);
+
+    // 四筆 12/10 的訂單，淨額各 180：同意退 50、同意退 999（最多扣到 0）、駁回、待處理
+    std::vector<int> storeOrderIds;
+    for (int i = 0; i < 4; ++i) {
+        const auto id = store.add(draftOrder("2026-12-10 12:00", 1, 200, 20, 101, "便當", 100, 2), error);
+        ASSERT_TRUE(id.has_value()) << error;
+        storeOrderIds.push_back(store.find(*id)->stores.front().id);
+    }
+    const auto fileComplaint = [&](int storeOrderId, int refund) {
+        complaint::Complaint c;
+        c.studentId = "B12902001";
+        c.orderId = storeOrderId;
+        c.storeId = 1;
+        c.time = *schedule::parseTime("2026-12-11 12:00");
+        c.description = "少送";
+        c.refund = refund;
+        return complaint::complaints().add(c);
+    };
+    ASSERT_TRUE(complaint::complaints().resolve(fileComplaint(storeOrderIds[0], 50),
+                                                complaint::Status::Accepted, "已退款"));
+    ASSERT_TRUE(complaint::complaints().resolve(fileComplaint(storeOrderIds[1], 999),
+                                                complaint::Status::Accepted, "全退"));
+    ASSERT_TRUE(complaint::complaints().resolve(fileComplaint(storeOrderIds[2], 30),
+                                                complaint::Status::Rejected, "不退"));
+    ASSERT_GT(fileComplaint(storeOrderIds[3], 40), 0);
+
+    const auto rows = finance_report::aggregate(store, 1, finance_report::PeriodType::Month, {2026, 12, 2026, 12});
+    ASSERT_EQ(rows.size(), 1U);
+    EXPECT_EQ(rows[0].refunds, 50 + 180);
+    EXPECT_EQ(rows[0].netSales, 180 * 4 - 50 - 180);
+    EXPECT_EQ(rows[0].orderCount, 4);
+    EXPECT_EQ(finance_report::todayRevenue(store, 1, *schedule::parseTime("2026-12-10 18:00")), 180 * 4 - 50 - 180);
+    // 熱門餐點不扣退款
+    const auto items = finance_report::hotItems(store, 1, finance_report::PeriodType::Month, {2026, 12, 2026, 12});
+    ASSERT_FALSE(items.empty());
+    EXPECT_EQ(items.front().grossSales, 200 * 4);
+
+    complaint::complaints() = complaint::ComplaintStore{};  // 不影響其他測試
+    std::filesystem::remove(complaintPath);
+}
