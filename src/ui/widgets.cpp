@@ -20,6 +20,7 @@ Lang currentLang = Lang::Zh;
 // 判斷 Unicode 碼位是不是全形（佔兩格）
 bool isWide(std::uint32_t cp) {
     return (cp >= 0x1100 && cp <= 0x115F) || cp == 0x23F0 || cp == 0x2615 || cp == 0x26A1 ||
+           (cp >= 0x2795 && cp <= 0x2797) ||  // ➕➖➗：emoji 樣式，終端機畫成 2 格
            cp == 0x2B50 || (cp >= 0x2E80 && cp <= 0xA4CF) || (cp >= 0xAC00 && cp <= 0xD7A3) ||
            (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE30 && cp <= 0xFE4F) ||
            (cp >= 0xFF00 && cp <= 0xFF60) || (cp >= 0xFFE0 && cp <= 0xFFE6) ||
@@ -52,6 +53,15 @@ std::size_t charWidth(std::uint32_t cp) {
         return 0;
     }
     return isWide(cp) ? 2 : 1;
+}
+
+// 接在前一個字（寬 prev 格）後面的 cp 要多算幾格。
+// U+FE0F 會把前一個 1 格的符號變成 2 格的 emoji（例如 ✍️），所以補 1 格；前一個本來就 2 格時不用補
+std::size_t widthAfter(std::uint32_t cp, std::size_t prev) {
+    if (cp == 0xFE0F) {
+        return prev == 1 ? 1 : 0;
+    }
+    return charWidth(cp);
 }
 
 std::string repeat(const std::string& piece, std::size_t count) {
@@ -97,6 +107,7 @@ void restoreTerminal(std::ostream& out) { out << "\x1b[0m\x1b[2J\x1b[3J\x1b[H"; 
 
 std::size_t displayWidth(std::string_view text) {
     std::size_t width = 0;
+    std::size_t prev = 0;  // 前一個字的寬度（給 U+FE0F 判斷）
     std::size_t i = 0;
     while (i < text.size()) {
         // 跳過 ANSI 跳脫序列：ESC [ ... 字母
@@ -109,7 +120,8 @@ std::size_t displayWidth(std::string_view text) {
             continue;
         }
         std::size_t len = 1;
-        width += charWidth(decode(text, i, len));
+        prev = widthAfter(decode(text, i, len), prev);
+        width += prev;
         i += len;
     }
     return width;
@@ -136,14 +148,16 @@ std::string fit(const std::string& text, std::size_t width) {
     std::string result;
     std::size_t used = 0;
     std::size_t i = 0;
+    std::size_t prev = 0;
     while (i < text.size()) {
         std::size_t len = 1;
-        const std::size_t w = charWidth(decode(text, i, len));
+        const std::size_t w = widthAfter(decode(text, i, len), prev);
         if (used + w + 1 > width) {  // 留 1 格給「…」
             break;
         }
         result.append(text, i, len);
         used += w;
+        prev = w;
         i += len;
     }
     return result + "…";
