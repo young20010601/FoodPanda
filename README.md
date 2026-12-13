@@ -14,6 +14,7 @@
 
 | 時間（台灣） | 模組／項目 | 簡短摘要 | 合併者（GitHub） | PR／commit |
 | --- | --- | --- | --- | --- |
+| 2026-12-13 23:10 | prep_time、distance、menu、ui／預計備餐時間 | 新增 prep_time 模組：後台儀表板「⏰ 備餐時間」讓登入店家設定自己店的平均備餐時間（1～120 分鐘，字母或超出範圍要求重輸、0 取消），存在 data/prep_times.txt，每次查詢重新讀檔，前台、後台同時開著也馬上看得到；沒設定的店用 15 分鐘。前台送達時間改成「店家備餐時間 + 外送時間」：distance 的 📍 頁三種交通時間、menu 首頁推薦卡的 🛵 分鐘，以及 prep_time 註冊 `ui::setDeliveryProvider`，前台導覽列與首頁底列開始顯示「🛵 外送中・約 N 分鐘送達」（取顧客最新一筆未確認收餐的訂單，送達 = 下單時間 + 各店「備餐＋摩托車外送」最大值）。新增 12 個 prep_time 測試；ui README 外送倒數說明改成由 prep_time 註冊。尚未完成：送達時間每次用店家目前的備餐時間重算，下單後店家改時間倒數會跟著變；首頁推薦卡要重開程式才更新；只能整家店一個平均值，不能每道餐點分開設定；還沒有店家接單、備餐完成狀態。 | seanwuuuu | [#53](https://github.com/young20010601/FoodPanda/pull/53) |
 | 2026-12-13 15:05 | complaint_review、complaint、ui、finance_report、order_history／後台客訴退款審核 | 新增 complaint_review 模組：後台儀表板「💵 客訴退款」列出登入店家收到的客訴（最新在前、一頁 10 筆可換頁，顯示暱稱、不顯示學號），按號碼看內容，待處理的可同意退款（沒申請退款時為已處理）或駁回，輸入回覆並再確認一次才送出，處理後不能修改，顧客在前台「我的客訴」馬上看得到；輸入錯誤會要求重輸，每一步可輸入 0 取消。ui 新增 `setPendingRefundCounter`，卡片改顯示真實待審核件數。complaint 新增 `reload()`，`add`、`resolve` 修改前先重新讀檔，前台、後台兩個程式同時開著不會互相蓋掉客訴。finance_report 的淨額與今日營收扣除已同意的退款（扣在原訂單那一期，最多扣到該筆淨額），報表顯示本區間退款；order_history 在被退款的訂單顯示「已退款 $N」。新增 10 個 complaint_review 測試，complaint、ui、finance_report、order_history 各新增 1 個測試。尚未完成：退款只記錄狀態，沒有真的金流；處理後不能重開；不能篩選或排序；沒指定訂單（舊資料訂單編號 0）的客訴不計入報表與歷史訂單；熱門餐點不扣退款。 | seanwuuuu | [#52](https://github.com/young20010601/FoodPanda/pull/52) |
 | 2026-12-13 03:44 | docs／README 進度表欄位錯位 | PR #50 那筆進度的摘要裡有沒跳脫的直線符號，表格多切出一欄，合併者與 PR 欄錯位；改成反斜線跳脫的寫法。只改文件，沒有改程式。尚未完成：無。 | seanwuuuu | [#51](https://github.com/young20010601/FoodPanda/pull/51) |
 | 2026-12-13 00:04 | review_reply、review、ui／後台回覆評論 | 新增 review_reply 模組：後台儀表板「⭐ 店家評分」點進去列出登入店家的評論（最新在前、一頁 10 則可換頁，顯示完整暱稱、不顯示學號），按號碼回覆或修改回覆，回覆存進 review 的 data/reviews.txt，顧客前台馬上看得到；回覆空白、含 `\|`、過長會要求重輸。ui 新增 `setRatingCounter`、`setPendingReviewCounter`，儀表板評分卡片改顯示真實平均星等與「N 則評論待回覆」，沒有評論顯示「尚無評論」。新增 11 個 review_reply 測試、1 個 ui 測試。另修 review 的 `add`、`reply` 修改前先重新讀檔（讀不到就保留記憶體資料），前台、後台兩個程式同時開著時不會互相蓋掉評論或回覆，新增 1 個 review 測試。尚未完成：不能刪除回覆、沒有排序切換或只看未回覆；review 模組 README 裡「後台還沒有畫面」的說明要由 review 負責人更新。 | seanwuuuu | [#50](https://github.com/young20010601/FoodPanda/pull/50) |
@@ -91,6 +92,7 @@
 │   ├── payment/         顧客信用卡綁定與離線模擬付款
 │   ├── partners/        合作店家清單與前台入口
 │   ├── pickup/          取餐提醒（首頁 🔔：到時間的預約、取餐通知）
+│   ├── prep_time/       店家平均備餐時間（後台 ⏰ 設定；前台送達時間、🛵 外送倒數加上備餐時間）
 │   ├── ranking/         系所排行榜（依各系累計訂單數即時排名）
 │   ├── review/          評論（前台 💬 對已收餐訂單給星等與文字、看店家評論與排序；後台回覆用函式）
 │   ├── review_reply/     後台回覆評論（店家看自己店的評論、回覆或修改回覆；儀表板評分卡片）

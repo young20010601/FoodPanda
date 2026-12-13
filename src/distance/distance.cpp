@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 
+#include "prep_time/prep_time.h"
+
 namespace distance {
 
 namespace {
@@ -194,9 +196,11 @@ Estimate DistanceStore::estimate(const Location& origin, const std::string& stor
     }
     result.distanceM = haversineMeters(origin.latitude, origin.longitude,
                                        destination->latitude, destination->longitude);
-    result.walkMinutes = minutesFor(static_cast<double>(result.distanceM), walkKmh_, prepMinutes_);
-    result.bicycleMinutes = minutesFor(static_cast<double>(result.distanceM), bicycleKmh_, prepMinutes_);
-    result.motorcycleMinutes = minutesFor(static_cast<double>(result.distanceM), motorcycleKmh_, prepMinutes_);
+    // 店家在後台設定過備餐時間就用店家的值，沒設定沿用規則檔的備餐分鐘
+    const int prepMinutes = prep_time::minutesOf(storeId).value_or(prepMinutes_);
+    result.walkMinutes = minutesFor(static_cast<double>(result.distanceM), walkKmh_, prepMinutes);
+    result.bicycleMinutes = minutesFor(static_cast<double>(result.distanceM), bicycleKmh_, prepMinutes);
+    result.motorcycleMinutes = minutesFor(static_cast<double>(result.distanceM), motorcycleKmh_, prepMinutes);
     if (result.distanceM <= feeNearM_) {
         result.deliveryFee = feeNear_;
     } else if (result.distanceM <= feeMiddleM_) {
