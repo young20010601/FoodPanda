@@ -69,9 +69,10 @@ std::string nowText() {
     const std::chrono::zoned_time time{
         "Asia/Taipei",
         std::chrono::floor<std::chrono::minutes>(std::chrono::system_clock::now())};
-    const std::chrono::sys_seconds seconds =
-        std::chrono::floor<std::chrono::seconds>(time.get_sys_time());
-    const std::chrono::year_month_day date = std::chrono::floor<std::chrono::days>(seconds);
+    // 用台北的當地時間；get_sys_time() 會換回 UTC，比台灣時間少 8 小時
+    const std::chrono::local_seconds seconds =
+        std::chrono::floor<std::chrono::seconds>(time.get_local_time());
+    const std::chrono::year_month_day date{std::chrono::floor<std::chrono::days>(seconds)};
     const std::chrono::hh_mm_ss<std::chrono::seconds> clock{
         seconds - std::chrono::floor<std::chrono::days>(seconds)};
     std::ostringstream out;
