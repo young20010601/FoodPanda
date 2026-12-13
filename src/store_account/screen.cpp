@@ -14,7 +14,8 @@ namespace store_account {
 
 namespace {
 
-constexpr std::size_t SCREEN_WIDTH = 60;
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
 
 std::optional<int>& loggedInStoreId() {
     static std::optional<int> storeId;
@@ -32,7 +33,7 @@ struct Runtime {
 
 void showScreen(ui::Io& io, const ui::Block& lines, const std::string& title) {
     ui::clearScreen(io.out);
-    for (const auto& line : ui::box(lines, SCREEN_WIDTH, ui::color::LINE, title)) {
+    for (const auto& line : ui::box(lines, boxWidth(), ui::color::LINE, title)) {
         io.out << line << '\n';
     }
 }
