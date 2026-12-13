@@ -203,7 +203,7 @@ void runPaymentScreen(ui::Io& io, PaymentCardStore& cards) {
                               }) +
                               " " + ui::t("新增信用卡", "Add card"));
         }
-        return ui::box(content, 72, ui::color::LINE, ui::t("💳 付款方式", "💳 Payment methods"));
+        return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("💳 付款方式", "💳 Payment methods"));
     });
 }
 
