@@ -314,7 +314,7 @@ TEST_F(ScheduleFileTest, ScreensFitBoxWidth) {
                 continue;
             }
             const std::string boxed = line.substr(start);
-            EXPECT_EQ(ui::displayWidth(boxed), 60u) << boxed;
+            EXPECT_EQ(ui::displayWidth(boxed), ui::screenWidth()) << boxed;
         }
     }
 }
