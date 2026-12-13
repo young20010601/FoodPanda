@@ -93,7 +93,7 @@ ui::runScreen(io, render, {"訂單明細", "Order details"});
 
 ## 外送倒數
 
-前台每一頁導覽列那一行的右邊會顯示「🛵 外送中・約 12 分鐘送達」。**ui 不知道訂單**，要由負責訂單的模組註冊 provider（目前還沒有人註冊，所以畫面跟以前一樣）：
+前台每一頁導覽列那一行的右邊會顯示「🛵 外送中・約 12 分鐘送達」。**ui 不知道訂單**，要由其他模組註冊 provider。目前由 `prep_time::registerPrepTimeFeature()` 註冊：取顧客最新一筆未確認收餐的訂單，送達時間 = 下單時間 + 各店「備餐＋外送」最大值（見 `src/prep_time/document.md`）。註冊方式：
 
 ```cpp
 #include "ui/widgets.h"
