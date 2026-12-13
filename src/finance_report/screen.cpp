@@ -15,7 +15,8 @@ namespace finance_report {
 
 namespace {
 
-constexpr std::size_t BOX_WIDTH = 72;
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
 constexpr std::size_t PAGE_SIZE = 12;
 
 std::optional<int> readChoice(ui::Io& io, const std::string& prompt, int min, int max) {
@@ -123,7 +124,7 @@ ui::Block renderReport(ui::Hotkeys& keys, customer_orders::OrderStore& store,
     if (storeInfo == nullptr) {
         content.push_back(ui::paint(ui::t("請先登入店家帳號。", "Log in to a store account first."),
                                     ui::color::RED));
-        return ui::box(content, BOX_WIDTH, ui::color::LINE, ui::t("財務報表", "Finance"));
+        return ui::box(content, boxWidth(), ui::color::LINE, ui::t("財務報表", "Finance"));
     }
 
     content.push_back(ui::paint(ui::t("店家：", "Store: ") + storeInfo->name, ui::color::BOLD));
@@ -225,7 +226,7 @@ ui::Block renderReport(ui::Hotkeys& keys, customer_orders::OrderStore& store,
         table.push_back({ui::t("無資料", "No data"), "0", "$0"});
     }
     content.push_back(ui::renderTable(headers, table));
-    return ui::box(content, BOX_WIDTH, ui::color::LINE, ui::t("店家財務報表", "Store finance"));
+    return ui::box(content, boxWidth(), ui::color::LINE, ui::t("店家財務報表", "Store finance"));
 }
 
 }  // namespace
