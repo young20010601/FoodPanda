@@ -1,5 +1,6 @@
 #include "pickup/screen.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <ostream>
 #include <string>
@@ -13,11 +14,17 @@ namespace pickup {
 
 namespace {
 
-constexpr std::size_t BOX_WIDTH = 60;
-constexpr std::size_t INNER_WIDTH = BOX_WIDTH - 4;  // 框線和左右各 1 格空白
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
+std::size_t innerWidth() { return boxWidth() - 4; }  // 框線和左右各 1 格空白
 constexpr std::size_t BADGE_WIDTH = 5;              // 「[新] 」
 constexpr std::size_t TIME_WIDTH = 13;              // 「12-08 12:05  」
 constexpr std::size_t PRICE_WIDTH = 8;
+
+// 左邊補空白到 width 寬（靠右對齊）
+std::string padLeft(const std::string& text, std::size_t width) {
+    return std::string(width - std::min(width, ui::displayWidth(text)), ' ') + text;
+}
 
 // "2026-12-08 12:05" → "12-08 12:05"（畫面上不用年份）
 std::string shortTime(schedule::Minutes time) { return schedule::formatTime(time).substr(5); }
@@ -40,10 +47,11 @@ void addDueReservations(ui::Block& content, const std::string& studentId, const 
         }
         const common::Store* store = catalog.findStore(r->storeId);
         const std::string name = store ? store->name : ui::t("（店家已不存在）", "(store removed)");
-        const std::size_t nameWidth = INNER_WIDTH - BADGE_WIDTH - TIME_WIDTH - PRICE_WIDTH;
+        const std::size_t nameWidth = innerWidth() - BADGE_WIDTH - TIME_WIDTH - PRICE_WIDTH;
         content.push_back(std::string(BADGE_WIDTH, ' ') + ui::padRight(shortTime(r->time), TIME_WIDTH) +
                           ui::padRight(ui::fit(name, nameWidth), nameWidth) +
-                          ui::paint(money(schedule::totalPrice(*r, store)), ui::color::GREEN));
+                          // 金額靠右，對齊框的右邊
+                          ui::paint(padLeft(money(schedule::totalPrice(*r, store)), PRICE_WIDTH), ui::color::GREEN));
         ++count;
     }
     if (count == 0) {
@@ -61,7 +69,7 @@ void addNotices(ui::Block& content, const std::string& studentId, const NoticeSt
         content.push_back(ui::paint("     " + ui::t("還沒有取餐通知", "No notices yet"), ui::color::GRAY));
         return;
     }
-    const std::size_t textWidth = INNER_WIDTH - BADGE_WIDTH - TIME_WIDTH;
+    const std::size_t textWidth = innerWidth() - BADGE_WIDTH - TIME_WIDTH;
     for (std::size_t i = 0; i < mine.size() && i < SHOW_NOTICES; ++i) {
         const Notice& n = *mine[i];
         const std::string badge = n.read ? std::string(BADGE_WIDTH, ' ')
@@ -91,7 +99,7 @@ void runPickup(ui::Io& io, NoticeStore& store, const schedule::ScheduleStore& re
         addNotices(content, user->studentId, store);
     }
     ui::clearScreen(io.out);
-    printBlock(io, ui::box(content, BOX_WIDTH, ui::color::LINE, "🔔 " + ui::t("取餐提醒", "Pickup alerts")));
+    printBlock(io, ui::box(content, boxWidth(), ui::color::LINE, "🔔 " + ui::t("取餐提醒", "Pickup alerts")));
     if (user != nullptr) {
         store.markAllRead(user->studentId);  // 看過了，🔔 的數字就不再算這些通知
     }
