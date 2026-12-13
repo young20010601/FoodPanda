@@ -15,8 +15,9 @@ namespace complaint_review {
 
 namespace {
 
-constexpr std::size_t BOX_WIDTH = 60;
-constexpr std::size_t INNER_WIDTH = BOX_WIDTH - 4;  // 框線和左右各 1 格空白
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
+std::size_t innerWidth() { return boxWidth() - 4; }  // 框線和左右各 1 格空白
 constexpr std::size_t INDENT = 3;                   // 客訴文字往右縮排幾格
 
 void printBlock(ui::Io& io, const ui::Block& block) {
@@ -26,7 +27,7 @@ void printBlock(ui::Io& io, const ui::Block& block) {
 }
 
 void addIndented(ui::Block& content, const std::string& text, const char* color = nullptr) {
-    for (const auto& line : complaint::wrapText(text, INNER_WIDTH - INDENT)) {
+    for (const auto& line : complaint::wrapText(text, innerWidth() - INDENT)) {
         content.push_back(std::string(INDENT, ' ') + (color ? ui::paint(line, color) : line));
     }
 }
@@ -99,7 +100,7 @@ Notice doReview(ui::Io& io, complaint::ComplaintStore& store, int complaintId) {
         content.push_back("1 " + acceptText + "   2 " + ui::t("駁回", "Reject") + "   0 " + ui::t("返回", "Back"));
     }
     ui::clearScreen(io.out);
-    printBlock(io, ui::box(content, BOX_WIDTH, ui::color::LINE, "💵 " + ui::t("客訴內容", "Complaint")));
+    printBlock(io, ui::box(content, boxWidth(), ui::color::LINE, "💵 " + ui::t("客訴內容", "Complaint")));
     if (!pending) {
         ui::waitEnter(io);  // 處理過不能再改，只能看
         return {};
@@ -183,7 +184,7 @@ ui::Block renderList(ui::Hotkeys& keys, complaint::ComplaintStore& store, int st
     }
     content.push_back("");
     content.push_back(ui::paint(ui::t("輸入客訴號碼查看與處理", "Pick a complaint to view or handle"), ui::color::GRAY));
-    return ui::box(content, BOX_WIDTH, ui::color::LINE, "💵 " + ui::t("客訴退款", "Refunds"));
+    return ui::box(content, boxWidth(), ui::color::LINE, "💵 " + ui::t("客訴退款", "Refunds"));
 }
 
 }  // namespace
