@@ -3,8 +3,10 @@
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 
+#include "customer_orders/customer_orders.h"
 #include "menu/menu.h"
 #include "schedule/schedule.h"
 #include "ui/widgets.h"
@@ -29,6 +31,26 @@ bool payByCard(ui::Io& io, const std::string& studentId, int amount, std::string
 // 查看、取消自己的預約
 void runSchedule(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog, const Clock& clock,
                  const Payer& payer = payByCard);
+
+// ── 時間到了自動送出訂單 ──
+
+// 把一筆已付款的預約轉成一般訂單（跟購物車結帳存的格式一樣：信用卡付款、逐店明細、運費、折扣），
+// 訂單時間是預約時間。沒付款的舊預約轉不出來，回傳 nullopt
+std::optional<customer_orders::OrderRecord> toOrder(const Reservation& reservation);
+
+// 送出一筆預約：成功回傳 true；失敗回傳 false 並把原因寫進 error（這筆預約會留著，下次再試）
+using Submitter = std::function<bool(const Reservation& reservation, std::string& error)>;
+
+// 正式的送出：存進 customer_orders（訂單與記帳、確認收餐、評論、客訴都看得到）、系所排行榜 +1、
+// 🔔 通知顧客「預約的訂單已送出」
+bool submitAsOrder(const Reservation& reservation, std::string& error);
+
+// 把 store 裡所有人已經到時間、已付款的預約用 submit 送出，送出成功的從預約移除。回傳送出幾筆
+int submitDue(ScheduleStore& store, Minutes now, const Submitter& submit);
+
+// submitDue(reservations(), nowTaipei(), submitAsOrder)。程式啟動、畫前台首頁、打開預約畫面時呼叫，
+// 所以只要程式開著，時間到了就會送出；程式關著時，下次打開就補送
+int submitDueReservations();
 
 // main 一開始呼叫一次（要在 menu::registerMenuFeature 之後）：
 // 讀入預約、接上首頁「⏰ 預約訂餐」（首頁 🔔 的數字由 pickup 模組算，會用到 dueCount）
