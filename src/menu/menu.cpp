@@ -20,6 +20,7 @@ constexpr char SEPARATOR = '|';
 constexpr std::size_t STORE_FIELDS = 5;  // S|店家編號|店名|種類|商圈
 constexpr std::size_t ITEM_FIELDS = 6;   // I|店家編號|餐點編號|名稱|價格|庫存
 constexpr std::size_t EDITED_FIELDS = 2; // E|店家編號（這家店在後台改過）
+constexpr std::size_t SALE_FIELDS = 3;   // D|餐點編號|原價（這道餐點正在特價，I 行的價格是特價）
 // 第一行 #defaults|N|指紋：已經匯入過 defaultStores() 的前 N 家，以及當時預設店家表的指紋
 // （舊檔案的第一行只有 #defaults|N，沒有指紋，讀檔時視為指紋不同）
 const std::string DEFAULTS_TAG = "#defaults";
@@ -99,6 +100,7 @@ int StoreCatalog::load(const std::filesystem::path& path) {
     stores_.clear();
     importedDefaults_ = 0;
     edited_.clear();
+    originalPrices_.clear();
 
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
@@ -149,6 +151,15 @@ int StoreCatalog::load(const std::filesystem::path& path) {
             edited_.insert(*id);
             continue;
         }
+        // D|餐點編號|原價：餐點那一行必須先出現，原價要比現在的價格（特價）高
+        if (f[0] == "D" && f.size() == SALE_FIELDS && id) {
+            const common::MenuItem* item = findItem(*id);
+            const auto original = common::parseInt(f[2]);
+            if (item != nullptr && original && *original > item->price && *original <= MAX_PRICE) {
+                originalPrices_[*id] = *original;
+                continue;
+            }
+        }
         ++skipped;
     }
     // 有人改了程式裡的預設店家（指紋不同），先把已匯入的預設店家更新成最新版
@@ -189,6 +200,10 @@ int StoreCatalog::syncDefaults() {
             }
         }
         if (!conflict) {
+            // 換成預設資料後價格回到預設值，這家店原本的特價紀錄不再成立
+            for (const auto& item : target->items) {
+                originalPrices_.erase(item.id);
+            }
             *target = latest;
             ++synced;
         }
@@ -239,6 +254,11 @@ bool StoreCatalog::save() const {
     file << DEFAULTS_TAG << SEPARATOR << importedDefaults_ << SEPARATOR << defaultsFingerprint() << '\n';
     for (const auto& s : stores_) {
         writeStore(file, s);
+        for (const auto& item : s.items) {
+            if (const auto sale = originalPrices_.find(item.id); sale != originalPrices_.end()) {
+                file << 'D' << SEPARATOR << item.id << SEPARATOR << sale->second << '\n';
+            }
+        }
         if (edited_.contains(s.id)) {
             file << 'E' << SEPARATOR << s.id << '\n';
         }
@@ -284,6 +304,8 @@ std::string editMessage(EditResult result) {
         case EditResult::Full:
             return ui::t("這家店最多 " + std::to_string(MAX_ITEMS_PER_STORE) + " 道餐點。",
                          "A store can have at most " + std::to_string(MAX_ITEMS_PER_STORE) + " items.");
+        case EditResult::BadSalePrice:
+            return ui::t("特價要比原價低，至少 1 元。", "Sale price must be at least 1 and below the original price.");
     }
     return "";
 }
@@ -384,7 +406,44 @@ EditResult StoreCatalog::setPrice(int itemId, int price) {
         return EditResult::BadPrice;
     }
     store->items[index].price = price;
+    originalPrices_.erase(itemId);  // 改價格就是取消特價
     return markEdited(store->id);
+}
+
+EditResult StoreCatalog::setSalePrice(int itemId, int salePrice) {
+    std::size_t index = 0;
+    common::Store* store = storeOfItem(itemId, index);
+    if (store == nullptr) {
+        return EditResult::NoSuchItem;
+    }
+    common::MenuItem& item = store->items[index];
+    const int original = originalPrice(itemId).value_or(item.price);
+    if (salePrice <= 0 || salePrice >= original) {
+        return EditResult::BadSalePrice;
+    }
+    originalPrices_[itemId] = original;
+    item.price = salePrice;
+    return markEdited(store->id);
+}
+
+EditResult StoreCatalog::clearSale(int itemId) {
+    std::size_t index = 0;
+    common::Store* store = storeOfItem(itemId, index);
+    if (store == nullptr) {
+        return EditResult::NoSuchItem;
+    }
+    const auto sale = originalPrices_.find(itemId);
+    if (sale == originalPrices_.end()) {
+        return EditResult::Ok;
+    }
+    store->items[index].price = sale->second;
+    originalPrices_.erase(sale);
+    return markEdited(store->id);
+}
+
+std::optional<int> StoreCatalog::originalPrice(int itemId) const {
+    const auto sale = originalPrices_.find(itemId);
+    return sale == originalPrices_.end() ? std::nullopt : std::optional<int>(sale->second);
 }
 
 EditResult StoreCatalog::setStock(int itemId, int stock) {
@@ -407,6 +466,7 @@ EditResult StoreCatalog::removeItem(int itemId) {
         return EditResult::NoSuchItem;
     }
     store->items.erase(store->items.begin() + static_cast<std::ptrdiff_t>(index));
+    originalPrices_.erase(itemId);
     return markEdited(store->id);
 }
 
