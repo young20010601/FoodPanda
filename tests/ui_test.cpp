@@ -65,6 +65,19 @@ TEST(DisplayWidthTest, CountsCjkAndEmojiAsTwo) {
     EXPECT_EQ(ui::displayWidth(""), 0u);
 }
 
+// 程式會印出的符號在 Windows Terminal 和 VS Code 終端機上的寬度
+TEST(DisplayWidthTest, SymbolsMatchTerminalWidths) {
+    EXPECT_EQ(ui::displayWidth("➕"), 2u);  // emoji 樣式的加號
+    EXPECT_EQ(ui::displayWidth("➖➗"), 4u);
+    EXPECT_EQ(ui::displayWidth("✍️"), 2u);  // 1 格的 ✍ 加上 U+FE0F 變成 2 格 emoji
+    EXPECT_EQ(ui::displayWidth("⭐️"), 2u);  // 本來就 2 格，U+FE0F 不再加
+    EXPECT_EQ(ui::displayWidth("✍"), 1u);
+    // 寬度不明確的符號（方框、…、·、→、★）在 Windows Terminal 算 1 格
+    EXPECT_EQ(ui::displayWidth("─│╭╮╰╯…·→←★☆×▀▄█"), 16u);
+    // 截斷時 ✍️ 整個算 2 格
+    EXPECT_EQ(ui::fit("✍️寫評論", 5), "✍️寫…");
+}
+
 TEST(DisplayWidthTest, IgnoresAnsiCodes) {
     EXPECT_EQ(ui::displayWidth(ui::paint("訂單", ui::color::RED)), 4u);
     EXPECT_EQ(ui::displayWidth(ui::paint("訂單", "\x1b[1;97;45m")), 4u);

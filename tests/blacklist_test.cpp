@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include "blacklist/blacklist.h"
+#include "schedule/schedule.h"
 
 namespace {
 
@@ -64,6 +65,26 @@ TEST(BlacklistTest, SavesRecordAndReloadsIt) {
     EXPECT_EQ(records.front().aliasId, aliases.front().id);
     EXPECT_EQ(records.front().storeId, 1);
     EXPECT_EQ(records.front().behavior, "店內大聲吵架");
+}
+
+TEST(BlacklistTest, CreatedAtIsTaipeiTime) {
+    TemporaryBlacklist file;
+    blacklist::BlacklistStore store;
+    std::string error;
+
+    ASSERT_TRUE(store.load(file.path(), error)) << error;
+    ASSERT_EQ(store.addAlias("B12902001", "暴怒哥"), blacklist::AddResult::Ok);
+    const auto aliasId = store.aliasesOf("B12902001").front().id;
+    // 建立時間要跟其他模組一樣是台灣時間（UTC+8），不是 UTC；前後各取一次，跨分鐘也不會失敗
+    const std::string before = schedule::formatTime(schedule::nowTaipei());
+    ASSERT_EQ(store.addRecord("B12902001", aliasId, 1, "店內大聲吵架", "2026-12-08 18:30"),
+              blacklist::AddResult::Ok);
+    const std::string after = schedule::formatTime(schedule::nowTaipei());
+    const auto records = store.recordsOf("B12902001");
+    ASSERT_EQ(records.size(), 1u);
+    EXPECT_TRUE(blacklist::validTimestamp(records.front().createdAt));
+    EXPECT_GE(records.front().createdAt, before);
+    EXPECT_LE(records.front().createdAt, after);
 }
 
 TEST(BlacklistTest, OnlyAllowsOwningStoreToDeleteRecord) {

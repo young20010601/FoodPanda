@@ -225,7 +225,8 @@ ui::Block renderFilter(ui::Hotkeys& keys, FilterState& state, const std::vector<
     }
     screen.push_back("");
 
-    const std::vector<StoreInfo> results = apply(stores, state.options);
+    // 寫明 filter::，避免參數是 std::vector 時也找到 std::apply（MinGW 的標頭會因此編譯失敗）
+    const std::vector<StoreInfo> results = filter::apply(stores, state.options);
     if (results.empty()) {
         screen.push_back(ui::paint(ui::t("沒有符合條件的店家，換個條件試試看", "No stores match. Try other filters."),
                                    ui::color::YELLOW));
