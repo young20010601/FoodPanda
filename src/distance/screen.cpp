@@ -89,7 +89,7 @@ void runDistanceScreen(ui::Io& io) {
         if (!notice.empty()) {
             content.push_back(ui::paint(notice, ui::color::RED));
         }
-        return ui::box(content, 92, ui::color::LINE,
+        return ui::box(content, ui::screenWidth(), ui::color::LINE,
                        ui::t("📍 使用者與餐廳距離", "📍 Distance estimate"));
     });
 }
