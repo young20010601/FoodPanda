@@ -1515,3 +1515,267 @@ TEST(ScreenSizeTest, WidthAndHeightFollowSwitch) {
     ui::setFullScreenEnabled(false);
     ui::setScreenSize(ui::DEFAULT_SCREEN);
 }
+
+// ── 全螢幕：版面 ──
+
+namespace {
+
+// 測試全螢幕時打開總開關並設定視窗大小；離開時恢復成關閉（其他測試的輸出跟以前一樣）
+struct FullScreenOn {
+    explicit FullScreenOn(ui::ScreenSize size) {
+        ui::setFullScreenEnabled(true);
+        ui::setScreenSize(size);
+    }
+    ~FullScreenOn() {
+        ui::setFullScreenEnabled(false);
+        ui::setScreenSize(ui::DEFAULT_SCREEN);
+    }
+    FullScreenOn(const FullScreenOn&) = delete;
+    FullScreenOn& operator=(const FullScreenOn&) = delete;
+};
+
+// 全螢幕的一次畫面：rows[i] 是用游標定位印在第 i+1 列的文字；cursorRow、cursorCol 是最後游標停的位置
+struct Frame {
+    std::vector<std::string> rows;
+    std::size_t cursorRow = 0;
+    std::size_t cursorCol = 0;
+};
+
+// 從 text[pos] 讀「ESC [ 列 ; 欄 H」，讀到就回傳 true 並把 pos 移到後面
+bool readPosition(const std::string& text, std::size_t& pos, std::size_t& row, std::size_t& col) {
+    std::size_t i = pos;
+    if (text.compare(i, 2, "\x1b[") != 0) {
+        return false;
+    }
+    i += 2;
+    std::size_t numbers[2] = {0, 0};
+    for (int part = 0; part < 2; ++part) {
+        const std::size_t start = i;
+        while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) {
+            numbers[part] = numbers[part] * 10 + static_cast<std::size_t>(text[i] - '0');
+            ++i;
+        }
+        if (i == start || i >= text.size() || text[i] != (part == 0 ? ';' : 'H')) {
+            return false;
+        }
+        ++i;
+    }
+    pos = i;
+    row = numbers[0];
+    col = numbers[1];
+    return true;
+}
+
+// 把輸出切成一次一次的畫面（每次清畫面開始一個新畫面），只留有定位到列的畫面
+std::vector<Frame> framesOf(const std::string& out) {
+    const std::string clear = "\x1b[2J\x1b[3J\x1b[H";
+    std::vector<Frame> frames;
+    for (auto start = out.find(clear); start != std::string::npos;) {
+        const auto next = out.find(clear, start + clear.size());
+        const std::string chunk = out.substr(start + clear.size(), next == std::string::npos ? std::string::npos
+                                                                                             : next - start - clear.size());
+        Frame frame;
+        std::size_t pos = 0;
+        std::string* current = nullptr;
+        while (pos < chunk.size()) {
+            std::size_t row = 0;
+            std::size_t col = 0;
+            if (chunk[pos] == '\x1b' && readPosition(chunk, pos, row, col)) {
+                if (col == 1 && row == frame.rows.size() + 1) {
+                    frame.rows.emplace_back();
+                    current = &frame.rows.back();
+                } else {
+                    current = nullptr;
+                    frame.cursorRow = row;
+                    frame.cursorCol = col;
+                }
+                continue;
+            }
+            if (current != nullptr) {
+                *current += chunk[pos];
+            }
+            ++pos;
+        }
+        if (!frame.rows.empty()) {
+            frames.push_back(frame);
+        }
+        start = next;
+    }
+    return frames;
+}
+
+// 每個畫面都剛好 size.rows 列、每列剛好 size.cols 格，游標停在最後一列
+void expectExactFrames(const std::string& out, ui::ScreenSize size, const std::string& where) {
+    const auto frames = framesOf(out);
+    ASSERT_FALSE(frames.empty()) << where;
+    for (std::size_t f = 0; f < frames.size(); ++f) {
+        ASSERT_EQ(frames[f].rows.size(), size.rows) << where << " frame " << f;
+        for (std::size_t r = 0; r < frames[f].rows.size(); ++r) {
+            EXPECT_EQ(ui::displayWidth(frames[f].rows[r]), size.cols) << where << " frame " << f << " row " << r + 1;
+            EXPECT_EQ(frames[f].rows[r].find('\n'), std::string::npos) << where << " frame " << f << " row " << r + 1;
+        }
+        EXPECT_EQ(frames[f].cursorRow, size.rows) << where << " frame " << f;
+    }
+}
+
+// 去掉顏色碼和行尾空白，比對文字用
+std::string plain(const std::string& text) {
+    std::string result;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\x1b') {
+            while (i < text.size() && !std::isalpha(static_cast<unsigned char>(text[i]))) {
+                ++i;
+            }
+            continue;
+        }
+        result += text[i];
+    }
+    return result.substr(0, result.find_last_not_of(' ') + 1);
+}
+
+const std::vector<ui::ScreenSize> SIZES = {{100, 40}, {120, 50}, {133, 41}, {160, 60}, {250, 80}};
+
+// 一個有 lines 行的畫面，每行一個按鈕；按下的號碼記在 pressed
+std::string runLongPage(const std::string& input, std::size_t lines, std::vector<int>* pressed = nullptr) {
+    std::istringstream in(input);
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runScreen(
+        io,
+        [&](ui::Hotkeys& keys) {
+            ui::Block block;
+            for (std::size_t i = 1; i <= lines; ++i) {
+                const int number = keys.nextNumber();
+                block.push_back(keys.add([pressed, number](ui::Io&) {
+                    if (pressed != nullptr) {
+                        pressed->push_back(number);
+                    }
+                }) + " 第 " + std::to_string(i) + " 行");
+            }
+            return block;
+        },
+        {"長頁面", "Long"});
+    return out.str();
+}
+
+}  // namespace
+
+TEST(FullScreenTest, FitColoredKeepsColorsAndCountsWidth) {
+    const std::string text = ui::paint("便當", ui::color::RED) + "abc🍱def";
+    EXPECT_EQ(ui::fitColored(text, 20), text);  // 放得下就原樣
+    const std::string cut = ui::fitColored(text, 6);
+    EXPECT_EQ(ui::displayWidth(cut), 6u);
+    EXPECT_EQ(plain(cut), "便當a…");
+    EXPECT_TRUE(contains(cut, ui::color::RED));
+    EXPECT_TRUE(cut.ends_with(std::string("…") + ui::color::BASE));
+    // emoji 放不下的那一格：寬度不會超過
+    EXPECT_LE(ui::displayWidth(ui::fitColored(text, 8)), 8u);
+    EXPECT_EQ(plain(ui::fitColored(text, 8)), "便當abc…");
+}
+
+TEST(FullScreenTest, EveryRowFillsWindowOnShortPage) {
+    for (const auto size : SIZES) {
+        const FullScreenOn on(size);
+        const std::string out = runTitledPage("\n9\n1\n0\n");  // 空行、錯誤號碼、按下、返回
+        expectExactFrames(out, size, std::to_string(size.cols) + "x" + std::to_string(size.rows));
+        const auto frames = framesOf(out);
+        const Frame& f = frames.front();
+        // 導覽列在最上面；倒數第 2 列是說明、最後一列是提示，游標停在提示後面
+        EXPECT_EQ(plain(f.rows[1]), "訂單");
+        EXPECT_EQ(plain(f.rows[size.rows - 2]), "0 返回／離開   L English   橘色數字就是按鈕");
+        EXPECT_EQ(plain(f.rows[size.rows - 1]), "輸入號碼後按 Enter >");
+        EXPECT_EQ(f.cursorCol, ui::displayWidth("輸入號碼後按 Enter > ") + 1);
+        // 背景色：每一列從白底開始
+        for (const auto& row : f.rows) {
+            EXPECT_TRUE(row.starts_with(ui::color::BASE));
+        }
+    }
+}
+
+TEST(FullScreenTest, ErrorShowsOnMessageRow) {
+    const ui::ScreenSize size{100, 40};
+    const FullScreenOn on(size);
+    const auto frames = framesOf(runTitledPage("9\n0\n"));
+    ASSERT_EQ(frames.size(), 2u);
+    EXPECT_EQ(plain(frames[1].rows[size.rows - 3]), "畫面上沒有這個號碼，請再試一次。");
+    EXPECT_EQ(plain(frames[0].rows[size.rows - 3]), "");
+}
+
+TEST(FullScreenTest, LongPageSplitsIntoPagesShowingEveryLine) {
+    for (const auto size : SIZES) {
+        const std::string where = std::to_string(size.cols) + "x" + std::to_string(size.rows);
+        const FullScreenOn on(size);
+        constexpr std::size_t LINES = 130;
+        const std::size_t perPage = size.rows - 5;  // 導覽列 2 列、訊息、說明、提示
+        const std::size_t pages = (LINES + perPage - 1) / perPage;
+        // 一直按「下一頁」（號碼是 LINES + 2），多按幾次也停在最後一頁
+        std::string input;
+        for (std::size_t i = 0; i < pages + 1; ++i) {
+            input += std::to_string(LINES + 2) + "\n";
+        }
+        input += std::to_string(LINES + 1) + "\n";  // 上一頁
+        input += "1\n" + std::to_string(LINES) + "\n0\n";  // 不在這一頁的號碼也按得到
+        std::vector<int> pressed;
+        const std::string out = runLongPage(input, LINES, &pressed);
+        expectExactFrames(out, size, where);
+        const auto frames = framesOf(out);
+        std::set<std::string> seen;
+        for (const auto& f : frames) {
+            for (std::size_t r = 2; r + 3 < f.rows.size(); ++r) {
+                if (!plain(f.rows[r]).empty()) {
+                    seen.insert(plain(f.rows[r]));
+                }
+            }
+        }
+        for (std::size_t i = 1; i <= LINES; ++i) {
+            EXPECT_TRUE(seen.contains(std::to_string(i) + " 第 " + std::to_string(i) + " 行")) << where << " line " << i;
+        }
+        EXPECT_EQ(plain(frames.front().rows[size.rows - 3]), "第 1／" + std::to_string(pages) + " 頁   " +
+                                                                  std::to_string(LINES + 1) + " 上一頁   " +
+                                                                  std::to_string(LINES + 2) + " 下一頁");
+        EXPECT_TRUE(contains(plain(frames.back().rows[size.rows - 3]),
+                             "第 " + std::to_string(pages - 1) + "／" + std::to_string(pages) + " 頁"));
+        EXPECT_EQ(pressed, (std::vector<int>{1, static_cast<int>(LINES)})) << where;
+    }
+}
+
+TEST(FullScreenTest, TooWideLinesAreCutWithEllipsis) {
+    for (const auto size : SIZES) {
+        const FullScreenOn on(size);
+        std::istringstream in("0\n");
+        std::ostringstream out;
+        ui::Io io{in, out};
+        std::string wide;
+        for (int i = 0; i < 60; ++i) {
+            wide += ui::paint("便當", ui::color::RED) + "🍱a";
+        }
+        ui::runScreen(io, [&](ui::Hotkeys&) { return ui::Block{wide, "短"}; }, {"很寬", "Wide"});
+        expectExactFrames(out.str(), size, std::to_string(size.cols));
+        const auto frames = framesOf(out.str());
+        EXPECT_TRUE(plain(frames.front().rows[2]).ends_with("…"));
+        EXPECT_EQ(plain(frames.front().rows[3]), "短");
+    }
+}
+
+TEST(FullScreenTest, CountdownSitsAtRightEdge) {
+    const ui::ScreenSize size{150, 45};
+    const FullScreenOn on(size);
+    FakeDelivery fake;
+    fake.status = ui::DeliveryStatus{1, ETA_T0 + std::chrono::minutes{12}};
+    ui::setDeliveryCountdownVisible(true);
+    const auto frames = framesOf(runTitledPage("0\n"));
+    ui::setDeliveryCountdownVisible(false);
+    ASSERT_FALSE(frames.empty());
+    EXPECT_TRUE(plain(frames.front().rows[1]).ends_with("約 12 分鐘送達"));
+    EXPECT_EQ(ui::displayWidth(plain(frames.front().rows[1])), size.cols);
+}
+
+TEST(FullScreenTest, AnimatedFramesAlsoFillWindow) {
+    const ui::ScreenSize size{120, 50};
+    const FullScreenOn on(size);
+    const AnimationsOn animations;
+    const std::string out = runLongPage("102\n1\n0\n", 100);  // 下一頁（有按下回饋）、按第 1 個、返回
+    expectExactFrames(out, size, "animated");
+    EXPECT_GE(framesOf(out).size(), 4u);  // 第一頁、按下回饋、第二頁、按下回饋、…
+    EXPECT_FALSE(waits.empty());
+}

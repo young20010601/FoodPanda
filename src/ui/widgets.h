@@ -59,6 +59,8 @@ std::string padRight(const std::string& text, std::size_t width);
 std::string center(const std::string& text, std::size_t width);
 // 截斷到指定顯示寬度，超過時結尾改成「…」（只用在沒有顏色碼的文字）
 std::string fit(const std::string& text, std::size_t width);
+// 跟 fit 一樣截斷加「…」，但可以有顏色碼：顏色碼不算寬度、照樣保留，結尾補 color::BASE 回到白底
+std::string fitColored(const std::string& text, std::size_t width);
 
 // 畫面標題列
 void printHeader(std::ostream& out, const std::string& title);
