@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "common/input.h"
+#include "prep_time/prep_time.h"
 #include "store_account/screen.h"
 #include "ui/features.h"
 
@@ -302,7 +303,8 @@ std::vector<ui::StoreCard> homeCards(const StoreCatalog& data) {
                 meters = d.meters;
             }
         }
-        const int minutes = 15 + meters / 100;      // 備餐 15 分鐘，再加上每 100 公尺 1 分鐘
+        // 備餐時間用店家在後台設定的值（沒設定 15 分鐘），再加上每 100 公尺 1 分鐘
+        const int minutes = prep_time::minutesOf(s.id).value_or(prep_time::DEFAULT_MINUTES) + meters / 100;
         const int fee = meters <= 700 ? 15 : 25;    // 700 公尺內外送費 15 元，再遠 25 元
         cards.push_back({icon(s.category), s.name, 0, 0, minutes, fee, meters, ""});
     }
