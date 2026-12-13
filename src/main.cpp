@@ -17,6 +17,7 @@
 #include "payment/screen.h"
 #include "partners/screen.h"
 #include "pickup/screen.h"
+#include "prep_time/screen.h"
 #include "review/screen.h"
 #include "review_reply/screen.h"
 #include "ranking/ranking.h"
@@ -41,6 +42,7 @@ int main() {
     complaint::registerComplaintFeature();  // 要在 menu 之後：客訴要選店家
     complaint_review::registerComplaintReviewFeature();  // 要在 complaint 之後：客訴要先讀檔
     customer_orders::registerCustomerOrdersFeature();
+    prep_time::registerPrepTimeFeature();  // 要在 menu、customer_orders 之後：外送倒數要查店家和訂單
     review::registerReviewFeature();  // 要在 menu 之後：看評論要選店家
     review_reply::registerReviewReplyFeature();  // 要在 review 之後：評論要先讀檔
     filter::registerFilterFeature();  // 要在 menu、review 之後：篩選要看店家和評分
