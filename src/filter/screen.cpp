@@ -12,11 +12,20 @@ namespace filter {
 
 namespace {
 
-constexpr std::size_t SCREEN_WIDTH = 92;
-constexpr std::size_t OPTION_WIDTH = 28;  // 條件按鈕一格的寬度，一行放三個
-constexpr std::size_t NAME_WIDTH = 26;    // 店名那一欄
-constexpr std::size_t CHOICE_WIDTH = 17;  // 展開清單裡一個選項的寬度，一行放五個
+constexpr std::size_t OPTIONS_PER_ROW = 3;
 constexpr std::size_t CHOICES_PER_ROW = 5;
+
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
+
+// 條件按鈕一格的寬度：框內平分成一行三個
+std::size_t optionWidth() { return (boxWidth() - 4) / OPTIONS_PER_ROW; }
+
+// 展開清單裡一個選項的寬度：框內平分成一行五個（畫面 92 格時是 17）
+std::size_t choiceWidth() { return (boxWidth() - 4) / CHOICES_PER_ROW; }
+
+// 店名那一欄：畫面 92 格時 26 格，畫面變寬時多出來的寬度都給店名
+std::size_t nameWidth() { return 26 + boxWidth() - std::min(boxWidth(), ui::LEGACY_WIDTH); }
 
 std::string categoryLabel(const std::string& category) {
     if (category.empty()) {
@@ -139,14 +148,14 @@ std::vector<Choice> choicesFor(Panel panel, const Options& o, const std::vector<
     return list;
 }
 
-// 一個條件按鈕：「號碼 名稱：目前的選項 ▾」，補到 OPTION_WIDTH 寬。
+// 一個條件按鈕：「號碼 名稱：目前的選項 ▾」，補到 optionWidth() 寬。
 // 按了展開這個條件的選項清單；已經展開的再按一次收起來
 std::string panelButton(ui::Hotkeys& keys, FilterState& state, Panel panel, const std::string& value) {
     const std::string key = keys.add([&state, panel](ui::Io&) {
         state.open = state.open == panel ? Panel::None : panel;
     });
     const std::string arrow = state.open == panel ? " ▴" : " ▾";
-    return ui::padRight(key + " " + panelName(panel) + "：" + ui::paint(value, ui::color::BOLD) + arrow, OPTION_WIDTH);
+    return ui::padRight(key + " " + panelName(panel) + "：" + ui::paint(value, ui::color::BOLD) + arrow, optionWidth());
 }
 
 // 展開的選項清單：一行 CHOICES_PER_ROW 個，目前選的打勾；選了就套用、回到第 1 頁、收起清單
@@ -161,7 +170,7 @@ ui::Block choicePanel(ui::Hotkeys& keys, FilterState& state, const std::vector<s
             state.open = Panel::None;
         });
         const std::string label = c.current ? ui::paint("✓" + c.label, ui::color::GREEN) : c.label;
-        row += ui::padRight(key + " " + label, CHOICE_WIDTH);
+        row += ui::padRight(key + " " + label, choiceWidth());
         if (++count % CHOICES_PER_ROW == 0) {
             lines.push_back(row);
             row.clear();
@@ -170,7 +179,7 @@ ui::Block choicePanel(ui::Hotkeys& keys, FilterState& state, const std::vector<s
     if (!row.empty()) {
         lines.push_back(row);
     }
-    return ui::box(lines, SCREEN_WIDTH, ui::color::KEY, ui::t(" 選擇", " Choose ") + panelName(state.open) + " ");
+    return ui::box(lines, boxWidth(), ui::color::KEY, ui::t(" 選擇", " Choose ") + panelName(state.open) + " ");
 }
 
 // 評分文字：「★4.3（12 則）」，沒有評論是「尚無評論」
@@ -186,7 +195,7 @@ std::string ratingText(const StoreInfo& s) {
 std::string storeLine(const StoreInfo& s, const std::string& key) {
     std::string detail = categoryLabel(s.category) + "・" + s.area;
     detail += " · " + (s.minPrice >= 0 ? "$" + std::to_string(s.minPrice) + ui::t(" 起", "+") : ui::t("無餐點", "No items"));
-    std::string line = key + " 🏪 " + ui::padRight(ui::fit(s.name, NAME_WIDTH), NAME_WIDTH) +
+    std::string line = key + " 🏪 " + ui::padRight(ui::fit(s.name, nameWidth()), nameWidth()) +
                        ui::paint(" · " + detail + " · ", ui::color::GRAY) +
                        ui::paint(ratingText(s), s.reviewCount > 0 ? ui::color::YELLOW : ui::color::GRAY);
     if (s.partner) {
@@ -214,7 +223,7 @@ ui::Block renderFilter(ui::Hotkeys& keys, FilterState& state, const std::vector<
                               }) +
                               " " + ui::t("清除全部條件", "Clear all");
 
-    ui::Block screen = ui::box({row1, row2, clear}, SCREEN_WIDTH, ui::color::LINE, ui::t(" 🎯 篩選條件 ", " 🎯 Filters "));
+    ui::Block screen = ui::box({row1, row2, clear}, boxWidth(), ui::color::LINE, ui::t(" 🎯 篩選條件 ", " 🎯 Filters "));
     if (state.open != Panel::None) {
         const ui::Block panel = choicePanel(keys, state, areas);
         screen.insert(screen.end(), panel.begin(), panel.end());
