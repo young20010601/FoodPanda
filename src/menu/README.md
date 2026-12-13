@@ -45,6 +45,7 @@ const auto hotpot = menu::catalog().storesIn("火鍋");  // 某個種類的店�
 | `menu.h` | `defaultStores()` | 內建的 50 家預設店家（資料在 `default_stores.cpp`） |
 | `menu.h` | `defaultsFingerprint()` | 預設店家表的指紋；資料檔記錄的指紋不同時，`load` 會自動同步預設店家 |
 | `menu.h` | `addItem`、`renameItem`、`setPrice`、`setStock`、`removeItem`、`findItem`、`isEdited`、`editMessage` | 後台修改菜單（見下方「後台修改菜單」） |
+| `menu.h` | `setSalePrice`、`clearSale`、`originalPrice` | 餐點特價（見下方「特價」） |
 
 ## 新增或修改預設店家
 
@@ -89,7 +90,10 @@ data.removeItem(itemId);
 | --- | --- | --- |
 | `addItem(storeId, name, price, stock = -1)` | 新增餐點，排在那家店最後面，編號自動給 | `NoSuchStore`、`BadName`、`BadPrice`、`BadStock`、`DuplicateName`（同店同名）、`Full`（超過 99 道） |
 | `renameItem(itemId, name)` | 改餐點名稱 | `NoSuchItem`、`BadName`、`DuplicateName` |
-| `setPrice(itemId, price)` | 改價格（1～100000） | `NoSuchItem`、`BadPrice` |
+| `setPrice(itemId, price)` | 改價格（1～100000）；特價中的餐點會一起取消特價 | `NoSuchItem`、`BadPrice` |
+| `setSalePrice(itemId, salePrice)` | 設定特價（1～原價減 1） | `NoSuchItem`、`BadSalePrice` |
+| `clearSale(itemId)` | 取消特價、恢復原價；沒在特價就什麼都不做 | `NoSuchItem` |
+| `originalPrice(itemId)` | 特價中回傳原價，沒在特價回傳空值（`std::optional<int>`） | |
 | `setStock(itemId, stock)` | 改庫存；`0` 售完時前台變灰色、按不到 | `NoSuchItem`、`BadStock` |
 | `removeItem(itemId)` | 刪除餐點 | `NoSuchItem` |
 | `findItem(itemId)` | 用餐點編號找餐點 | 找不到回傳 `nullptr` |
@@ -98,9 +102,21 @@ data.removeItem(itemId);
 
 失敗時什麼都不會改。目前還沒有新增、刪除店家或改店名的函式，需要的話跟負責 menu 的組員說。
 
+## 特價
+
+店家可以把單一餐點設成特價。**特價時 `MenuItem::price` 就是特價**，原價另外記在 menu 裡，所以購物車、拼單、訂單、報表照舊讀 `price` 就會收特價，不用改程式。要顯示原價的話：
+
+```cpp
+if (const auto original = menu::catalog().originalPrice(item.id)) {
+    // 特價中：item.price 是特價，*original 是原價
+}
+```
+
+前台菜單的特價餐點會顯示金色的特價，後面接灰色的「原價$N」。
+
 ## 後台操作
 
-登入店家後，在後台選擇「菜單與庫存」即可管理目前登入店家的菜單；不會列出或允許修改其他店家。可新增餐點，或選取既有餐點修改名稱、價格、庫存。價格限 1～100000 元；庫存 `-1` 是不限量、`0` 是售完、正數是剩餘份數。永久刪除會先要求確認，售完則保留餐點資料，只把庫存設為 0。
+登入店家後，在後台選擇「菜單與庫存」即可管理目前登入店家的菜單；不會列出或允許修改其他店家。可新增餐點，或選取既有餐點修改名稱、價格、庫存。價格限 1～100000 元；庫存 `-1` 是不限量、`0` 是售完、正數是剩餘份數。永久刪除會先要求確認，售完則保留餐點資料，只把庫存設為 0。選取餐點後按「5 設定特價」輸入特價（輸入 0 取消），特價中會多一個「6 取消特價」；餐點列表上特價中的餐點標「（特價）」。
 
 每次成功修改都會立即寫入 `data/stores.txt`。前後台共用 `menu::catalog()`，因此顧客重新開啟該店菜單時會看到最新內容；重新啟動後修改也會保留。
 

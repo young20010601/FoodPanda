@@ -2,6 +2,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -716,4 +717,165 @@ TEST_F(MenuFileTest, FeatureRegisteredFromHome) {
     ui::Io io{in, out};
     ui::openFeature(io, ui::Feature::Menu, "台一牛奶大王");
     EXPECT_NE(out.str().find("芒果牛奶冰"), std::string::npos);
+}
+
+// ── 特價 ──
+
+TEST_F(MenuFileTest, SalePriceBecomesPriceAndFrontendShowsOriginal) {
+    // 前台畫菜單用全域的 menu::catalog() 查原價，所以這裡用全域的資料
+    menu::catalog().load(path_);
+    const int item = menu::catalog().findStore(1)->items[0].id;
+    const int original = menu::catalog().findItem(item)->price;
+    EXPECT_EQ(menu::catalog().originalPrice(item), std::nullopt);
+
+    ASSERT_EQ(menu::catalog().setSalePrice(item, original - 10), menu::EditResult::Ok);
+    // price 直接變成特價：購物車、訂單讀 price 就會收特價
+    EXPECT_EQ(menu::catalog().findItem(item)->price, original - 10);
+    EXPECT_EQ(menu::catalog().originalPrice(item), original);
+    EXPECT_TRUE(menu::catalog().isEdited(1));
+
+    ui::Hotkeys keys;
+    const ui::Block screen = menu::renderMenu(*menu::catalog().findStore(1), keys);
+    EXPECT_TRUE(contains(screen, "$" + std::to_string(original - 10)));
+    EXPECT_TRUE(contains(screen, "原價$" + std::to_string(original)));
+    EXPECT_EQ(keys.size(), menu::catalog().findStore(1)->items.size());  // 特價品照樣可以點
+    for (const auto& line : screen) {
+        EXPECT_EQ(ui::displayWidth(line), 60u) << line;
+    }
+
+    // 已經在特價時再改特價：原價不變，上限仍是原價減 1
+    EXPECT_EQ(menu::catalog().setSalePrice(item, original - 20), menu::EditResult::Ok);
+    EXPECT_EQ(menu::catalog().originalPrice(item), original);
+    EXPECT_EQ(menu::catalog().setSalePrice(item, original - 15), menu::EditResult::Ok);  // 比目前特價高也可以
+
+    // 取消特價：恢復原價；再取消一次什麼都不做
+    EXPECT_EQ(menu::catalog().clearSale(item), menu::EditResult::Ok);
+    EXPECT_EQ(menu::catalog().findItem(item)->price, original);
+    EXPECT_EQ(menu::catalog().originalPrice(item), std::nullopt);
+    EXPECT_EQ(menu::catalog().clearSale(item), menu::EditResult::Ok);
+    EXPECT_EQ(menu::catalog().findItem(item)->price, original);
+    ui::Hotkeys again;
+    EXPECT_FALSE(contains(menu::renderMenu(*menu::catalog().findStore(1), again), "原價"));
+}
+
+TEST_F(MenuFileTest, InvalidSalePriceChangesNothing) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    const int item = catalog.findStore(1)->items[0].id;
+    const int original = catalog.findItem(item)->price;
+    using menu::EditResult;
+    EXPECT_EQ(catalog.setSalePrice(item, 0), EditResult::BadSalePrice);
+    EXPECT_EQ(catalog.setSalePrice(item, -1), EditResult::BadSalePrice);
+    EXPECT_EQ(catalog.setSalePrice(item, original), EditResult::BadSalePrice);
+    EXPECT_EQ(catalog.setSalePrice(item, original + 1), EditResult::BadSalePrice);
+    EXPECT_EQ(catalog.setSalePrice(99999, 1), EditResult::NoSuchItem);
+    EXPECT_EQ(catalog.clearSale(99999), EditResult::NoSuchItem);
+    EXPECT_EQ(catalog.findItem(item)->price, original);
+    EXPECT_EQ(catalog.originalPrice(item), std::nullopt);
+    EXPECT_FALSE(catalog.isEdited(1));
+    EXPECT_FALSE(menu::editMessage(EditResult::BadSalePrice).empty());
+
+    // 特價中：特價不能等於或高過記住的原價
+    ASSERT_EQ(catalog.setSalePrice(item, original - 10), EditResult::Ok);
+    EXPECT_EQ(catalog.setSalePrice(item, original), EditResult::BadSalePrice);
+    EXPECT_EQ(catalog.findItem(item)->price, original - 10);
+}
+
+TEST_F(MenuFileTest, SetPriceAndRemoveCancelSale) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    const int first = catalog.findStore(1)->items[0].id;
+    const int second = catalog.findStore(1)->items[1].id;
+    ASSERT_EQ(catalog.setSalePrice(first, 1), menu::EditResult::Ok);
+    ASSERT_EQ(catalog.setSalePrice(second, 1), menu::EditResult::Ok);
+
+    // 特價中改價格：取消特價，新價格就是原價
+    EXPECT_EQ(catalog.setPrice(first, 200), menu::EditResult::Ok);
+    EXPECT_EQ(catalog.findItem(first)->price, 200);
+    EXPECT_EQ(catalog.originalPrice(first), std::nullopt);
+
+    // 刪掉特價中的餐點：特價紀錄一起刪掉，存檔不會留下 D 行
+    EXPECT_EQ(catalog.removeItem(second), menu::EditResult::Ok);
+    EXPECT_EQ(catalog.originalPrice(second), std::nullopt);
+    std::ifstream file(path_);
+    std::string line;
+    while (std::getline(file, line)) {
+        EXPECT_NE(line[0], 'D') << line;
+    }
+}
+
+TEST_F(MenuFileTest, SaleSurvivesReload) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    const int item = catalog.findStore(1)->items[0].id;
+    const int original = catalog.findItem(item)->price;
+    ASSERT_EQ(catalog.setSalePrice(item, original - 5), menu::EditResult::Ok);
+
+    menu::StoreCatalog reloaded;
+    EXPECT_EQ(reloaded.load(path_), 0);
+    EXPECT_EQ(reloaded.findItem(item)->price, original - 5);
+    EXPECT_EQ(reloaded.originalPrice(item), original);
+    EXPECT_TRUE(reloaded.isEdited(1));
+}
+
+TEST_F(MenuFileTest, BrokenSaleLinesAreSkipped) {
+    writeFile(headerLine(50) +
+              "D|701|200\n"           // 餐點還沒出現
+              "S|7|測試小館|便當|公館\n"
+              "I|7|701|雞腿飯|100|-1\n"
+              "I|7|702|滷肉飯|50|-1\n"
+              "I|7|703|排骨飯|90|-1\n"
+              "D|701|120\n"           // 正確：雞腿飯特價 100，原價 120
+              "D|702|50\n"            // 原價沒有比現價高
+              "D|703|100001\n"        // 原價超過上限
+              "D|999|200\n"           // 餐點不存在
+              "D|702\n"               // 欄位數不對
+              "D|702|abc\n");         // 原價不是數字
+    menu::StoreCatalog catalog;
+    EXPECT_EQ(catalog.load(path_), 6);
+    EXPECT_EQ(catalog.originalPrice(701), 120);
+    EXPECT_EQ(catalog.originalPrice(702), std::nullopt);
+    EXPECT_EQ(catalog.originalPrice(703), std::nullopt);
+}
+
+TEST_F(MenuFileTest, SyncDropsSaleOfStoreResetToDefaults) {
+    // 沒在後台改過（沒有 E 行）的預設店家被同步成最新預設資料時，舊的特價紀錄要一起清掉，
+    // 不然前台會顯示錯的原價；後台改過的店照常保留特價
+    auto stores = firstDefaults(50);
+    stores[0].items[0].price = 10;
+    stores[1].items[0].price = 10;
+    const int first = stores[0].items[0].id;
+    const int second = stores[1].items[0].id;
+    std::string text = serialize(stores, 50, "0000000000000000");
+    text += "D|" + std::to_string(first) + "|999\nE|1\nD|" + std::to_string(second) + "|999\n";
+    writeFile(text);
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    EXPECT_EQ(catalog.originalPrice(first), 999);
+    EXPECT_EQ(catalog.findItem(first)->price, 10);
+    EXPECT_EQ(catalog.originalPrice(second), std::nullopt);
+    EXPECT_EQ(catalog.findItem(second)->price, menu::defaultStores()[1].items[0].price);
+}
+
+TEST_F(MenuFileTest, MenuEditSetsSalePriceForStorefront) {
+    writeFile(headerLine(50) + "S|7|測試小館|便當|公館\nI|7|701|雞腿飯|110|-1\n");
+    BackendAccessReset reset;
+    menu::registerMenuFeature(path_);
+    store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
+
+    // 登入 → 1 雞腿飯 → 5 設定特價 80 → 再設一次，先輸入超過上限的 200 被要求重輸，再輸入 70 → 返回
+    std::istringstream input("2\n1\nowner\nPass123!\nPass123!\n1\n5\n80\n5\n200\n70\n0\n0\n0\n");
+    std::ostringstream output;
+    StandardStreamRedirect redirect(input, output);
+    ui::Io io{std::cin, std::cout};
+    ui::openFeature(io, ui::Feature::MenuEdit);
+
+    EXPECT_EQ(menu::catalog().findItem(701)->price, 70);
+    EXPECT_EQ(menu::catalog().originalPrice(701), 110);
+    EXPECT_NE(output.str().find("特價已設定"), std::string::npos);
+    EXPECT_NE(output.str().find("取消特價"), std::string::npos);  // 特價中才出現的選項
+    ui::Hotkeys keys;
+    const ui::Block storefront = menu::renderMenu(*menu::catalog().findStore(7), keys);
+    EXPECT_TRUE(contains(storefront, "$70"));
+    EXPECT_TRUE(contains(storefront, "原價$110"));
 }
