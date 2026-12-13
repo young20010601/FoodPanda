@@ -9,11 +9,16 @@ namespace search {
 
 namespace {
 
-constexpr std::size_t SCREEN_WIDTH = 92;
-constexpr std::size_t MAIN_WIDTH = 46;    // 店名／餐點名稱那一欄
-constexpr std::size_t DETAIL_WIDTH = 34;  // 後面灰色的說明（種類、所屬店家）
+// 一筆結果的一行：號碼（最多 2 位數）+ 圖示 + 名稱 + 「 · 」+ 灰色說明，共 2 + 1 + 2 + 1 + 名稱 + 3 + 說明 格。
+// 名稱和說明平分剩下的寬度（名稱 3 份、說明 2 份），跟著畫面寬度拉滿
+constexpr std::size_t FIXED_WIDTH = 9;
 
-// 一筆結果的一行：號碼 + 圖示 + 名稱 + 灰色說明，最寬 2 + 1 + 2 + 1 + 46 + 3 + 34 = 89 格
+// 灰色說明（種類、所屬店家）那一欄的寬度
+std::size_t detailWidth() { return (ui::screenWidth() - FIXED_WIDTH) * 2 / 5; }
+
+// 店名／餐點名稱那一欄的寬度
+std::size_t mainWidth() { return ui::screenWidth() - FIXED_WIDTH - detailWidth(); }
+
 std::string resultLine(const SearchResult& r, const std::string& key) {
     std::string icon = "🏪";
     std::string main = r.storeName;
@@ -34,8 +39,8 @@ std::string resultLine(const SearchResult& r, const std::string& key) {
             detail = r.storeName;
             break;
     }
-    return key + " " + icon + " " + ui::padRight(ui::fit(main, MAIN_WIDTH), MAIN_WIDTH) +
-           ui::paint(" · " + ui::fit(detail, DETAIL_WIDTH), ui::color::GRAY);
+    return key + " " + icon + " " + ui::padRight(ui::fit(main, mainWidth()), mainWidth()) +
+           ui::paint(" · " + ui::fit(detail, detailWidth()), ui::color::GRAY);
 }
 
 std::string statusLine(const SearchState& state) {
@@ -77,8 +82,8 @@ void applyKeyword(SearchState& state, const std::vector<common::Store>& stores, 
 ui::Block renderSearch(ui::Hotkeys& keys, SearchState& state, const StoreOpener& openStore) {
     const std::string box = state.keyword.empty()
                                 ? ui::paint(ui::t("搜尋店家、餐點…", "Search stores or dishes..."), ui::color::GRAY)
-                                : ui::paint(ui::fit(state.keyword, SCREEN_WIDTH - 8), ui::color::BOLD);
-    ui::Block screen = ui::box({"🔍 " + box}, SCREEN_WIDTH, ui::color::LINE);
+                                : ui::paint(ui::fit(state.keyword, ui::screenWidth() - 8), ui::color::BOLD);
+    ui::Block screen = ui::box({"🔍 " + box}, ui::screenWidth(), ui::color::LINE);  // 搜尋框跟畫面一樣寬
     screen.push_back("");
     screen.push_back(statusLine(state));
     if (state.status != Status::Found) {
