@@ -2,11 +2,14 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include "account/account.h"
 #include "menu/menu.h"
+#include "payment/payment.h"
+#include "payment/screen.h"
 #include "schedule/schedule.h"
 #include "schedule/screen.h"
 #include "ui/widgets.h"
@@ -48,15 +51,26 @@ protected:
         std::ofstream(path_) << content;
     }
 
-    // 用固定時間執行預約畫面，回傳畫面輸出
+    // 用固定時間執行預約畫面，回傳畫面輸出。付款用假函式：記下扣款金額，payOk_ 決定成功或失敗
     std::string run(schedule::ScheduleStore& store, const std::string& input) {
         std::istringstream in(input);
         std::ostringstream out;
         ui::Io io{in, out};
-        schedule::runSchedule(io, store, catalog_, [] { return at(NOW); });
+        schedule::runSchedule(io, store, catalog_, [] { return at(NOW); },
+                              [this](ui::Io&, const std::string& studentId, int amount, std::string& notice) {
+                                  charged_.push_back(amount);
+                                  payers_.push_back(studentId);
+                                  if (!payOk_) {
+                                      notice = "尚未綁定信用卡，請先到「付款」功能新增。";
+                                  }
+                                  return payOk_;
+                              });
         return out.str();
     }
 
+    std::vector<int> charged_;
+    std::vector<std::string> payers_;
+    bool payOk_ = true;
     std::filesystem::path dir_;
     std::filesystem::path path_;
     menu::StoreCatalog catalog_;
@@ -232,6 +246,12 @@ TEST_F(ScheduleFileTest, BooksStepByStep) {
     EXPECT_NE(out.find("時間格式"), std::string::npos);
     EXPECT_NE(out.find("12/08（二）"), std::string::npos);
     EXPECT_NE(out.find("預約成功"), std::string::npos);
+    // 確認後先付款：金額是 3 份的價錢，付款的人是登入的顧客，存進預約
+    EXPECT_NE(out.find("確認後要先用信用卡付款"), std::string::npos);
+    EXPECT_NE(out.find("已用信用卡付款"), std::string::npos);
+    EXPECT_EQ(charged_, (std::vector<int>{shop->items[0].price * 3}));
+    EXPECT_EQ(payers_, (std::vector<std::string>{ME.studentId}));
+    EXPECT_EQ(mine[0]->paid, shop->items[0].price * 3);
 }
 
 TEST_F(ScheduleFileTest, TooEarlyTimeIsRejected) {
@@ -317,4 +337,111 @@ TEST_F(ScheduleFileTest, ScreensFitBoxWidth) {
             EXPECT_EQ(ui::displayWidth(boxed), 60u) << boxed;
         }
     }
+}
+
+TEST_F(ScheduleFileTest, PaymentFailureDoesNotBook) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    payOk_ = false;
+    // 一路選到確認 → 付款失敗（沒綁卡）→ 返回
+    const std::string out = run(store, "1\n2\n1\n1\n1\n\n2\n12:30\n1\n0\n");
+    EXPECT_EQ(charged_.size(), 1u);  // 有試著付款
+    EXPECT_TRUE(store.of(ME.studentId).empty());
+    EXPECT_FALSE(std::filesystem::exists(path_));  // 什麼都沒存
+    EXPECT_NE(out.find("尚未綁定信用卡"), std::string::npos);
+    EXPECT_NE(out.find("沒有新增預約"), std::string::npos);
+    EXPECT_EQ(out.find("預約成功"), std::string::npos);
+}
+
+TEST_F(ScheduleFileTest, CancelBeforePaymentDoesNotCharge) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    // 確認那一步直接按 Enter：不付款、不預約
+    run(store, "1\n2\n1\n1\n1\n\n2\n12:30\n\n0\n");
+    EXPECT_TRUE(charged_.empty());
+    EXPECT_TRUE(store.of(ME.studentId).empty());
+}
+
+TEST_F(ScheduleFileTest, PaidAmountIsSavedAndOldFormatMeansUnpaid) {
+    writeFile("R|1|B12902001|2026-12-08 12:30|7|250\n"  // 新格式：已付 250
+              "L|1|701|1\n"
+              "R|2|B12902001|2026-12-09 12:30|7\n"  // 舊格式：沒有已付金額，當作 0
+              "L|2|701|1\n"
+              "R|3|B12902001|2026-12-10 12:30|7|-5\n"  // 金額是負的：略過
+              "L|3|701|1\n"
+              "R|4|B12902001|2026-12-10 12:30|7|abc\n"  // 金額不是數字：略過
+              "L|4|701|1\n");
+    schedule::ScheduleStore store;
+    EXPECT_EQ(store.load(path_), 4);  // 兩行壞掉的預約、加上接在它們後面的兩行餐點
+    ASSERT_NE(store.find(1), nullptr);
+    EXPECT_EQ(store.find(1)->paid, 250);
+    ASSERT_NE(store.find(2), nullptr);
+    EXPECT_EQ(store.find(2)->paid, 0);
+
+    // 存檔一律寫新格式，重新讀回來金額一樣
+    ASSERT_TRUE(store.save());
+    schedule::ScheduleStore reloaded;
+    EXPECT_EQ(reloaded.load(path_), 0);
+    EXPECT_EQ(reloaded.find(1)->paid, 250);
+    EXPECT_EQ(reloaded.find(2)->paid, 0);
+}
+
+TEST_F(ScheduleFileTest, CancelPaidBookingShowsRefund) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    const common::Store* shop = catalog_.storesIn("麵食").front();
+    store.add({0, ME.studentId, at("2026-12-08 12:00"), shop->id, {{shop->items[0].id, 2}}, 180});
+    // 按 2 看內容 → 1 取消 → 1 確定 → 返回
+    const std::string out = run(store, "2\n1\n1\n0\n");
+    EXPECT_NE(out.find("已用信用卡付款 $180"), std::string::npos);
+    EXPECT_NE(out.find("取消這筆預約（退款 $180）"), std::string::npos);
+    EXPECT_NE(out.find("$180 已退回信用卡"), std::string::npos);
+    EXPECT_TRUE(store.of(ME.studentId).empty());
+}
+
+TEST(SchedulePayByCardTest, NeedsBoundCardAndChargesIt) {
+    const auto dir = std::filesystem::temp_directory_path() / "foodpanda_schedule_pay_by_card";
+    std::filesystem::remove_all(dir);
+    std::string error;
+    ASSERT_TRUE(payment::cardStore().load(dir / "cards.txt", error)) << error;
+    ui::setLang(ui::Lang::Zh);
+
+    // 沒綁卡：不能付款
+    {
+        std::istringstream in("1\n");
+        std::ostringstream out;
+        ui::Io io{in, out};
+        std::string notice;
+        EXPECT_FALSE(schedule::payByCard(io, ME.studentId, 200, notice));
+        EXPECT_NE(notice.find("尚未綁定信用卡"), std::string::npos);
+    }
+
+    ASSERT_EQ(payment::cardStore().addCard(ME.studentId, "4111111111111234", "12/99", "987").error,
+              payment::CardError::None);
+    // 選卡時打錯 → 0 返回：取消付款
+    {
+        std::istringstream in("9\n0\n");
+        std::ostringstream out;
+        ui::Io io{in, out};
+        std::string notice;
+        EXPECT_FALSE(schedule::payByCard(io, ME.studentId, 200, notice));
+        EXPECT_NE(notice.find("已取消付款"), std::string::npos);
+    }
+    // 選第 1 張卡：付款成功
+    {
+        std::istringstream in("1\n");
+        std::ostringstream out;
+        ui::Io io{in, out};
+        std::string notice;
+        EXPECT_TRUE(schedule::payByCard(io, ME.studentId, 200, notice));
+        EXPECT_NE(out.str().find("****-****-****-1234"), std::string::npos);
+    }
+
+    // 不留下測試資料：換回一個空的暫存卡片檔
+    std::filesystem::remove_all(dir);
+    payment::cardStore().load(dir / "cards.txt", error);
+    std::filesystem::remove_all(dir);
 }

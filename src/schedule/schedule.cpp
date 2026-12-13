@@ -14,8 +14,9 @@ namespace schedule {
 namespace {
 
 constexpr char SEPARATOR = '|';
-constexpr std::size_t RESERVATION_FIELDS = 5;  // R|預約編號|學號|日期 時間|店家編號
-constexpr std::size_t LINE_FIELDS = 4;         // L|預約編號|餐點編號|數量
+constexpr std::size_t OLD_RESERVATION_FIELDS = 5;  // 舊格式：R|預約編號|學號|日期 時間|店家編號
+constexpr std::size_t RESERVATION_FIELDS = 6;      // R|預約編號|學號|日期 時間|店家編號|已付金額
+constexpr std::size_t LINE_FIELDS = 4;             // L|預約編號|餐點編號|數量
 constexpr int TAIPEI_UTC_OFFSET_HOURS = 8;
 
 std::vector<std::string> split(const std::string& line) {
@@ -161,12 +162,14 @@ int ScheduleStore::load(const std::filesystem::path& path) {
         }
         const auto f = split(*line);
         const auto id = f.size() > 1 ? common::parseInt(f[1]) : std::nullopt;
-        if (f[0] == "R" && f.size() == RESERVATION_FIELDS && id && *id > 0 && !find(*id) &&
-            isValidStudentId(f[2])) {
+        if (f[0] == "R" && (f.size() == RESERVATION_FIELDS || f.size() == OLD_RESERVATION_FIELDS) && id && *id > 0 &&
+            !find(*id) && isValidStudentId(f[2])) {
             const auto time = parseTime(f[3]);
             const auto storeId = common::parseInt(f[4]);
-            if (time && storeId && *storeId > 0) {
-                reservations_.push_back({*id, f[2], *time, *storeId, {}});
+            // 舊格式沒有已付金額，當作 0（沒付款）
+            const auto paid = f.size() == RESERVATION_FIELDS ? common::parseInt(f[5]) : std::optional<int>{0};
+            if (time && storeId && *storeId > 0 && paid && *paid >= 0) {
+                reservations_.push_back({*id, f[2], *time, *storeId, {}, *paid});
                 nextId_ = std::max(nextId_, *id + 1);
                 continue;
             }
@@ -204,7 +207,7 @@ bool ScheduleStore::save() const {
     }
     for (const auto& r : reservations_) {
         file << 'R' << SEPARATOR << r.id << SEPARATOR << r.studentId << SEPARATOR << formatTime(r.time) << SEPARATOR
-             << r.storeId << '\n';
+             << r.storeId << SEPARATOR << r.paid << '\n';
         for (const auto& line : r.lines) {
             file << 'L' << SEPARATOR << r.id << SEPARATOR << line.itemId << SEPARATOR << line.quantity << '\n';
         }

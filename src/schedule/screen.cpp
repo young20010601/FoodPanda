@@ -10,6 +10,8 @@
 #include "account/account.h"
 #include "common/input.h"
 #include "menu/screen.h"
+#include "payment/payment.h"
+#include "payment/screen.h"
 #include "ui/features.h"
 
 namespace schedule {
@@ -115,7 +117,7 @@ void showStep(ui::Io& io, const std::string& title, const ui::Block& content) {
 
 // 新增預約的每一步；任何一步按 Enter 或輸入結束都會取消，不會存任何東西
 void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog, const Clock& clock,
-            const common::User& user, std::string& notice) {
+            const Payer& payer, const common::User& user, std::string& notice) {
     const std::string title = ui::t("新增預約", "New booking");
     const std::string cancelled = ui::t("已取消，沒有新增預約。", "Cancelled. Nothing was booked.");
 
@@ -277,21 +279,39 @@ void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog,
         break;
     }
 
-    // 第 6 步：確認
+    // 第 6 步：確認，接著用信用卡付款；付款成功才算預約成功
+    const int amount = totalPrice(draft, &shop);
     content = {ui::t("請確認預約內容", "Please confirm"), "",
                ui::paint(ui::t("店家  ", "Store  "), ui::color::GRAY) + shop.name,
                ui::paint(ui::t("時間  ", "Time   "), ui::color::GRAY) + shortTime(draft.time), ""};
     for (const auto& line : orderLines(draft, &shop)) {
         content.push_back(line);
     }
+    content.push_back("");
+    content.push_back(ui::paint(ui::t("確認後要先用信用卡付款 ", "You'll pay ") + money(amount) +
+                                    ui::t("，付款成功才算預約完成", " by credit card to complete the booking"),
+                                ui::color::BOLD));
     showStep(io, title, content);
-    const auto confirm = askNumber(io, ui::t("輸入 1 確認預約 > ", "Enter 1 to confirm > "), 1, 1);
+    const auto confirm =
+        askNumber(io, ui::t("輸入 1 確認並付款 > ", "Enter 1 to confirm and pay > "), 1, 1);
     if (confirm.kind != Reply::Number) {
         notice = cancelled;
         return;
     }
+
+    // 第 7 步：付款
+    std::string payNotice;
+    if (!payer(io, user.studentId, amount, payNotice)) {
+        // 付款失敗的原因用紅字，下一行說明沒有新增預約（notice 用 '\n' 分行顯示）
+        notice = ui::paint(payNotice.empty() ? ui::t("沒有完成付款。", "Payment was not completed.") : payNotice,
+                           ui::color::RED) +
+                 "\n" + ui::t("沒有新增預約。", "Nothing was booked.");
+        return;
+    }
+    draft.paid = amount;
     store.add(draft);
-    notice = ui::t("預約成功！", "Booked! ") + shortTime(draft.time) + " " + shop.name;
+    notice = ui::t("已用信用卡付款 ", "Paid ") + money(amount) + ui::t("，預約成功！", " by card. Booked!") + "\n" +
+             shortTime(draft.time) + " " + shop.name;
 }
 
 // 一筆預約的詳細內容，可以取消
@@ -312,8 +332,13 @@ void showDetail(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& cata
     for (const auto& line : orderLines(*r, shop)) {
         content.push_back(line);
     }
+    if (r->paid > 0) {
+        content.push_back(ui::paint(ui::t("已用信用卡付款 ", "Paid by card ") + money(r->paid), ui::color::GREEN));
+    }
     content.push_back("");
-    content.push_back(ui::paint("1", ui::color::KEY) + " " + ui::t("取消這筆預約", "Cancel this booking"));
+    content.push_back(ui::paint("1", ui::color::KEY) + " " +
+                      (r->paid > 0 ? ui::t("取消這筆預約（退款 ", "Cancel this booking (refund ") + money(r->paid) + ui::t("）", ")")
+                                   : ui::t("取消這筆預約", "Cancel this booking")));
     content.push_back(ui::paint(ui::t("直接按 Enter 返回", "Press Enter to go back"), ui::color::GRAY));
     ui::clearScreen(io.out);
     printBlock(io, ui::box(content, BOX_WIDTH, ui::color::LINE, "⏰ " + ui::t("預約內容", "Booking")));
@@ -324,12 +349,16 @@ void showDetail(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& cata
             .kind != Reply::Number) {
         return;
     }
+    const int refund = r->paid;  // remove 之後 r 就失效了，先記下來
     store.remove(id);
     notice = ui::t("已取消預約。", "Booking cancelled.");
+    if (refund > 0) {
+        notice += "\n" + money(refund) + ui::t(" 已退回信用卡（本機模擬）。", " refunded to your card (offline simulation).");
+    }
 }
 
 ui::Block renderSchedule(ui::Hotkeys& keys, ScheduleStore& store, const menu::StoreCatalog& catalog, const Clock& clock,
-                         std::string& notice) {
+                         const Payer& payer, std::string& notice) {
     ui::Block content;
     const common::User* user = account::currentUser();
     if (user == nullptr) {
@@ -339,14 +368,20 @@ ui::Block renderSchedule(ui::Hotkeys& keys, ScheduleStore& store, const menu::St
         return ui::box(content, BOX_WIDTH, ui::color::LINE, "⏰ " + ui::t("預約訂餐", "Schedule"));
     }
     if (!notice.empty()) {
-        content.push_back(ui::paint(notice, ui::color::GREEN));
+        // notice 可能有好幾行（用 '\n' 分開），一行一行放，才不會超出框線
+        std::size_t start = 0;
+        while (start <= notice.size()) {
+            const std::size_t end = std::min(notice.find('\n', start), notice.size());
+            content.push_back(ui::paint(notice.substr(start, end - start), ui::color::GREEN));
+            start = end + 1;
+        }
         content.push_back("");
         notice.clear();
     }
     // 先複製一份 user：登入的人在其他畫面可能換掉，按鈕裡不能一直參考它
     const common::User me = *user;
-    content.push_back(keys.add([&store, &catalog, clock, me, &notice](ui::Io& io) {
-        doBook(io, store, catalog, clock, me, notice);
+    content.push_back(keys.add([&store, &catalog, clock, &payer, me, &notice](ui::Io& io) {
+        doBook(io, store, catalog, clock, payer, me, notice);
     }) + " ➕ " + ui::t("新增預約", "New booking"));
     content.push_back("");
     content.push_back(ui::paint(ui::t("我的預約", "My bookings"), ui::color::BOLD));
@@ -366,7 +401,7 @@ ui::Block renderSchedule(ui::Hotkeys& keys, ScheduleStore& store, const menu::St
         content.push_back(ui::padRight(key, 3) + shortTime(r->time) + "  " +
                           ui::padRight(ui::fit(shop ? shop->name : ui::t("（已下架）", "(Removed)"), STORE_NAME_WIDTH),
                                        STORE_NAME_WIDTH) +
-                          padLeft(money(totalPrice(*r, shop)), 6) + "  " + status);
+                          padLeft(money(r->paid > 0 ? r->paid : totalPrice(*r, shop)), 6) + "  " + status);
     }
     content.push_back("");
     content.push_back(ui::paint(ui::t("時間到了首頁 🔔 會提醒。預約目前不會自動送出訂單。", "The 🔔 on the home screen reminds you when it's time."),
@@ -381,9 +416,27 @@ ScheduleStore& reservations() {
     return data;
 }
 
-void runSchedule(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog, const Clock& clock) {
+bool payByCard(ui::Io& io, const std::string& studentId, int amount, std::string& notice) {
+    const std::optional<int> cardId = payment::chooseCard(io, studentId, notice);
+    if (!cardId) {
+        if (notice.empty()) {
+            notice = ui::t("已取消付款。", "Payment cancelled.");
+        }
+        return false;
+    }
+    const payment::PaymentResult result = payment::completePayment(
+        payment::cardStore(), studentId, payment::PaymentMethod::CreditCard, cardId, amount);
+    if (!result.succeeded()) {
+        notice = payment::paymentErrorMessage(result.error);
+        return false;
+    }
+    return true;
+}
+
+void runSchedule(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog, const Clock& clock,
+                 const Payer& payer) {
     std::string notice;
-    ui::runScreen(io, [&](ui::Hotkeys& keys) { return renderSchedule(keys, store, catalog, clock, notice); });
+    ui::runScreen(io, [&](ui::Hotkeys& keys) { return renderSchedule(keys, store, catalog, clock, payer, notice); });
 }
 
 void registerScheduleFeature(const std::filesystem::path& path) {

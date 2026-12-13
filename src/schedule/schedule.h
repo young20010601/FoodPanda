@@ -47,6 +47,7 @@ struct Reservation {
     Minutes time{};
     int storeId = 0;
     std::vector<Line> lines;
+    int paid = 0;  // 預約時用信用卡付的金額（新台幣元）；0 表示付款功能上線前的舊預約，沒有付款
 };
 
 // 依目前菜單算總價；找不到的餐點（已下架）不算錢。store 是 nullptr 時回傳 0

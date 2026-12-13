@@ -1,6 +1,6 @@
 # schedule 模組：預約訂餐
 
-前台首頁的「⏰ 預約訂餐」（`ui::Feature::ScheduledOrder`）。登入的顧客可以先選好店家、餐點和取餐時間（今天起 7 天內、至少 30 分鐘後），預約會存起來，可以查看和取消；時間到了，首頁 🔔 旁會顯示已經到時間的預約數。
+前台首頁的「⏰ 預約訂餐」（`ui::Feature::ScheduledOrder`）。登入的顧客可以先選好店家、餐點和取餐時間（今天起 7 天內、至少 30 分鐘後），確認後要先用綁定的信用卡付款，付款成功預約才會存起來，可以查看和取消；時間到了，首頁 🔔 旁會顯示已經到時間的預約數。
 
 namespace 是 `schedule`。
 
@@ -20,7 +20,7 @@ schedule::registerScheduleFeature();  // 預約存在 data/schedules.txt
 #include "schedule/screen.h"
 
 for (const schedule::Reservation* r : schedule::reservations().of(user.studentId)) {
-    // r->time（台灣時間）、r->storeId、r->lines（每種餐點的 itemId 和 quantity）
+    // r->time（台灣時間）、r->storeId、r->lines（每種餐點的 itemId 和 quantity）、r->paid（已用信用卡付的金額）
     // 店名、餐點名稱、價格用 menu::catalog().findStore(r->storeId) 查
 }
 ```
@@ -28,9 +28,9 @@ for (const schedule::Reservation* r : schedule::reservations().of(user.studentId
 ## 操作
 
 1. 沒登入時，畫面會請你先登入，按 1 開啟帳號畫面
-2. 按 1「新增預約」：依序選種類 → 店家 → 餐點和份數（可以選好幾種，選好了直接按 Enter）→ 日期 → 輸入時間（例如 `12:30`，全形冒號也可以）→ 輸入 1 確認
+2. 按 1「新增預約」：依序選種類 → 店家 → 餐點和份數（可以選好幾種，選好了直接按 Enter）→ 日期 → 輸入時間（例如 `12:30`，全形冒號也可以）→ 輸入 1 確認 → 選信用卡付款（沒綁卡的話先到首頁「💳 付款」新增）
 3. 任何一步直接按 Enter 就取消，不會存任何東西；輸入錯誤會提示重新輸入
-4. 「我的預約」依時間排列，按號碼看內容，可以取消
+4. 「我的預約」依時間排列，按號碼看內容，可以取消（已付款的會顯示退款金額）
 
 ## 對外 API
 
@@ -38,10 +38,11 @@ for (const schedule::Reservation* r : schedule::reservations().of(user.studentId
 | --- | --- | --- |
 | `screen.h` | `registerScheduleFeature(path = DEFAULT_PATH)` | 讀入預約、接上首頁按鈕（🔔 提醒數改由 pickup 模組設定） |
 | `screen.h` | `reservations()` | 全域的預約資料 |
-| `screen.h` | `runSchedule(io, store, catalog, clock)` | 預約畫面；`clock` 回傳「現在」，測試可以用固定時間 |
+| `screen.h` | `runSchedule(io, store, catalog, clock, payer = payByCard)` | 預約畫面；`clock` 回傳「現在」，`payer` 是確認後的付款，測試都可以換成假函式 |
+| `screen.h` | `payByCard(io, studentId, amount, notice)`、`Payer` | 用 payment 模組選卡並完成信用卡模擬付款；失敗時原因寫進 `notice` |
 | `schedule.h` | `ScheduleStore::load(path)`、`save()`、`add(r)`、`remove(id)` | 讀寫預約；`add`、`remove` 會自動存檔 |
 | `schedule.h` | `ScheduleStore::of(studentId)`、`find(id)`、`dueCount(studentId, now)` | 查詢某人的預約（依時間排序）、到時間的筆數 |
 | `schedule.h` | `nowTaipei()`、`formatTime`、`parseTime`、`parseClock`、`checkTime` | 台灣時間與預約時間的檢查 |
 | `schedule.h` | `totalPrice(r, store)` | 依目前菜單算總價，已下架的餐點不算錢 |
 
-依賴：`account/account.h`（`currentUser`）、`menu/menu.h`、`menu/screen.h`（`catalog`）、`common/store.h`、`common/user.h`、`common/input.h`、`ui/widgets.h`、`ui/features.h`。
+依賴：`account/account.h`（`currentUser`）、`payment/screen.h`、`payment/payment.h`（`chooseCard`、`completePayment`）、`menu/menu.h`、`menu/screen.h`（`catalog`）、`common/store.h`、`common/user.h`、`common/input.h`、`ui/widgets.h`、`ui/features.h`。
