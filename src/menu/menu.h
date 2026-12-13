@@ -3,6 +3,8 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -39,6 +41,7 @@ enum class EditResult {
     BadStock,       // 庫存小於 -1
     DuplicateName,  // 同一家店已經有同名的餐點
     Full,           // 這家店的餐點編號用完了（最多 MAX_ITEMS_PER_STORE 道）
+    BadSalePrice,   // 特價不是 1～原價減 1
 };
 // 給畫面顯示的說明（中英文跟著介面語言）
 std::string editMessage(EditResult result);
@@ -71,7 +74,15 @@ public:
     // 新增餐點：名稱同一家店裡不能重複；新餐點排在那家店的最後面，編號自動給（店家編號 × 100 + 序號）
     EditResult addItem(int storeId, const std::string& name, int price, int stock = -1);
     EditResult renameItem(int itemId, const std::string& name);
+    // 改價格；正在特價的餐點會一起取消特價，price 就是新的原價
     EditResult setPrice(int itemId, int price);
+    // 設定特價：餐點的 price 直接變成特價（購物車、訂單自動用特價計算），原價另外記住給畫面顯示。
+    // 特價要是 1～原價減 1；已經在特價時再設定，原價不變
+    EditResult setSalePrice(int itemId, int salePrice);
+    // 取消特價，price 改回原價；沒在特價就什麼都不做，回傳 Ok
+    EditResult clearSale(int itemId);
+    // 特價中的餐點回傳原價；沒在特價回傳空值
+    std::optional<int> originalPrice(int itemId) const;
     // stock：-1 不限量、0 售完、正數是剩幾份
     EditResult setStock(int itemId, int stock);
     EditResult removeItem(int itemId);
@@ -92,6 +103,7 @@ private:
     std::vector<common::Store> stores_;
     std::size_t importedDefaults_ = 0;  // 已經匯入過 defaultStores() 的前幾家，存在資料檔第一行
     std::set<int> edited_;              // 在後台改過的店家編號，存在資料檔的 E 行
+    std::map<int, int> originalPrices_; // 特價中的餐點編號 → 原價，存在資料檔的 D 行
 };
 
 }  // namespace menu
