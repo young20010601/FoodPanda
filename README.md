@@ -178,3 +178,66 @@ AGENTS.md 的「Git 與 GitHub」那節有完整流程，AI 會照著做：
 ## 編譯、測試、執行
 
 指令寫在 AGENTS.md 的「編譯與測試」那一節，助教公告編譯指令後只會更新那裡。
+
+## 在 Windows 上執行（不需要 WSL）
+
+程式可以編成 Windows 的 `food_order.exe`，在 Windows 上點兩下執行。程式只用 C++ 標準函式庫，**不會**自己呼叫 Windows API（`SetConsoleMode`、`SetConsoleOutputCP`）或 `chcp`（作業規定禁止），所以顏色和中文要靠下面三個 Windows 設定。
+
+### 編出 exe（在 WSL 裡，repo 根目錄）
+
+先安裝 MinGW：`sudo apt install g++-mingw-w64-x86-64-posix`，然後：
+
+```
+x86_64-w64-mingw32-g++-posix -std=c++23 -Wall -Wextra -pedantic-errors -static -Isrc $(find src -name '*.cpp') -Wl,--allow-multiple-definition -o food_order.exe
+```
+
+- `-static`：把 C++ 函式庫包進 exe，只要一個檔案，不用另外附 DLL。
+- `-Wl,--allow-multiple-definition`：**MinGW GCC 13 的已知問題**。`-std=c++23` 加 `-static` 時，`std::type_info::operator==` 在我們的程式和 MinGW 的函式庫裡各有一份，連結時會出現 `multiple definition` 錯誤。兩份內容相同，這個連結器選項讓它用其中一份，不影響程式；新版 GCC 已修正。
+- `*.exe` 已列在 `.gitignore`，**不要 commit exe**。
+
+### Windows 要先做的三個設定
+
+1. **用 Windows Terminal**（顏色、清畫面、方框都靠它）
+   - Windows 11 內建；Windows 10 從 Microsoft Store 安裝「Windows Terminal」。
+   - 設成預設：開啟 Windows Terminal →「設定 → 啟動 → 預設終端機應用程式」選「Windows 終端機」→ 儲存。這樣點兩下 exe 才會在 Windows Terminal 裡開啟。
+   - 如果沒有這個選項（部分 Windows 10）：不要點兩下，改成開啟 Windows Terminal，`cd` 到 exe 所在的資料夾，輸入 `.\food_order.exe` 執行。
+2. **開啟 UTF-8**（中文才不會變亂碼）
+   - 「設定 → 時間與語言 → 語言與地區 → 系統管理語言設定」（或「控制台 → 地區 → 系統管理」）→「變更系統地區設定」→ 勾選「**Beta: 使用 Unicode UTF-8 提供全球語言支援**」→ 確定 → **重新開機**。
+   - 副作用：少數只支援 Big5 的舊程式可能變亂碼，不需要時可以取消勾選。
+3. **視窗開大一點**：Windows Terminal「設定 → 啟動 → 起始大小」設成 **100 欄 × 40 列**。畫面寬 92 格，前台首頁約 37 行，太小要往上捲才看得到上半部。
+
+### 怎麼放檔案
+
+```
+C:\FoodPanda\
+├── food_order.exe
+└── data\          ← 第一次執行時自動建立；要沿用舊資料就把 data 資料夾複製到這裡
+```
+
+- 點兩下 exe 時，程式在 **exe 所在的資料夾**讀寫 `data\`。從命令列執行時是在「目前所在的資料夾」，所以要先 `cd` 過去。
+- 放在自己有寫入權限的地方，例如 `C:\FoodPanda`。不要放在 `C:\Program Files`（沒有寫入權限）、OneDrive 同步的資料夾（同步時可能鎖住檔案，資料也會上傳到雲端），也不要在壓縮檔裡直接執行。
+
+### 點兩下後會看到什麼
+
+1. 第一次執行可能出現「Windows 已保護您的電腦」（exe 沒有數位簽章）：按「其他資訊 → 仍要執行」。
+2. Windows Terminal 開啟，白底畫面播放約 3 秒的「台大訂餐系統」開場動畫。
+3. 入口畫面「1 我是顧客／2 我是店家」：輸入號碼後按 Enter 操作，`L` 切換中英文，`0` 返回。示範帳號：學號 `B12902001`、密碼 `demo1234`。
+4. 在入口按 `0` 會顯示「再見！」，視窗隨即關閉。
+
+### 中文輸入
+
+- **傳統主控台**（不是 Windows Terminal 的黑色「命令提示字元」視窗）**可能無法正常顯示或輸入中文**：會看到 `←[0;38;5;235m` 這類亂碼、方框歪掉，打中文時程式可能讀不到字。**請使用 Windows Terminal 並開啟上面的 UTF-8 設定**。
+- 有些 Windows 版本即使用 Windows Terminal，在 UTF-8 模式下用鍵盤輸入中文仍可能讀不到（數字和英文不受影響）。遇到時的替代方式：
+  - 選單操作都只需要輸入數字，不受影響。
+  - 搜尋可以改用有英文的店名（例如 `subway`、`coco`、`cama`、`burger`，不分大小寫），或直接按首頁的分類圖示（7～14，便當、麵食……）找店家。
+  - 需要輸入中文的地方（註冊暱稱、評論、客訴、菜單名稱），改在 WSL 或 Linux 版執行；`data\` 資料夾可以互相複製使用。
+
+### 疑難排解
+
+| 看到的狀況 | 原因 | 解決 |
+| --- | --- | --- |
+| `←[0;38;5;235m` 這類亂碼 | 在傳統主控台執行，ANSI 顏色沒有作用 | 設定 1：用 Windows Terminal |
+| 中文變成亂碼 | 沒有開啟 UTF-8 | 設定 2，記得重新開機 |
+| 方框歪掉、右邊框不對齊 | 傳統主控台或中文字型把方框字元畫成 2 格 | 用 Windows Terminal 的預設字型（Cascadia Mono） |
+| 畫面上半部看不到 | 視窗太小 | 設定 3：100 欄 × 40 列 |
+| 資料不見或 `data` 建在別的地方 | 從別的資料夾執行 | 點兩下 exe，或先 `cd` 到 exe 所在資料夾 |
