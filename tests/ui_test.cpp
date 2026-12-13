@@ -1510,7 +1510,7 @@ TEST(ScreenSizeTest, WidthAndHeightFollowSwitch) {
     EXPECT_EQ(ui::screenWidth(), 92u);  // 測試程式預設關閉全螢幕
     EXPECT_EQ(ui::screenHeight(), 0u);
     ui::setFullScreenEnabled(true);
-    EXPECT_EQ(ui::screenWidth(), 150u);
+    EXPECT_EQ(ui::screenWidth(), 149u);  // 少 1 欄，最後一欄不寫字
     EXPECT_EQ(ui::screenHeight(), 50u);
     ui::setFullScreenEnabled(false);
     ui::setScreenSize(ui::DEFAULT_SCREEN);
@@ -1604,14 +1604,16 @@ std::vector<Frame> framesOf(const std::string& out) {
     return frames;
 }
 
-// 每個畫面都剛好 size.rows 列、每列剛好 size.cols 格，游標停在最後一列
+// 每個畫面都剛好 size.rows 列、每列剛好 size.cols − 1 格並以 \x1b[K 結尾（最後一欄只塗白、不寫字），
+// 游標停在最後一列
 void expectExactFrames(const std::string& out, ui::ScreenSize size, const std::string& where) {
     const auto frames = framesOf(out);
     ASSERT_FALSE(frames.empty()) << where;
     for (std::size_t f = 0; f < frames.size(); ++f) {
         ASSERT_EQ(frames[f].rows.size(), size.rows) << where << " frame " << f;
         for (std::size_t r = 0; r < frames[f].rows.size(); ++r) {
-            EXPECT_EQ(ui::displayWidth(frames[f].rows[r]), size.cols) << where << " frame " << f << " row " << r + 1;
+            EXPECT_EQ(ui::displayWidth(frames[f].rows[r]), size.cols - 1) << where << " frame " << f << " row " << r + 1;
+            EXPECT_TRUE(frames[f].rows[r].ends_with("\x1b[K")) << where << " frame " << f << " row " << r + 1;
             EXPECT_EQ(frames[f].rows[r].find('\n'), std::string::npos) << where << " frame " << f << " row " << r + 1;
         }
         EXPECT_EQ(frames[f].cursorRow, size.rows) << where << " frame " << f;
@@ -1767,7 +1769,7 @@ TEST(FullScreenTest, CountdownSitsAtRightEdge) {
     ui::setDeliveryCountdownVisible(false);
     ASSERT_FALSE(frames.empty());
     EXPECT_TRUE(plain(frames.front().rows[1]).ends_with("約 12 分鐘送達"));
-    EXPECT_EQ(ui::displayWidth(plain(frames.front().rows[1])), size.cols);
+    EXPECT_EQ(ui::displayWidth(plain(frames.front().rows[1])), size.cols - 1);
 }
 
 TEST(FullScreenTest, AnimatedFramesAlsoFillWindow) {
@@ -1861,7 +1863,7 @@ TEST(FullScreenTest, RedetectChangesLayoutSize) {
     for (std::size_t f = 0; f < frames.size(); ++f) {
         ASSERT_EQ(frames[f].rows.size(), expected[f].rows) << f;
         for (const auto& row : frames[f].rows) {
-            EXPECT_EQ(ui::displayWidth(row), expected[f].cols) << f;
+            EXPECT_EQ(ui::displayWidth(row), expected[f].cols - 1) << f;
         }
     }
     EXPECT_TRUE(contains(out, "按 Enter 重新偵測畫面大小"));

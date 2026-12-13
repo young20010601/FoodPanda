@@ -199,7 +199,8 @@ bool fullScreenEnabled();
 // 目前的視窗大小（偵測結果，或 setScreenSize 設定的）
 ScreenSize screenSize();
 void setScreenSize(ScreenSize size);
-// 排版用的寬度、高度：全螢幕時是視窗大小，關閉時寬度是 92、高度是 0（不限）
+// 排版用的寬度、高度：全螢幕時寬度是視窗寬度減 1（最後一欄不寫字，避免剛好寫滿一列時終端機自動換行而跑版）、
+// 高度是視窗高度；關閉時寬度是 92、高度是 0（不限）
 std::size_t screenWidth();
 std::size_t screenHeight();
 // 解析終端機回報的游標位置「ESC [ 列 ; 欄 R」：一行裡有好幾個時取最後一個；

@@ -327,7 +327,8 @@ ScreenSize screenSize() { return currentSize; }
 
 void setScreenSize(ScreenSize size) { currentSize = size; }
 
-std::size_t screenWidth() { return fullScreenOn ? currentSize.cols : LEGACY_WIDTH; }
+// 全螢幕時比視窗少 1 欄：最後一欄永遠不寫字（只用 \x1b[K 塗白），任何一列都不會剛好寫滿而觸發自動換行
+std::size_t screenWidth() { return fullScreenOn ? currentSize.cols - std::min<std::size_t>(currentSize.cols, 1) : LEGACY_WIDTH; }
 
 std::size_t screenHeight() { return fullScreenOn ? currentSize.rows : 0; }
 
@@ -510,7 +511,8 @@ void fillRows(Block& rows) {
     const std::size_t width = screenWidth();
     for (auto& row : rows) {
         row = fitColored(row, width);
-        row = color::BASE + row + color::BASE + std::string(width - std::min(width, displayWidth(row)), ' ');
+        // 補到 screenWidth() 格，\x1b[K 把視窗最後一欄也塗成白底（不寫字，不會自動換行）
+        row = color::BASE + row + color::BASE + std::string(width - std::min(width, displayWidth(row)), ' ') + "\x1b[K";
     }
 }
 
