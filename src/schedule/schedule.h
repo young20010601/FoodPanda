@@ -38,6 +38,8 @@ std::string checkTime(Minutes time, Minutes now);
 struct Line {
     int itemId = 0;
     int quantity = 0;
+    int unitPrice = 0;  // 付款時的單價（含特價）；0 表示付款功能上線前的舊預約，顯示時查目前菜單
+    std::string name{};  // 付款時的餐點名稱（舊預約是空字串）
 };
 
 // 一筆預約。只記店家和餐點的編號，顯示時再到 menu 查最新的店名、餐點名稱和價格
@@ -47,6 +49,13 @@ struct Reservation {
     Minutes time{};
     int storeId = 0;
     std::vector<Line> lines;
+    // ── 付款明細（預約時用信用卡付款，算法跟購物車結帳一樣；時間到了照這些數字送出訂單）──
+    int paid = 0;             // 實付金額 = 餐點小計 - 餐點折扣 + 應付運費；0 表示付款功能上線前的舊預約，沒有付款
+    int itemSubtotal = 0;     // 餐點小計
+    int deliveryFee = 0;      // 運費原價
+    int deliveryPayable = 0;  // 實際要付的運費（滿額免運時是 0）
+    int itemDiscount = 0;     // 餐點折扣（例如合作店 9 折）
+    std::string storeName{};  // 付款時的店名
 };
 
 // 依目前菜單算總價；找不到的餐點（已下架）不算錢。store 是 nullptr 時回傳 0
@@ -70,6 +79,8 @@ public:
     const Reservation* find(int id) const;
     // 某位使用者已經到時間的預約有幾筆（首頁 🔔 顯示用）
     int dueCount(const std::string& studentId, Minutes now) const;
+    // 所有人已經到時間、而且已付款的預約（要自動送出訂單的），依時間由早到晚
+    std::vector<const Reservation*> duePaid(Minutes now) const;
 
 private:
     std::filesystem::path path_;

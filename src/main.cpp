@@ -49,6 +49,8 @@ int main() {
     ads::registerAdsFeature();
     store_account::registerStoreAccountFeature();
     finance_report::registerFinanceReportFeature();
+    // 全部模組都讀好資料後：把程式關著時已經到時間的預約補送出成訂單（要在 customer_orders 之後）
+    schedule::submitDueReservations();
     ui::Io io{std::cin, std::cout};
     ui::runApp(io);
     std::cout << "再見！\n";

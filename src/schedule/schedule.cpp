@@ -7,6 +7,7 @@
 #include <system_error>
 
 #include "common/input.h"
+#include "menu/menu.h"
 #include "ui/widgets.h"
 
 namespace schedule {
@@ -14,8 +15,12 @@ namespace schedule {
 namespace {
 
 constexpr char SEPARATOR = '|';
-constexpr std::size_t RESERVATION_FIELDS = 5;  // R|預約編號|學號|日期 時間|店家編號
-constexpr std::size_t LINE_FIELDS = 4;         // L|預約編號|餐點編號|數量
+// 沒付款的舊預約：R|預約編號|學號|日期 時間|店家編號
+constexpr std::size_t OLD_RESERVATION_FIELDS = 5;
+// 已付款的預約：R|預約編號|學號|日期 時間|店家編號|已付金額|餐點小計|運費|應付運費|餐點折扣|店名
+constexpr std::size_t PAID_RESERVATION_FIELDS = 11;
+constexpr std::size_t OLD_LINE_FIELDS = 4;  // 沒付款的舊預約：L|預約編號|餐點編號|數量
+constexpr std::size_t LINE_FIELDS = 6;      // 已付款的預約：L|預約編號|餐點編號|數量|單價|餐點名稱
 constexpr int TAIPEI_UTC_OFFSET_HOURS = 8;
 
 std::vector<std::string> split(const std::string& line) {
@@ -161,33 +166,70 @@ int ScheduleStore::load(const std::filesystem::path& path) {
         }
         const auto f = split(*line);
         const auto id = f.size() > 1 ? common::parseInt(f[1]) : std::nullopt;
-        if (f[0] == "R" && f.size() == RESERVATION_FIELDS && id && *id > 0 && !find(*id) &&
-            isValidStudentId(f[2])) {
+        if (f[0] == "R" && (f.size() == PAID_RESERVATION_FIELDS || f.size() == OLD_RESERVATION_FIELDS) && id &&
+            *id > 0 && !find(*id) && isValidStudentId(f[2])) {
             const auto time = parseTime(f[3]);
             const auto storeId = common::parseInt(f[4]);
-            if (time && storeId && *storeId > 0) {
-                reservations_.push_back({*id, f[2], *time, *storeId, {}});
+            Reservation r{*id, f[2], time.value_or(Minutes{}), storeId.value_or(0), {}};
+            bool ok = time && storeId && *storeId > 0;
+            if (ok && f.size() == PAID_RESERVATION_FIELDS) {
+                const auto paid = common::parseInt(f[5]);
+                const auto subtotal = common::parseInt(f[6]);
+                const auto fee = common::parseInt(f[7]);
+                const auto payable = common::parseInt(f[8]);
+                const auto discount = common::parseInt(f[9]);
+                // 已付金額要等於「餐點小計 - 餐點折扣 + 應付運費」，金額都不可以是負的
+                ok = paid && subtotal && fee && payable && discount && *paid > 0 && *subtotal > 0 && *fee >= 0 &&
+                     *payable >= 0 && *payable <= *fee && *discount >= 0 && *discount <= *subtotal &&
+                     *paid == *subtotal - *discount + *payable && menu::isValidName(f[10]);
+                if (ok) {
+                    r.paid = *paid;
+                    r.itemSubtotal = *subtotal;
+                    r.deliveryFee = *fee;
+                    r.deliveryPayable = *payable;
+                    r.itemDiscount = *discount;
+                    r.storeName = f[10];
+                }
+            }
+            if (ok) {
+                reservations_.push_back(std::move(r));
                 nextId_ = std::max(nextId_, *id + 1);
                 continue;
             }
         }
         // 餐點要接在它的預約後面，預約那一行必須先出現
-        if (f[0] == "L" && f.size() == LINE_FIELDS && id) {
+        if (f[0] == "L" && (f.size() == LINE_FIELDS || f.size() == OLD_LINE_FIELDS) && id) {
             const auto target = std::find_if(reservations_.begin(), reservations_.end(),
                                              [&id](const Reservation& r) { return r.id == *id; });
             const auto itemId = common::parseInt(f[2]);
             const auto quantity = common::parseInt(f[3]);
+            // 已付款的預約，餐點要有付款時的單價和名稱；舊的沒付款預約只有編號和份數
+            const bool paid = target != reservations_.end() && target->paid > 0;
+            const auto unitPrice = f.size() == LINE_FIELDS ? common::parseInt(f[4]) : std::optional<int>{0};
+            const bool priceOk = paid ? f.size() == LINE_FIELDS && unitPrice && *unitPrice > 0 && menu::isValidName(f[5])
+                                      : f.size() == OLD_LINE_FIELDS;
             if (target != reservations_.end() && target->lines.size() < MAX_LINES && itemId && *itemId > 0 &&
-                quantity && *quantity >= 1 && *quantity <= MAX_QUANTITY) {
-                target->lines.push_back({*itemId, *quantity});
+                quantity && *quantity >= 1 && *quantity <= MAX_QUANTITY && priceOk) {
+                target->lines.push_back({*itemId, *quantity, *unitPrice, paid ? f[5] : ""});
                 continue;
             }
         }
         ++skipped;
     }
-    // 沒有任何餐點的預約沒有意義，不保留
+    // 沒有任何餐點的預約沒有意義，不保留（不算壞掉的行）
     std::erase_if(reservations_, [](const Reservation& r) { return r.lines.empty(); });
-    return skipped;
+    // 已付款的預約，餐點加起來要等於餐點小計；對不上的不保留，算一行壞掉的資料
+    const auto broken = std::erase_if(reservations_, [](const Reservation& r) {
+        if (r.paid == 0) {
+            return false;
+        }
+        long long sum = 0;
+        for (const auto& line : r.lines) {
+            sum += static_cast<long long>(line.unitPrice) * line.quantity;
+        }
+        return sum != r.itemSubtotal;
+    });
+    return skipped + static_cast<int>(broken);
 }
 
 bool ScheduleStore::save() const {
@@ -204,9 +246,19 @@ bool ScheduleStore::save() const {
     }
     for (const auto& r : reservations_) {
         file << 'R' << SEPARATOR << r.id << SEPARATOR << r.studentId << SEPARATOR << formatTime(r.time) << SEPARATOR
-             << r.storeId << '\n';
+             << r.storeId;
+        // 已付款的寫付款明細；沒付款的舊預約維持舊格式
+        if (r.paid > 0) {
+            file << SEPARATOR << r.paid << SEPARATOR << r.itemSubtotal << SEPARATOR << r.deliveryFee << SEPARATOR
+                 << r.deliveryPayable << SEPARATOR << r.itemDiscount << SEPARATOR << r.storeName;
+        }
+        file << '\n';
         for (const auto& line : r.lines) {
-            file << 'L' << SEPARATOR << r.id << SEPARATOR << line.itemId << SEPARATOR << line.quantity << '\n';
+            file << 'L' << SEPARATOR << r.id << SEPARATOR << line.itemId << SEPARATOR << line.quantity;
+            if (r.paid > 0) {
+                file << SEPARATOR << line.unitPrice << SEPARATOR << line.name;
+            }
+            file << '\n';
         }
     }
     return static_cast<bool>(file);
@@ -248,6 +300,17 @@ int ScheduleStore::dueCount(const std::string& studentId, Minutes now) const {
     return static_cast<int>(std::count_if(reservations_.begin(), reservations_.end(), [&](const Reservation& r) {
         return r.studentId == studentId && r.time <= now;
     }));
+}
+
+std::vector<const Reservation*> ScheduleStore::duePaid(Minutes now) const {
+    std::vector<const Reservation*> list;
+    for (const auto& r : reservations_) {
+        if (r.paid > 0 && r.time <= now) {
+            list.push_back(&r);
+        }
+    }
+    std::stable_sort(list.begin(), list.end(), [](const Reservation* a, const Reservation* b) { return a->time < b->time; });
+    return list;
 }
 
 }  // namespace schedule
