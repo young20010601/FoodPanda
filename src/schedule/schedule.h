@@ -50,11 +50,12 @@ struct Reservation {
     int storeId = 0;
     std::vector<Line> lines;
     // ── 付款明細（預約時用信用卡付款，算法跟購物車結帳一樣；時間到了照這些數字送出訂單）──
-    int paid = 0;             // 實付金額 = 餐點小計 - 餐點折扣 + 應付運費；0 表示付款功能上線前的舊預約，沒有付款
+    int paid = 0;             // 實付金額 = 餐點小計 - 餐點折扣 + 應付運費 + 小費；0 表示付款功能上線前的舊預約，沒有付款
     int itemSubtotal = 0;     // 餐點小計
     int deliveryFee = 0;      // 運費原價
     int deliveryPayable = 0;  // 實際要付的運費（滿額免運時是 0）
     int itemDiscount = 0;     // 餐點折扣（例如合作店 9 折）
+    int tip = 0;              // 小費（付款前顧客自己選，0 表示不給）
     std::string storeName{};  // 付款時的店名
 };
 

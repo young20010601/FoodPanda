@@ -236,8 +236,8 @@ TEST_F(ScheduleFileTest, BooksStepByStep) {
     account::setCurrentUser(ME);
     schedule::ScheduleStore store;
     store.load(path_);
-    // 新增 → 麵食 → 第 1 家 → 第 1 道 ×2 → 打錯字 → 第 1 道再 ×1 → 選好了 → 明天 → 時間打錯、太早、正確 → 確認 → 返回
-    const std::string out = run(store, "1\n2\n1\n1\n2\nabc\n1\n1\n\n2\n25:00\n1\n12:30\n1\n0\n");
+    // 新增 → 麵食 → 第 1 家 → 第 1 道 ×2 → 打錯字 → 第 1 道再 ×1 → 選好了 → 明天 → 時間打錯、太早、正確 → 確認 → 小費打錯字、負數、$30 → 返回
+    const std::string out = run(store, "1\n2\n1\n1\n2\nabc\n1\n1\n\n2\n25:00\n1\n12:30\n1\nabc\n-5\n30\n0\n");
     const common::Store* shop = catalog_.storesIn("麵食").front();
     const auto mine = store.of(ME.studentId);
     ASSERT_EQ(mine.size(), 1u);
@@ -251,7 +251,7 @@ TEST_F(ScheduleFileTest, BooksStepByStep) {
     EXPECT_NE(out.find("12/08（二）"), std::string::npos);
     EXPECT_NE(out.find("預約成功"), std::string::npos);
     // 確認後先付款：金額跟購物車結帳用同一套規則算（運費、優惠），付款的人是登入的顧客，明細存進預約
-    EXPECT_NE(out.find("確認後要先用信用卡付款"), std::string::npos);
+    EXPECT_NE(out.find("確認後選擇小費，再用信用卡付款"), std::string::npos);
     EXPECT_NE(out.find("已用信用卡付款"), std::string::npos);
     EXPECT_NE(out.find("時間到了會自動送出訂單"), std::string::npos);
     const std::vector<cart::CartLine> lines = {
@@ -259,9 +259,12 @@ TEST_F(ScheduleFileTest, BooksStepByStep) {
     const auto quote =
         cart::findBestPrice(lines, cart::checkoutDeliveryCharges(lines), cart::checkoutPromotions(lines)).quote;
     ASSERT_TRUE(quote.has_value());
-    EXPECT_EQ(charged_, (std::vector<int>{quote->amountDue}));
+    // 小費打錯字、負數都要重新輸入，最後給 $30：刷卡金額 = 結帳金額 + 小費
+    EXPECT_NE(out.find("輸入小費整數金額"), std::string::npos);
+    EXPECT_EQ(charged_, (std::vector<int>{quote->amountDue + 30}));
     EXPECT_EQ(payers_, (std::vector<std::string>{ME.studentId}));
-    EXPECT_EQ(mine[0]->paid, quote->amountDue);
+    EXPECT_EQ(mine[0]->paid, quote->amountDue + 30);
+    EXPECT_EQ(mine[0]->tip, 30);
     EXPECT_EQ(mine[0]->itemSubtotal, shop->items[0].price * 3);
     EXPECT_EQ(mine[0]->deliveryFee, quote->deliveryFee);
     EXPECT_EQ(mine[0]->storeName, shop->name);
@@ -274,7 +277,7 @@ TEST_F(ScheduleFileTest, TooEarlyTimeIsRejected) {
     schedule::ScheduleStore store;
     store.load(path_);
     // 今天 10:10（現在 10:00，不到 30 分鐘）→ 被拒絕 → 改 10:30
-    run(store, "1\n2\n1\n1\n1\n\n1\n10:10\n10:30\n1\n0\n");
+    run(store, "1\n2\n1\n1\n1\n\n1\n10:10\n10:30\n1\n0\n0\n");
     const auto mine = store.of(ME.studentId);
     ASSERT_EQ(mine.size(), 1u);
     EXPECT_EQ(schedule::formatTime(mine[0]->time), "2026-12-07 10:30");
@@ -360,7 +363,7 @@ TEST_F(ScheduleFileTest, PaymentFailureDoesNotBook) {
     store.load(path_);
     payOk_ = false;
     // 一路選到確認 → 付款失敗（沒綁卡）→ 返回
-    const std::string out = run(store, "1\n2\n1\n1\n1\n\n2\n12:30\n1\n0\n");
+    const std::string out = run(store, "1\n2\n1\n1\n1\n\n2\n12:30\n1\n0\n0\n");
     EXPECT_EQ(charged_.size(), 1u);  // 有試著付款
     EXPECT_TRUE(store.of(ME.studentId).empty());
     EXPECT_FALSE(std::filesystem::exists(path_));  // 什麼都沒存
@@ -424,7 +427,7 @@ TEST_F(ScheduleFileTest, PaidBookingIsSavedAndOldFormatMeansUnpaid) {
     // 檔案格式：已付款的寫付款明細，舊的維持原本的欄位
     std::ifstream file(path_);
     const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    EXPECT_NE(content.find("R|1|B12902001|2026-12-08 12:30|7|520|520|15|0|0|鷹流東京醬油拉麵\n"), std::string::npos);
+    EXPECT_NE(content.find("R|1|B12902001|2026-12-08 12:30|7|520|520|15|0|0|0|鷹流東京醬油拉麵\n"), std::string::npos);
     EXPECT_NE(content.find("L|1|701|2|260|東京醬油拉麵\n"), std::string::npos);
     EXPECT_NE(content.find("R|2|B12902001|2026-12-09 12:30|7\nL|2|701|1\n"), std::string::npos);
 }
@@ -572,4 +575,48 @@ TEST(SchedulePayByCardTest, NeedsBoundCardAndChargesIt) {
     std::filesystem::remove_all(dir);
     payment::cardStore().load(dir / "cards.txt", error);
     std::filesystem::remove_all(dir);
+}
+
+TEST_F(ScheduleFileTest, TipIsSavedShownAndSentWithOrder) {
+    // 加小費前的 11 欄格式仍可讀（小費當 0）；12 欄的小費要算進實付
+    writeFile("R|1|B12902001|2026-12-08 12:30|7|520|520|15|0|0|店\n"
+              "L|1|701|2|260|麵\n"
+              "R|2|B12902001|2026-12-08 12:30|7|550|520|15|0|0|30|店\n"
+              "L|2|701|2|260|麵\n"
+              "R|3|B12902001|2026-12-08 12:30|7|520|520|15|0|0|30|店\n"  // 實付沒加小費：略過
+              "L|3|701|2|260|麵\n"
+              "R|4|B12902001|2026-12-08 12:30|7|490|520|15|0|0|-30|店\n"  // 小費是負的：略過
+              "L|4|701|2|260|麵\n");
+    schedule::ScheduleStore store;
+    EXPECT_EQ(store.load(path_), 4);
+    ASSERT_NE(store.find(1), nullptr);
+    EXPECT_EQ(store.find(1)->tip, 0);
+    ASSERT_NE(store.find(2), nullptr);
+    EXPECT_EQ(store.find(2)->tip, 30);
+
+    // 預約內容列出小費
+    account::setCurrentUser(ME);
+    const std::string out = run(store, "3\n\n0\n");
+    EXPECT_NE(out.find("小費"), std::string::npos);
+    EXPECT_NE(out.find("$550"), std::string::npos);
+
+    // 轉成訂單：小費跟著訂單，通過 customer_orders 的檢查
+    const auto order = schedule::toOrder(*store.find(2));
+    ASSERT_TRUE(order.has_value());
+    EXPECT_EQ(order->tip, 30);
+    EXPECT_EQ(order->stores[0].tip, 30);
+    EXPECT_EQ(order->totalPaid, 550);
+    customer_orders::OrderStore orders;
+    std::string error;
+    ASSERT_TRUE(orders.load(dir_ / "data" / "customer_orders.txt", error)) << error;
+    EXPECT_TRUE(orders.add(*order, error).has_value()) << error;
+}
+
+TEST_F(ScheduleFileTest, EofAtTipCancelsWithoutCharging) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    run(store, "1\n2\n1\n1\n1\n\n2\n12:30\n1\n");  // 確認後輸入就結束了，還沒選小費
+    EXPECT_TRUE(charged_.empty());
+    EXPECT_TRUE(store.of(ME.studentId).empty());
 }
