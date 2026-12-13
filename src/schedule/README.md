@@ -4,7 +4,7 @@
 | `schedule.h` | `ScheduleStore::duePaid(now)` | 所有人已到時間、已付款的預約 |
 # schedule 模組：預約訂餐
 
-前台首頁的「⏰ 預約訂餐」（`ui::Feature::ScheduledOrder`）。登入的顧客可以先選好店家、餐點和取餐時間（今天起 7 天內、至少 30 分鐘後），確認後要先用綁定的信用卡付款（金額跟購物車結帳一樣含運費、套用優惠），付款成功預約才會存起來，可以查看和取消；時間到了會自動送出成一般訂單（「訂單與記帳」看得到，可以確認收餐、評論、客訴、記帳，系所排行榜 +1），🔔 會收到通知。
+前台首頁的「⏰ 預約訂餐」（`ui::Feature::ScheduledOrder`）。登入的顧客可以先選好店家、餐點和取餐時間（今天起 7 天內、至少 30 分鐘後），確認後可以給小費，再用綁定的信用卡付款（金額跟購物車結帳一樣含運費、套用優惠，再加小費），付款成功預約才會存起來，可以查看和取消；時間到了會自動送出成一般訂單（「訂單與記帳」看得到，可以確認收餐、評論、客訴、記帳，系所排行榜 +1），🔔 會收到通知。
 
 namespace 是 `schedule`。
 
@@ -24,7 +24,7 @@ schedule::registerScheduleFeature();  // 預約存在 data/schedules.txt
 #include "schedule/screen.h"
 
 for (const schedule::Reservation* r : schedule::reservations().of(user.studentId)) {
-    // r->time（台灣時間）、r->storeId、r->lines（每種餐點的 itemId 和 quantity）、r->paid（實付，0 是沒付款的舊預約）、r->itemSubtotal、r->deliveryFee、r->deliveryPayable、r->itemDiscount、r->storeName；r->lines[i].unitPrice、name（付款時的單價和名稱）
+    // r->time（台灣時間）、r->storeId、r->lines（每種餐點的 itemId 和 quantity）、r->paid（實付，0 是沒付款的舊預約）、r->itemSubtotal、r->deliveryFee、r->deliveryPayable、r->itemDiscount、r->tip、r->storeName；r->lines[i].unitPrice、name（付款時的單價和名稱）
     // 店名、餐點名稱、價格用 menu::catalog().findStore(r->storeId) 查
 }
 ```
@@ -32,7 +32,7 @@ for (const schedule::Reservation* r : schedule::reservations().of(user.studentId
 ## 操作
 
 1. 沒登入時，畫面會請你先登入，按 1 開啟帳號畫面
-2. 按 1「新增預約」：依序選種類 → 店家 → 餐點和份數（可以選好幾種，選好了直接按 Enter）→ 日期 → 輸入時間（例如 `12:30`，全形冒號也可以）→ 輸入 1 確認 → 選信用卡付款（沒綁卡的話先到首頁「💳 付款」新增）；時間到了自動送出，到「🧾 訂單與記帳」看
+2. 按 1「新增預約」：依序選種類 → 店家 → 餐點和份數（可以選好幾種，選好了直接按 Enter）→ 日期 → 輸入時間（例如 `12:30`，全形冒號也可以）→ 輸入 1 確認 → 輸入小費（0 表示不給）→ 選信用卡付款（沒綁卡的話先到首頁「💳 付款」新增）；時間到了自動送出，到「🧾 訂單與記帳」看
 3. 任何一步直接按 Enter 就取消，不會存任何東西；輸入錯誤會提示重新輸入
 4. 「我的預約」依時間排列，按號碼看內容，可以取消（已付款的會顯示退款金額）
 

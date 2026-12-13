@@ -124,6 +124,9 @@ ui::Block orderLines(const Reservation& r, const common::Store* store) {
             ? ui::t("運費（原 ", "Delivery (was ") + money(r.deliveryFee) + ui::t("，免運）", ", free)")
             : ui::t("運費", "Delivery"),
         money(r.deliveryPayable));
+    if (r.tip > 0) {
+        row(ui::t("小費", "Tip"), money(r.tip));
+    }
     row(ui::paint(ui::t("實付", "Paid"), ui::color::BOLD), money(r.paid));
     return lines;
 }
@@ -350,10 +353,11 @@ void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog,
         content.push_back(ui::paint(ui::t("已套用：", "Applied: ") + promotion, ui::color::GREEN));
     }
     content.push_back("");
-    content.push_back(ui::paint(ui::t("確認後要先用信用卡付款 ", "You'll pay ") + money(draft.paid) +
-                                    ui::t("，付款成功才算預約完成", " by credit card to complete the booking"),
+    content.push_back(ui::paint(ui::t("確認後選擇小費，再用信用卡付款 ", "Then choose a tip and pay ") + money(draft.paid) +
+                                    ui::t("＋小費", " + tip by card"),
                                 ui::color::BOLD));
-    content.push_back(ui::paint(ui::t("時間到了會自動送出訂單", "The order is sent automatically at that time"),
+    content.push_back(ui::paint(ui::t("付款成功才算預約完成，時間到了會自動送出訂單",
+                                      "Booked once paid; sent automatically at that time"),
                                 ui::color::GRAY));
     showStep(io, title, content);
     const auto confirm =
@@ -363,7 +367,16 @@ void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog,
         return;
     }
 
-    // 第 7 步：付款
+    // 第 7 步：小費（跟購物車結帳一樣用 payment::chooseTip，輸入 0 表示不給）
+    const std::optional<int> tip = payment::chooseTip(io, draft.paid);
+    if (!tip) {
+        notice = cancelled;
+        return;
+    }
+    draft.tip = *tip;
+    draft.paid += *tip;
+
+    // 第 8 步：付款
     std::string payNotice;
     if (!payer(io, user.studentId, draft.paid, payNotice)) {
         // 付款失敗的原因用紅字，下一行說明沒有新增預約（notice 用 '\n' 分行顯示）
@@ -516,7 +529,7 @@ std::optional<customer_orders::OrderRecord> toOrder(const Reservation& r) {
     storeOrder.deliveryFee = r.deliveryFee;
     storeOrder.deliveryPayable = r.deliveryPayable;
     storeOrder.itemDiscount = r.itemDiscount;
-    storeOrder.tip = 0;
+    storeOrder.tip = r.tip;
     storeOrder.totalPaid = r.paid;
 
     customer_orders::OrderRecord order;
@@ -527,7 +540,7 @@ std::optional<customer_orders::OrderRecord> toOrder(const Reservation& r) {
     order.deliveryFee = r.deliveryFee;
     order.itemDiscount = r.itemDiscount;
     order.deliveryDiscount = r.deliveryFee - r.deliveryPayable;
-    order.tip = 0;
+    order.tip = r.tip;
     order.totalPaid = r.paid;
     order.stores.push_back(std::move(storeOrder));
     return order;
