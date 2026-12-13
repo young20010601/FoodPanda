@@ -861,7 +861,7 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
                           }) +
                           " " + ui::t("清空購物車", "Clear cart"));
     }
-    return ui::box(content, 78, ui::color::LINE, ui::t("🛒 購物車", "🛒 Cart"));
+    return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("🛒 購物車", "🛒 Cart"));
 }
 
 ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::string& notice,
@@ -881,7 +881,7 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
     const auto result = findBestPrice(customerCart.cart.items(), charges, promotions);
     if (!result.quote) {
         content.push_back(ui::paint(pricingErrorMessage(result.error), ui::color::RED));
-        return ui::box(content, 72, ui::color::LINE, ui::t("結帳明細", "Checkout"));
+        return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("結帳明細", "Checkout"));
     }
 
     const CheckoutQuote& quote = *result.quote;
@@ -924,7 +924,7 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
         if (!finalAmount) {
             content.push_back(ui::paint(
                 payment::paymentErrorMessage(payment::PaymentError::InvalidAmount), ui::color::RED));
-            return ui::box(content, 72, ui::color::LINE, ui::t("結帳明細", "Checkout"));
+            return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("結帳明細", "Checkout"));
         }
         content.push_back(ui::paint(ui::t("最終應付：", "Final amount: ") + money(*finalAmount),
                                     ui::color::BOLD));
@@ -957,7 +957,7 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
                       }) +
                       " " + ui::t("管理信用卡", "Manage cards"));
     content.push_back(keys.add(ui::opener(ui::Feature::Cart)) + " " + ui::t("返回購物車", "Back to cart"));
-    return ui::box(content, 72, ui::color::LINE, ui::t("🧾 結帳明細", "🧾 Checkout"));
+    return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("🧾 結帳明細", "🧾 Checkout"));
 }
 
 ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::string& notice) {
@@ -1095,7 +1095,7 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
                           }) +
                           " " + ui::t("解散拼單", "Disband group"));
     }
-    return ui::box(content, 78, ui::color::LINE, ui::t("👥 多人拼單", "👥 Group order"));
+    return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("👥 多人拼單", "👥 Group order"));
 }
 
 void runCreateGroupFlow(ui::Io& io, std::string& notice) {
@@ -1122,7 +1122,7 @@ void runCreateGroupFlow(ui::Io& io, std::string& notice) {
         }
         content.push_back("");
         content.push_back(ui::t("輸入 0 返回。", "Enter 0 to go back."));
-        return ui::box(content, 72, ui::color::LINE, ui::t("建立拼單", "Create group order"));
+        return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("建立拼單", "Create group order"));
     });
 }
 
@@ -1141,7 +1141,7 @@ void runGroupItemsScreen(ui::Io& io, std::string& notice) {
         const GroupOrder* group = groupOrders().forStudent(studentId);
         if (group == nullptr) {
             content.push_back(ui::t("你目前不在拼單中。", "You are not in a group order."));
-            return ui::box(content, 64, ui::color::LINE, ui::t("我的拼單餐點", "My group items"));
+            return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("我的拼單餐點", "My group items"));
         }
         bool hasItems = false;
         for (const GroupOrderLine& groupLine : group->items) {
@@ -1198,7 +1198,7 @@ void runGroupItemsScreen(ui::Io& io, std::string& notice) {
         content.push_back("");
         content.push_back(ui::t("從菜單選餐後會加入這筆拼單，不會更動個人購物車。",
                                 "Items chosen from the menu go to this group, not your personal cart."));
-        return ui::box(content, 72, ui::color::LINE, ui::t("我的拼單餐點", "My group items"));
+        return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("我的拼單餐點", "My group items"));
     });
 }
 
@@ -1249,7 +1249,7 @@ void runGroupOrderScreen(ui::Io& io, std::string notice = {}) {
                               }
                           }) +
                           " " + ui::t("輸入代碼加入", "Join with a code"));
-        return ui::box(content, 72, ui::color::LINE, ui::t("👥 多人拼單", "👥 Group order"));
+        return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("👥 多人拼單", "👥 Group order"));
     });
 }
 
@@ -1304,7 +1304,7 @@ void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notic
                         content.push_back("");
                     }
                     content.push_back(ui::t("本次結帳已完成。", "Checkout is complete."));
-                    return ui::box(content, 64, ui::color::LINE,
+                    return ui::box(content, ui::screenWidth(), ui::color::LINE,
                                    ui::t("付款結果", "Payment result"));
                 });
                 return;
@@ -1485,7 +1485,7 @@ ui::Block renderAbandonedMeals(CustomerCart& customerCart, ui::Hotkeys& keys,
                           publishAbandonedMeal(io, notice);
                       }) +
                       " " + ui::t("刊登我已完成但不再需要的餐點", "List a prepared meal I no longer need"));
-    return ui::box(content, 78, ui::color::LINE, ui::t("🍱 棄單餐點 8 折", "🍱 Prepared meals -20%"));
+    return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("🍱 棄單餐點 8 折", "🍱 Prepared meals -20%"));
 }
 
 void runAbandonedMealsScreen(ui::Io& io, CustomerCart& customerCart) {
