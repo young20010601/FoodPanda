@@ -569,7 +569,7 @@ TEST(MenuScreenTest, SoldOutItemHasNoButton) {
     EXPECT_TRUE(contains(screen, "售完"));
     EXPECT_TRUE(contains(screen, "$110"));
     for (const auto& line : screen) {
-        EXPECT_EQ(ui::displayWidth(line), 60u) << line;
+        EXPECT_EQ(ui::displayWidth(line), ui::screenWidth()) << line;
     }
 }
 
@@ -596,7 +596,7 @@ TEST_F(MenuFileTest, StoreListFitsAndHasEveryStore) {
         const auto screen = menu::renderStoreList(catalog, keys, "椰林雞腿便當");
         EXPECT_EQ(keys.size(), 50u);
         for (const auto& line : screen) {
-            EXPECT_EQ(ui::displayWidth(line), 92u) << line;
+            EXPECT_EQ(ui::displayWidth(line), ui::screenWidth()) << line;
         }
     }
 }
@@ -607,7 +607,7 @@ TEST_F(MenuFileTest, MenuFitsForEveryDefaultStore) {
     for (const auto& store : catalog.stores()) {
         ui::Hotkeys keys;
         for (const auto& line : menu::renderMenu(store, keys)) {
-            EXPECT_EQ(ui::displayWidth(line), 60u) << store.name << "：" << line;
+            EXPECT_EQ(ui::displayWidth(line), ui::screenWidth()) << store.name << "：" << line;
         }
     }
 }

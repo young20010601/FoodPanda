@@ -16,13 +16,21 @@ namespace menu {
 
 namespace {
 
-constexpr std::size_t LIST_WIDTH = 92;      // 店家列表跟首頁一樣寬
 constexpr std::size_t CATEGORY_WIDTH = 10;  // 「🍱 便當」那一欄
-constexpr std::size_t STORE_CELL_WIDTH = 26;
 constexpr std::size_t STORES_PER_ROW = 3;
-constexpr std::size_t MENU_WIDTH = 60;
-constexpr std::size_t ITEM_NAME_WIDTH = 34;
 constexpr std::size_t PRICE_WIDTH = 8;
+
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
+
+// 店家列表一格的寬度：種類欄以外平分成 STORES_PER_ROW 格（畫面 92 格時是 26）
+std::size_t storeCellWidth() { return (boxWidth() - 4 - CATEGORY_WIDTH) / STORES_PER_ROW; }
+
+// 售完標示「  售完」，沒售完的餐點也留這一欄，價格才會對齊同一欄
+std::string soldOutLabel() { return ui::t("  售完", "  Sold out"); }
+
+// 餐點名稱那一欄：框內扣掉號碼 3 格、價格欄、售完欄，剩下的都給名稱，價格和售完標示靠右
+std::size_t itemNameWidth() { return boxWidth() - 4 - 3 - PRICE_WIDTH - ui::displayWidth(soldOutLabel()); }
 
 // 種類圖示，跟首頁分類一樣
 std::string icon(const std::string& category) {
@@ -131,7 +139,7 @@ void runItemEditor(ui::Io& io, int storeId, int itemId) {
             content.push_back("");
             content.push_back(ui::paint(status, ui::color::GRAY));
         }
-        return ui::box(content, 60, ui::color::MAGENTA, ui::t("菜單與庫存", "Menu & stock"));
+        return ui::box(content, boxWidth(), ui::color::MAGENTA, ui::t("菜單與庫存", "Menu & stock"));
     });
 }
 
@@ -142,7 +150,7 @@ void runStoreEditor(ui::Io& io, int storeId) {
         ui::Block content;
         if (store == nullptr) {
             content.push_back(ui::t("找不到這家店。", "Store not found."));
-            return ui::box(content, 76, ui::color::LINE, ui::t("菜單與庫存", "Menu & stock"));
+            return ui::box(content, boxWidth(), ui::color::LINE, ui::t("菜單與庫存", "Menu & stock"));
         }
         content.push_back(ui::t("選擇餐點進行修改，或新增餐點。", "Select an item to edit, or add an item."));
         content.push_back("");
@@ -188,7 +196,7 @@ void runStoreEditor(ui::Io& io, int storeId) {
             content.push_back("");
             content.push_back(ui::paint(status, ui::color::GRAY));
         }
-        return ui::box(content, 76, ui::color::MAGENTA, ui::t("菜單與庫存：", "Menu & stock: ") + store->name);
+        return ui::box(content, boxWidth(), ui::color::MAGENTA, ui::t("菜單與庫存：", "Menu & stock: ") + store->name);
     });
 }
 
@@ -239,12 +247,12 @@ ui::Block renderStoreList(const StoreCatalog& data, ui::Hotkeys& keys, const std
             for (std::size_t j = i; j < stores.size() && j < i + STORES_PER_ROW; ++j) {
                 const common::Store* store = stores[j];
                 const std::string key = keys.add([store](ui::Io& io) { openMenu(io, *store); });
-                row += ui::padRight(key + " " + store->name, STORE_CELL_WIDTH);
+                row += ui::padRight(key + " " + store->name, storeCellWidth());
             }
             content.push_back(row);
         }
     }
-    return ui::box(content, LIST_WIDTH, ui::color::LINE, "🍴 " + ui::t("所有店家", "All stores"));
+    return ui::box(content, boxWidth(), ui::color::LINE, "🍴 " + ui::t("所有店家", "All stores"));
 }
 
 ui::Block renderMenu(const common::Store& store, ui::Hotkeys& keys) {
@@ -259,18 +267,18 @@ ui::Block renderMenu(const common::Store& store, ui::Hotkeys& keys) {
         const std::string price = "$" + std::to_string(item.price);
         if (item.stock == 0) {
             // 售完的餐點不給號碼，不能點
-            content.push_back("   " + ui::paint(ui::padRight(item.name, ITEM_NAME_WIDTH) + padLeft(price, PRICE_WIDTH) +
-                                                 ui::t("  售完", "  Sold out"),
+            content.push_back("   " + ui::paint(ui::padRight(item.name, itemNameWidth()) + padLeft(price, PRICE_WIDTH) +
+                                                 soldOutLabel(),
                                              ui::color::GRAY));
             continue;
         }
         const std::string key = keys.add(ui::opener(ui::Feature::Cart, store.name + "｜" + item.name));
-        content.push_back(ui::padRight(key, 3) + ui::padRight(item.name, ITEM_NAME_WIDTH) + padLeft(price, PRICE_WIDTH));
+        content.push_back(ui::padRight(key, 3) + ui::padRight(item.name, itemNameWidth()) + padLeft(price, PRICE_WIDTH));
     }
     content.push_back("");
     content.push_back(ui::paint(ui::t("輸入餐點號碼加入購物車", "Enter an item number to add it to the cart"),
                                 ui::color::GRAY));
-    return ui::box(content, MENU_WIDTH, ui::color::MAGENTA, icon(store.category) + " " + store.name);
+    return ui::box(content, boxWidth(), ui::color::MAGENTA, icon(store.category) + " " + store.name);
 }
 
 void runMenu(ui::Io& io, const StoreCatalog& data, const std::string& storeName) {
