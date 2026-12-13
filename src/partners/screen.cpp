@@ -49,7 +49,7 @@ void runPartnersScreen(ui::Io& io) {
                 ui::t("學生折扣不與其他優惠疊加；以結帳時實際採用的優惠為準。",
                       "Student discount does not stack; checkout applies the best available offer."),
                 ui::color::GRAY));
-            return ui::box(content, 72, ui::color::MAGENTA,
+            return ui::box(content, ui::screenWidth(), ui::color::MAGENTA,
                            ui::t("🤝 合作店家", "🤝 Partner stores"));
         },
         {"合作店家", "Partner stores"});
