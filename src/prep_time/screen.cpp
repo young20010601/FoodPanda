@@ -57,7 +57,7 @@ void runPrepTimeScreen(ui::Io& io, std::optional<int> storeId) {
         ui::Block content;
         if (!storeId) {
             content.push_back(ui::paint(ui::t("請先登入店家帳號。", "Please log in as a store first."), ui::color::RED));
-            return ui::box(content, 60, ui::color::LINE, ui::t("⏰ 備餐時間", "⏰ Prep time"));
+            return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("⏰ 備餐時間", "⏰ Prep time"));
         }
         const std::optional<int> minutes = minutesOf(*storeId);
         content.push_back(ui::t("目前平均備餐時間：", "Average prep time: ") +
@@ -74,7 +74,7 @@ void runPrepTimeScreen(ui::Io& io, std::optional<int> storeId) {
         if (!notice.empty()) {
             content.push_back(ui::paint(notice, ui::color::GREEN));
         }
-        return ui::box(content, 60, ui::color::LINE, ui::t("⏰ 備餐時間", "⏰ Prep time"));
+        return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("⏰ 備餐時間", "⏰ Prep time"));
     });
 }
 
