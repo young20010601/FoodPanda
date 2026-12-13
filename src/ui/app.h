@@ -81,6 +81,8 @@ void setRevenueCounter(std::function<int()> counter);
 void setRatingCounter(std::function<int()> counter);
 // 後台「店家評分」卡片的「N 則評論待回覆」由 counter 即時提供；沒設定時沿用 StoreDashboard::newReviews
 void setPendingReviewCounter(std::function<int()> counter);
+// 後台「💵 客訴退款」卡片的「N 件待審核」由 counter 即時提供；沒設定時沿用 StoreDashboard::pendingRefunds
+void setPendingRefundCounter(std::function<int()> counter);
 
 // 畫出畫面並登記每個號碼的動作（測試和預覽也用這兩個）
 Block renderFrontend(Hotkeys& keys);

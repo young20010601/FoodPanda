@@ -80,6 +80,11 @@ std::function<int()>& pendingReviewCounter() {
     return counter;
 }
 
+std::function<int()>& pendingRefundCounter() {
+    static std::function<int()> counter;
+    return counter;
+}
+
 StoreDashboard& dashboard() {
     static StoreDashboard data = demoDashboard();
     return data;
@@ -325,11 +330,12 @@ Block pendingOrders(Hotkeys& keys) {
 
 Block inbox(Hotkeys& keys) {
     const StoreDashboard& d = dashboard();
+    const int pendingRefunds = pendingRefundCounter() ? pendingRefundCounter()() : d.pendingRefunds;
     const Block messages = card(keys, opener(Feature::CustomerChat),
                                 {paint(std::to_string(d.unreadMessages) + t(" 則未讀", " unread"), color::BOLD)}, 33,
                                 color::LINE, "📩 " + t("顧客訊息", "Messages"));
     const Block refunds = card(keys, opener(Feature::RefundReview),
-                               {paint(std::to_string(d.pendingRefunds) + t(" 件待審核", " to review"), color::BOLD)},
+                               {paint(std::to_string(pendingRefunds) + t(" 件待審核", " to review"), color::BOLD)},
                                33, color::RED, "💵 " + t("客訴退款", "Refunds"));
     return append(messages, refunds);
 }
@@ -358,6 +364,8 @@ void setRevenueCounter(std::function<int()> counter) { revenueCounter() = std::m
 void setRatingCounter(std::function<int()> counter) { ratingCounter() = std::move(counter); }
 
 void setPendingReviewCounter(std::function<int()> counter) { pendingReviewCounter() = std::move(counter); }
+
+void setPendingRefundCounter(std::function<int()> counter) { pendingRefundCounter() = std::move(counter); }
 
 Block renderFrontend(Hotkeys& keys) {
     Block screen = {titleBar("🍱 " + t("台大點餐", "NTU Eats"), t("前台", "Customer"), color::DARK_BAR)};

@@ -239,6 +239,23 @@ TEST(BackendTest, RatingCardUsesCounters) {
     EXPECT_NE(screenText().find("4.8"), std::string::npos);
 }
 
+TEST(BackendTest, RefundCardUsesCounter) {
+    ui::setLang(ui::Lang::Zh);
+    const auto screenText = [] {
+        ui::Hotkeys keys;
+        std::string text;
+        for (const auto& line : ui::renderBackend(keys)) {
+            text += line + '\n';
+        }
+        return text;
+    };
+    EXPECT_NE(screenText().find("1 件待審核"), std::string::npos);  // 沒設定時沿用示範資料
+    ui::setPendingRefundCounter([] { return 7; });
+    EXPECT_NE(screenText().find("7 件待審核"), std::string::npos);
+    ui::setPendingRefundCounter({});
+    EXPECT_NE(screenText().find("1 件待審核"), std::string::npos);
+}
+
 TEST(BackendAccessTest, MainBackendEntryAuthenticatesAndLogsOut) {
     int authenticationCalls = 0;
     int logoutCalls = 0;
