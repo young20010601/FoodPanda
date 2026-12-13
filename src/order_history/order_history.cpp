@@ -84,7 +84,7 @@ void showOrderDetails(ui::Io& io, const OrderRecord& order) {
                     actionIo, order.studentId, order.nickname, order.orderedAt);
             }) + " " + ui::t("查看／新增奧客紀錄", "View/add blacklist record"),
         };
-        std::size_t width = 64;
+        std::size_t width = ui::screenWidth();  // 跟畫面一樣寬，內容更寬時再加寬
         for (const auto& line : lines) {
             width = std::max(width, ui::displayWidth(line) + 4);
         }
