@@ -29,6 +29,12 @@ void registerCartFeatures(const std::filesystem::path& path = DEFAULT_PATH,
 // 將舊訂單品項以目前菜單價格加入登入者購物車；缺貨或庫存不足的品項會整項略過。
 CartImportResult addCurrentMenuItems(const std::vector<CartLine>& items);
 
+// 結帳時每家店的運費、目前可用的優惠、計價失敗的說明，跟購物車結帳用的是同一套規則。
+// 給其他也要收錢的功能（例如 schedule 預約付款）用 findBestPrice 算出跟結帳一致的金額。
+std::vector<DeliveryCharge> checkoutDeliveryCharges(const std::vector<CartLine>& items);
+std::vector<Promotion> checkoutPromotions(const std::vector<CartLine>& items);
+std::string checkoutPricingError(PricingError error);
+
 }  // namespace cart
 
 #endif
