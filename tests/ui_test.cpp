@@ -1779,3 +1779,114 @@ TEST(FullScreenTest, AnimatedFramesAlsoFillWindow) {
     EXPECT_GE(framesOf(out).size(), 4u);  // 第一頁、按下回饋、第二頁、按下回饋、…
     EXPECT_FALSE(waits.empty());
 }
+
+// ── 全螢幕：ui 自己的畫面 ──
+
+namespace {
+
+std::string runIo(const std::string& input, const std::function<void(ui::Io&)>& body) {
+    std::istringstream in(input);
+    std::ostringstream out;
+    ui::Io io{in, out};
+    body(io);
+    return out.str();
+}
+
+// 終端機回報視窗大小的那一行
+std::string reportOf(ui::ScreenSize size) {
+    return "\x1b[" + std::to_string(size.rows) + ";" + std::to_string(size.cols) + "R";
+}
+
+}  // namespace
+
+TEST(FullScreenTest, UiPagesFillWindowInBothLanguages) {
+    for (const auto lang : {ui::Lang::Zh, ui::Lang::En}) {
+        ui::setLang(lang);
+        for (const auto size : SIZES) {
+            const std::string where = std::to_string(size.cols) + "x" + std::to_string(size.rows) +
+                                      (lang == ui::Lang::Zh ? " zh" : " en");
+            const FullScreenOn on(size);
+            // 入口：開場偵測回報這個大小，按 Enter 開始
+            const std::string app = runIo(reportOf(size) + "\n0\n", ui::runApp);
+            expectExactFrames(app, size, "entry " + where);
+            EXPECT_EQ(ui::screenSize(), size);
+            // 前台首頁、後台首頁
+            expectExactFrames(runIo("0\n", [](ui::Io& io) { ui::runScreen(io, ui::renderFrontend, {"首頁", "Home"}); }),
+                              size, "front " + where);
+            expectExactFrames(runIo("0\n", [](ui::Io& io) { ui::runScreen(io, ui::renderBackend, {"後台首頁", "Dashboard"}); }),
+                              size, "back " + where);
+            // 不是選單的一頁（「功能還沒開放」用的 showPage）：框拉滿、提示在最後一列。
+            // 這裡不經過 openFeature：前面的測試（pressAll）已經幫每個功能註冊了假的處理函式
+            std::optional<std::string> answer;
+            const std::string page = runIo("好\n", [&](ui::Io& io) {
+                answer = ui::showPage(io, ui::box({"", "敬請期待", ""}, ui::screenWidth(), ui::color::LINE, "轉盤"),
+                                      "按 Enter 返回 > ");
+            });
+            expectExactFrames(page, size, "page " + where);
+            EXPECT_EQ(answer, "好");
+            EXPECT_EQ(plain(framesOf(page).front().rows[size.rows - 1]), "按 Enter 返回 >");
+        }
+    }
+    ui::setLang(ui::Lang::Zh);
+}
+
+TEST(FullScreenTest, HomePagesHaveRedetectButtonLast) {
+    const FullScreenOn on({100, 40});
+    for (const auto render : {ui::renderFrontend, ui::renderBackend}) {
+        ui::Hotkeys keys;
+        const ui::Block screen = render(keys);
+        // 最後一行是「重新偵測畫面大小」，號碼是最後一個
+        EXPECT_TRUE(contains(screen.back(), "重新偵測畫面大小"));
+        EXPECT_EQ(buttonNumbers(screen).back(), (std::vector<int>{static_cast<int>(keys.size())}));
+    }
+    // 全螢幕關閉時沒有這個按鈕
+    ui::setFullScreenEnabled(false);
+    ui::Hotkeys keys;
+    for (const auto& line : ui::renderFrontend(keys)) {
+        EXPECT_FALSE(contains(line, "重新偵測"));
+    }
+}
+
+TEST(FullScreenTest, RedetectChangesLayoutSize) {
+    const FullScreenOn on({100, 40});
+    ui::Hotkeys keys;
+    ui::renderFrontend(keys);
+    const std::string redetect = std::to_string(keys.size());
+    // 首頁 → 重新偵測（回報 150×50）→ 首頁 → 重新偵測（終端機沒回報）→ 首頁 → 離開
+    const std::string out = runIo(redetect + "\n" + reportOf({150, 50}) + "\n" + redetect + "\n\n0\n",
+                                  [](ui::Io& io) { ui::runScreen(io, ui::renderFrontend, {"首頁", "Home"}); });
+    const auto frames = framesOf(out);
+    ASSERT_EQ(frames.size(), 3u);
+    const std::vector<ui::ScreenSize> expected = {{100, 40}, {150, 50}, {100, 40}};
+    for (std::size_t f = 0; f < frames.size(); ++f) {
+        ASSERT_EQ(frames[f].rows.size(), expected[f].rows) << f;
+        for (const auto& row : frames[f].rows) {
+            EXPECT_EQ(ui::displayWidth(row), expected[f].cols) << f;
+        }
+    }
+    EXPECT_TRUE(contains(out, "按 Enter 重新偵測畫面大小"));
+}
+
+TEST(FullScreenTest, StartPromptShowsAfterSplashAndStartsWithRedirectedInput) {
+    const FullScreenOn on({100, 40});
+    {
+        const AnimationsOn animations;
+        const std::string out = runIo(reportOf({120, 45}) + "\n0\n", ui::runApp);
+        const auto prompt = out.find("按 Enter 開始");
+        ASSERT_NE(prompt, std::string::npos);
+        // 開場動畫之後才顯示提示；提示之後才要求回報、清畫面
+        EXPECT_LT(out.find("\x1b[38;5;235m"), prompt);
+        const auto request = out.find("\x1b[999;999H\x1b[6n", prompt);
+        ASSERT_NE(request, std::string::npos);
+        EXPECT_NE(out.find("\x1b[2J\x1b[3J\x1b[H", request), std::string::npos);
+        expectExactFrames(out, {120, 45}, "after splash");
+    }
+    // 輸入重導向：第一行「1」不是回報，用 100×40，「1」直接進前台
+    ui::setFrontendAccessHandlers([](ui::Io&) { return true; }, [] {});
+    const std::string redirected = runIo("1\n0\n0\n", ui::runApp);
+    ui::setFrontendAccessHandlers({}, {});
+    EXPECT_TRUE(contains(redirected, "為你推薦"));
+    expectExactFrames(redirected, {100, 40}, "redirected");
+    // 偵測時輸入結束：直接離開、恢復終端機
+    EXPECT_TRUE(runIo("", ui::runApp).ends_with("\x1b[0m\x1b[2J\x1b[3J\x1b[H"));
+}

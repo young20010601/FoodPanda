@@ -377,11 +377,9 @@ std::optional<std::string> readLine(Io& io, const std::string& prompt) {
 }
 
 bool detectScreenSize(Io& io, const std::string& prompt) {
-    clearScreen(io.out);
-    io.out << prompt;
-    // 游標移到右下角（超出範圍會停在最後一列、最後一欄），要求回報游標位置（就是視窗大小），
-    // 再把游標移回提示後面：使用者看得到自己按的 Enter，終端機回顯的回報也印在這裡，下一次清畫面就清掉
-    io.out << "\x1b[999;999H\x1b[6n\x1b[1;" << displayWidth(prompt) + 1 << 'H' << std::flush;
+    // ESC 7 記住提示後面的游標位置；游標移到右下角（超出範圍會停在最後一列、最後一欄），要求回報游標位置
+    // （就是視窗大小），ESC 8 再回到提示後面：終端機回顯的回報印在這裡，等一下清畫面就清掉
+    io.out << prompt << "\x1b" "7\x1b[999;999H\x1b[6n\x1b" "8" << std::flush;
     const auto line = common::readLine(io.in);
     if (!line) {
         return false;
@@ -507,6 +505,15 @@ void drawScreen(Io& io, const Block& screen, bool transition = false) {
     }
 }
 
+// 每一列剛好 screenWidth() 格：太長截斷加「…」，太短補白底空白
+void fillRows(Block& rows) {
+    const std::size_t width = screenWidth();
+    for (auto& row : rows) {
+        row = fitColored(row, width);
+        row = color::BASE + row + color::BASE + std::string(width - std::min(width, displayWidth(row)), ' ');
+    }
+}
+
 // 全螢幕的一頁：剛好 screenHeight() 列。最上面是導覽列（bar），接著是這一頁的內容，不夠就補空行；
 // 倒數第 3 列是訊息列（分頁資訊、錯誤訊息），倒數第 2 列是說明列，最後一列是輸入提示。
 // 內容超過一頁時，在 keys 最後加「上一頁」「下一頁」兩個號碼（pageIndex 超過最後一頁時拉回來）
@@ -536,12 +543,7 @@ Block fullScreenRows(Hotkeys& keys, const Block& bar, const Block& content, std:
     rows.push_back(message);
     rows.push_back(helpLine());
     rows.push_back(prompt);
-    // 每一列剛好 screenWidth() 格：太長截斷加「…」，太短補白底空白
-    const std::size_t width = screenWidth();
-    for (auto& row : rows) {
-        row = fitColored(row, width);
-        row = color::BASE + row + color::BASE + std::string(width - std::min(width, displayWidth(row)), ' ');
-    }
+    fillRows(rows);
     return rows;
 }
 
@@ -565,6 +567,24 @@ void drawFullScreen(Io& io, const Block& rows, std::size_t promptWidth, bool tra
 }  // namespace
 
 void setPressDelay(std::chrono::milliseconds delay) { currentPressDelay = delay; }
+
+std::optional<std::string> showPage(Io& io, const Block& content, const std::string& prompt) {
+    if (!fullScreenOn) {
+        clearScreen(io.out);
+        for (const auto& line : content) {
+            io.out << line << '\n';
+        }
+        return readLine(io, prompt);
+    }
+    // 內容太多時只顯示放得下的部分（這種頁面只有幾行），提示固定在最後一列
+    Block rows(content.begin(), content.begin() + static_cast<std::ptrdiff_t>(
+                                                      std::min(content.size(), screenHeight() - std::min<std::size_t>(screenHeight(), 1))));
+    rows.resize(screenHeight() - std::min<std::size_t>(screenHeight(), 1), "");
+    rows.push_back(prompt);
+    fillRows(rows);
+    drawFullScreen(io, rows, displayWidth(prompt), false);
+    return readLine(io, "");
+}
 
 std::chrono::milliseconds pressDelay() { return currentPressDelay; }
 

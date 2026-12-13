@@ -82,13 +82,24 @@ private:
     int count_;
 };
 
+// 訊息框的寬度：全螢幕時拉滿，關閉時照舊 48
+std::size_t messageWidth() { return fullScreenEnabled() ? screenWidth() : 48; }
+
 void showMissingBackendAuthenticator(Io& io) {
-    clearScreen(io.out);
-    for (const auto& line : box({paint(t("後台登入功能尚未設定。", "Store login is not configured."), color::RED)},
-                                48, color::LINE)) {
-        io.out << line << '\n';
-    }
-    readLine(io, t("按 Enter 返回 > ", "Press Enter to go back > "));
+    showPage(io,
+             box({paint(t("後台登入功能尚未設定。", "Store login is not configured."), color::RED)}, messageWidth(),
+                 color::LINE),
+             t("按 Enter 返回 > ", "Press Enter to go back > "));
+}
+
+// 「功能還沒開放」
+void showComingSoon(Io& io, Feature feature, const std::string& item) {
+    const FeatureName name = featureName(feature);
+    const std::string title = t(name.zh, name.en) + (item.empty() ? "" : "：" + item);
+    showPage(io,
+             box({"", paint(t("這個功能還沒開放，敬請期待！", "This feature is coming soon."), color::YELLOW), ""},
+                 messageWidth(), color::LINE, title),
+             t("按 Enter 返回 > ", "Press Enter to go back > "));
 }
 
 }  // namespace
@@ -192,15 +203,7 @@ void openFeature(Io& io, Feature feature, const std::string& item) {
                 it->second(authorizedIo);
                 return;
             }
-            const FeatureName name = featureName(feature);
-            clearScreen(authorizedIo.out);
-            const std::string title = t(name.zh, name.en) + (item.empty() ? "" : "：" + item);
-            for (const auto& line :
-                 box({"", paint(t("這個功能還沒開放，敬請期待！", "This feature is coming soon."), color::YELLOW), ""},
-                     48, color::LINE, title)) {
-                authorizedIo.out << line << '\n';
-            }
-            readLine(authorizedIo, t("按 Enter 返回 > ", "Press Enter to go back > "));
+            showComingSoon(authorizedIo, feature, item);
         });
         return;
     }
@@ -209,14 +212,7 @@ void openFeature(Io& io, Feature feature, const std::string& item) {
         it->second(io);
         return;
     }
-    const FeatureName name = featureName(feature);
-    clearScreen(io.out);
-    const std::string title = t(name.zh, name.en) + (item.empty() ? "" : "：" + item);
-    for (const auto& line : box({"", paint(t("這個功能還沒開放，敬請期待！", "This feature is coming soon."), color::YELLOW), ""},
-                                48, color::LINE, title)) {
-        io.out << line << '\n';
-    }
-    readLine(io, t("按 Enter 返回 > ", "Press Enter to go back > "));
+    showComingSoon(io, feature, item);
 }
 
 const std::string& selectedItem() { return currentItem; }

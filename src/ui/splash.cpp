@@ -14,7 +14,6 @@ namespace {
 
 constexpr std::size_t GLYPH_WIDTH = 14;
 constexpr std::size_t GLYPH_HEIGHT = 18;
-constexpr std::size_t SCREEN_WIDTH = 92;
 
 // 「台大訂餐系統」的點陣：每字 14 點寬、18 點高，# 是筆畫，自己畫的（沒有用字型檔）。
 // 畫的時候上下兩點合成一格（▀ ▄ █），一格大約是 1:2 的長方形，所以一點接近正方形；
@@ -182,14 +181,17 @@ void playSplash(std::ostream& out) {
             out << "\x1b[H";  // 回左上角原地覆蓋，不清畫面、不捲動
         }
         for (std::size_t i = 0; i < screen.size(); ++i) {
-            // 跟其他畫面一樣：行首先設白底，行尾 \x1b[K 把終端機超過 92 格的部分也塗白
-            out << color::BASE << paint(center(screen[i], SCREEN_WIDTH), fg.c_str()) << "\x1b[K";
+            // 跟其他畫面一樣：行首先設白底，行尾 \x1b[K 把終端機超過畫面寬度的部分也塗白
+            out << color::BASE << paint(center(screen[i], screenWidth()), fg.c_str()) << "\x1b[K";
             if (i + 1 < screen.size()) {
                 out << '\n';  // 最後一行不換行，游標停在畫面內，不會捲動
             }
         }
         out << std::flush;
         sleepFor(FRAME_DELAY);
+    }
+    if (fullScreenEnabled()) {
+        return;  // 全螢幕：Logo 留在畫面上，runApp 在下面顯示「按 Enter 開始」，偵測完才清畫面
     }
     // 開場結束：先回左上角用 \x1b[J 把 Logo 原地擦成白底，再照規定清畫面（含捲動紀錄）。
     // 有些終端機（例如 Windows 的 VS Code 終端機）收到 \x1b[2J 時是把用過的行捲進捲動紀錄，

@@ -209,11 +209,15 @@ std::optional<ScreenSize> parseCursorReport(std::string_view line);
 std::string stripCursorReports(std::string_view line);
 // 依偵測結果決定要用的大小：偵測不到或比 100×40 小用 100×40，比 250×80 大的那一邊縮到 250 或 80
 ScreenSize chooseScreenSize(std::optional<ScreenSize> reported);
-// 偵測視窗大小：清畫面、顯示 prompt（例如「按 Enter 開始」），送出 \x1b[999;999H\x1b[6n
-// 要求終端機回報游標位置（游標會停在右下角，回報的列、欄就是視窗大小），讀一行解析後設定 screenSize。
+// 偵測視窗大小：在游標所在的位置顯示 prompt（例如「按 Enter 開始」，不清畫面），送出 \x1b[999;999H\x1b[6n
+// 要求終端機回報游標位置（游標會停在右下角，回報的列、欄就是視窗大小），游標再回到 prompt 後面；
+// 讀一行解析後設定 screenSize，最後清畫面（含捲動紀錄），終端機回顯在畫面上的回報不會留下。
 // 那一行除了回報之外的文字會留給下一次 readLine（輸入重導向時第一行仍然是畫面的輸入）。
 // 偵測到的視窗比 100×40 小時，提示放大後到首頁重新偵測。輸入結束（EOF）回傳 false
 bool detectScreenSize(Io& io, const std::string& prompt);
+// 不是選單的一頁（例如「功能還沒開放」）：清畫面印出 content，再顯示 prompt 讀一行；輸入結束回傳 nullopt。
+// 全螢幕時填滿整個視窗，prompt 固定在最後一列
+std::optional<std::string> showPage(Io& io, const Block& content, const std::string& prompt);
 
 }  // namespace ui
 
