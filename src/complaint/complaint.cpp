@@ -172,6 +172,14 @@ int ComplaintStore::load(const std::filesystem::path& path) {
     return skipped;
 }
 
+void ComplaintStore::reload() {
+    std::error_code ec;
+    if (path_.empty() || !std::filesystem::is_regular_file(path_, ec) || !std::ifstream(path_)) {
+        return;  // 讀不到就保留記憶體資料，否則接著存檔會把其他客訴洗掉
+    }
+    load(path_);
+}
+
 bool ComplaintStore::save() const {
     if (path_.empty()) {
         return false;
@@ -194,6 +202,7 @@ bool ComplaintStore::save() const {
 }
 
 int ComplaintStore::add(const Complaint& draft) {
+    reload();  // 前台、後台可能是兩個同時開著的程式：修改前先讀最新的檔案，存檔才不會蓋掉對方剛寫的資料
     if (!account::isValidStudentId(draft.studentId) || draft.orderId < 0 || ofOrder(draft.orderId) ||
         draft.storeId <= 0 || !isValidText(draft.description) || draft.refund < 0 ||
         (draft.orderId == 0 && draft.refund > MAX_REFUND)) {
@@ -258,6 +267,7 @@ bool ComplaintStore::resolve(int id, Status status, const std::string& reply) {
     if (status == Status::Pending || !isValidText(reply)) {
         return false;
     }
+    reload();
     const auto it = std::find_if(complaints_.begin(), complaints_.end(), [id](const Complaint& c) { return c.id == id; });
     if (it == complaints_.end() || it->status != Status::Pending) {
         return false;
