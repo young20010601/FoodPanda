@@ -464,9 +464,11 @@ TEST(AppTest, NavigatesAndExitsOnEof) {
 
 namespace {
 
-// 整個測試程式（包含組員模組的測試）都關掉動畫，不要真的停頓
+// 整個測試程式（包含組員模組的測試）都關掉動畫，不要真的停頓；
+// 也關掉全螢幕，組員模組的測試輸出跟以前一樣（全螢幕的測試自己打開，見 FullScreenOn）
 const bool noPressDelay = [] {
     ui::setAnimationsEnabled(false);
+    ui::setFullScreenEnabled(false);
     ui::setPressDelay(std::chrono::milliseconds{0});
     return true;
 }();
@@ -1341,4 +1343,175 @@ TEST(DeliveryCountdownTest, BottomBarWordingMatchesBreadcrumb) {
         EXPECT_FALSE(contains(text, "抵達"));
     }
     ui::setLang(ui::Lang::Zh);
+}
+
+// ── 全螢幕：偵測視窗大小 ──
+
+TEST(ScreenSizeTest, ParsesCursorReport) {
+    using S = ui::ScreenSize;
+    EXPECT_EQ(ui::parseCursorReport("\x1b[40;120R"), (S{120, 40}));
+    EXPECT_EQ(ui::parseCursorReport("\x1b[1;1R"), (S{1, 1}));
+    EXPECT_EQ(ui::parseCursorReport("\x1b[9999;9999R"), (S{9999, 9999}));
+    // 前後夾雜使用者打的字
+    EXPECT_EQ(ui::parseCursorReport("abc\x1b[50;150Rxyz"), (S{150, 50}));
+    EXPECT_EQ(ui::parseCursorReport("1 \x1b[50;150R"), (S{150, 50}));
+    // 好幾個回報取最後一個
+    EXPECT_EQ(ui::parseCursorReport("\x1b[40;100R\x1b[60;200R"), (S{200, 60}));
+    // 前面有壞掉的回報，後面的還是讀得到
+    EXPECT_EQ(ui::parseCursorReport("\x1b[40;\x1b[45;130R"), (S{130, 45}));
+    EXPECT_EQ(ui::parseCursorReport("\x1b\x1b[45;130R"), (S{130, 45}));
+}
+
+TEST(ScreenSizeTest, RejectsBadCursorReport) {
+    for (const std::string bad : {
+             "",
+             "\n",
+             "1",
+             "abc",
+             "\x1b",
+             "\x1b[",
+             "\x1b[40",
+             "\x1b[40;",
+             "\x1b[40;120",            // 缺 R
+             "\x1b[40120R",            // 缺 ;
+             "\x1b[;120R",             // 缺列
+             "\x1b[40;R",              // 缺欄
+             "\x1b[0;120R",            // 0 不合法
+             "\x1b[40;0R",
+             "\x1b[40;12aR",           // 非數字
+             "\x1b[-40;120R",
+             "\x1b[ 40;120R",
+             "\x1b[40;120;5R",         // 多一個數字
+             "\x1b[12345;120R",        // 超過 4 位數
+             "\x1b[40;99999999999999999999R",
+             "[40;120R",               // 沒有 ESC
+             "^[[40;120R",             // 終端機回顯的文字，不是真的 ESC
+             "\x1b]40;120R",
+             "\x1b[40;120r",
+         }) {
+        EXPECT_EQ(ui::parseCursorReport(bad), std::nullopt);
+    }
+}
+
+TEST(ScreenSizeTest, StripsCursorReports) {
+    EXPECT_EQ(ui::stripCursorReports("\x1b[40;120R"), "");
+    EXPECT_EQ(ui::stripCursorReports("1\x1b[40;120R"), "1");
+    EXPECT_EQ(ui::stripCursorReports("\x1b[40;120R2"), "2");
+    EXPECT_EQ(ui::stripCursorReports("a\x1b[1;2Rb\x1b[3;4Rc"), "abc");
+    EXPECT_EQ(ui::stripCursorReports("\x1b[40;R 3"), "\x1b[40;R 3");  // 不是回報就不動
+    EXPECT_EQ(ui::stripCursorReports("便當"), "便當");
+}
+
+TEST(ScreenSizeTest, ChoosesSizeWithinLimits) {
+    using S = ui::ScreenSize;
+    const S fallback{100, 40};
+    EXPECT_EQ(ui::chooseScreenSize(std::nullopt), fallback);
+    EXPECT_EQ(ui::chooseScreenSize(S{100, 40}), (S{100, 40}));
+    EXPECT_EQ(ui::chooseScreenSize(S{99, 40}), fallback);
+    EXPECT_EQ(ui::chooseScreenSize(S{100, 39}), fallback);
+    EXPECT_EQ(ui::chooseScreenSize(S{80, 24}), fallback);
+    EXPECT_EQ(ui::chooseScreenSize(S{1, 1}), fallback);
+    EXPECT_EQ(ui::chooseScreenSize(S{150, 50}), (S{150, 50}));
+    EXPECT_EQ(ui::chooseScreenSize(S{250, 80}), (S{250, 80}));
+    EXPECT_EQ(ui::chooseScreenSize(S{251, 80}), (S{250, 80}));
+    EXPECT_EQ(ui::chooseScreenSize(S{250, 81}), (S{250, 80}));
+    EXPECT_EQ(ui::chooseScreenSize(S{9999, 9999}), (S{250, 80}));
+    EXPECT_EQ(ui::chooseScreenSize(S{300, 50}), (S{250, 50}));
+    EXPECT_EQ(ui::chooseScreenSize(S{120, 200}), (S{120, 80}));
+    EXPECT_EQ(ui::chooseScreenSize(S{300, 30}), fallback);  // 有一邊太小就是太小
+}
+
+namespace {
+
+// 偵測一次：回傳偵測後的大小、輸出、下一次 readLine 讀到的內容
+struct Detected {
+    bool ok;
+    ui::ScreenSize size;
+    std::string out;
+    std::optional<std::string> next;
+};
+Detected detect(const std::string& input) {
+    ui::setScreenSize({123, 45});  // 先設成別的值，確認偵測真的有改
+    std::istringstream in(input);
+    std::ostringstream out;
+    ui::Io io{in, out};
+    const bool ok = ui::detectScreenSize(io, "按 Enter 開始");
+    const ui::ScreenSize size = ui::screenSize();
+    const auto next = ui::readLine(io, "");
+    ui::setScreenSize(ui::DEFAULT_SCREEN);
+    return {ok, size, out.str(), next};
+}
+
+}  // namespace
+
+TEST(ScreenSizeTest, DetectsSizeFromTerminalReport) {
+    const Detected d = detect("\x1b[50;150R\n0\n");
+    EXPECT_TRUE(d.ok);
+    EXPECT_EQ(d.size, (ui::ScreenSize{150, 50}));
+    EXPECT_EQ(d.next, "0");
+    // 有送出移到右下角＋要求回報，而且之後清畫面（含捲動紀錄），回顯的回報不會留在畫面上
+    const auto request = d.out.find("\x1b[999;999H\x1b[6n");
+    ASSERT_NE(request, std::string::npos);
+    EXPECT_NE(d.out.find("\x1b[2J\x1b[3J\x1b[H", request), std::string::npos);
+    EXPECT_TRUE(contains(d.out, "按 Enter 開始"));
+}
+
+TEST(ScreenSizeTest, ReportTypedBeforeOrAfterEnterKeepsUserText) {
+    // 使用者在回報之前或之後打的字留給下一個畫面
+    EXPECT_EQ(detect("1\x1b[50;150R\n0\n").next, "1");
+    EXPECT_EQ(detect("\x1b[50;150R2\n0\n").next, "2");
+    EXPECT_EQ(detect("1\x1b[50;150R\n0\n").size, (ui::ScreenSize{150, 50}));
+}
+
+TEST(ScreenSizeTest, FallsBackWhenTerminalDoesNotAnswer) {
+    // 只按 Enter：終端機不支援回報
+    Detected d = detect("\n0\n");
+    EXPECT_EQ(d.size, ui::DEFAULT_SCREEN);
+    EXPECT_EQ(d.next, "0");
+    // 輸入重導向：第一行「1」不是回報，用 100×40，「1」交給下一個畫面，不會被吃掉
+    d = detect("1\n0\n");
+    EXPECT_EQ(d.size, ui::DEFAULT_SCREEN);
+    EXPECT_EQ(d.next, "1");
+    // 回顯的文字不是回報
+    EXPECT_EQ(detect("^[[50;150R\n").size, ui::DEFAULT_SCREEN);
+    // 太大：縮到 250×80
+    EXPECT_EQ(detect("\x1b[100;300R\n").size, (ui::ScreenSize{250, 80}));
+}
+
+TEST(ScreenSizeTest, EndOfInputStopsDetection) {
+    const Detected d = detect("");
+    EXPECT_FALSE(d.ok);
+    EXPECT_EQ(d.next, std::nullopt);
+}
+
+TEST(ScreenSizeTest, TooSmallWindowAsksToEnlarge) {
+    // 偵測到 80×24：版面用 100×40，提示放大，按 Enter 繼續（這一行不會變成下一個畫面的輸入）
+    Detected d = detect("\x1b[24;80R\n\n0\n");
+    EXPECT_EQ(d.size, ui::DEFAULT_SCREEN);
+    EXPECT_TRUE(contains(d.out, "視窗太小（偵測到 80×24）"));
+    EXPECT_TRUE(contains(d.out, "重新偵測畫面大小"));
+    EXPECT_EQ(d.next, "0");
+    // 同一行已經有使用者打的字：直接交給下一個畫面，不再多等一次 Enter
+    d = detect("\x1b[24;80R1\n0\n");
+    EXPECT_EQ(d.next, "1");
+}
+
+TEST(ScreenSizeTest, LateReportIsRemovedFromNextInput) {
+    // 回報在使用者按 Enter 之後才到，混進下一行：readLine 會去掉，不會變成輸入錯誤
+    std::istringstream in("\x1b[50;150R3\n\x1b[50;150R\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    EXPECT_EQ(ui::readLine(io, ""), "3");
+    EXPECT_EQ(ui::readLine(io, ""), "");
+}
+
+TEST(ScreenSizeTest, WidthAndHeightFollowSwitch) {
+    ui::setScreenSize({150, 50});
+    EXPECT_EQ(ui::screenWidth(), 92u);  // 測試程式預設關閉全螢幕
+    EXPECT_EQ(ui::screenHeight(), 0u);
+    ui::setFullScreenEnabled(true);
+    EXPECT_EQ(ui::screenWidth(), 150u);
+    EXPECT_EQ(ui::screenHeight(), 50u);
+    ui::setFullScreenEnabled(false);
+    ui::setScreenSize(ui::DEFAULT_SCREEN);
 }

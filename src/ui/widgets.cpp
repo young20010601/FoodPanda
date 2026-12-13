@@ -248,9 +248,133 @@ Block beside(const std::vector<Block>& blocks, std::size_t gap) {
 
 std::string rule(std::size_t width) { return paint(repeat("─", width), color::GRAY); }
 
+// ── 全螢幕：視窗大小 ──
+
+namespace {
+
+bool fullScreenOn = true;
+ScreenSize currentSize = DEFAULT_SCREEN;
+// 偵測畫面大小時，使用者在同一行多打的文字（例如輸入重導向的第一行「1」），留給下一次 readLine
+std::optional<std::string> pendingInput;
+
+// text[i] 開始是不是一個游標位置回報「ESC [ 數字 ; 數字 R」；是的話回傳長度和解析出的大小
+std::optional<std::pair<std::size_t, ScreenSize>> cursorReportAt(std::string_view text, std::size_t i) {
+    if (i + 1 >= text.size() || text[i] != '\x1b' || text[i + 1] != '[') {
+        return std::nullopt;
+    }
+    std::size_t pos = i + 2;
+    std::size_t numbers[2] = {0, 0};
+    for (int part = 0; part < 2; ++part) {
+        const std::size_t start = pos;
+        while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
+            numbers[part] = numbers[part] * 10 + static_cast<std::size_t>(text[pos] - '0');
+            ++pos;
+        }
+        // 每個數字 1～4 位數（終端機不會超過 9999 列），也避免數字太大溢位
+        if (pos == start || pos - start > 4 || numbers[part] == 0) {
+            return std::nullopt;
+        }
+        const char expected = part == 0 ? ';' : 'R';
+        if (pos >= text.size() || text[pos] != expected) {
+            return std::nullopt;
+        }
+        ++pos;
+    }
+    // 回報的格式是「列;欄」
+    return std::pair{pos - i, ScreenSize{numbers[1], numbers[0]}};
+}
+
+}  // namespace
+
+void setFullScreenEnabled(bool enabled) { fullScreenOn = enabled; }
+
+bool fullScreenEnabled() { return fullScreenOn; }
+
+ScreenSize screenSize() { return currentSize; }
+
+void setScreenSize(ScreenSize size) { currentSize = size; }
+
+std::size_t screenWidth() { return fullScreenOn ? currentSize.cols : LEGACY_WIDTH; }
+
+std::size_t screenHeight() { return fullScreenOn ? currentSize.rows : 0; }
+
+std::optional<ScreenSize> parseCursorReport(std::string_view line) {
+    std::optional<ScreenSize> last;
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        if (const auto report = cursorReportAt(line, i)) {
+            last = report->second;
+            i += report->first - 1;
+        }
+    }
+    return last;
+}
+
+std::string stripCursorReports(std::string_view line) {
+    std::string result;
+    for (std::size_t i = 0; i < line.size();) {
+        if (const auto report = cursorReportAt(line, i)) {
+            i += report->first;
+        } else {
+            result += line[i];
+            ++i;
+        }
+    }
+    return result;
+}
+
+ScreenSize chooseScreenSize(std::optional<ScreenSize> reported) {
+    if (!reported || reported->cols < DEFAULT_SCREEN.cols || reported->rows < DEFAULT_SCREEN.rows) {
+        return DEFAULT_SCREEN;
+    }
+    return {std::min(reported->cols, MAX_SCREEN.cols), std::min(reported->rows, MAX_SCREEN.rows)};
+}
+
 std::optional<std::string> readLine(Io& io, const std::string& prompt) {
     io.out << prompt << std::flush;
-    return common::readLine(io.in);
+    if (pendingInput) {
+        std::string line = std::move(*pendingInput);
+        pendingInput.reset();
+        return line;
+    }
+    auto line = common::readLine(io.in);
+    if (line && line->find('\x1b') != std::string::npos) {
+        *line = stripCursorReports(*line);
+    }
+    return line;
+}
+
+bool detectScreenSize(Io& io, const std::string& prompt) {
+    clearScreen(io.out);
+    io.out << prompt;
+    // 游標移到右下角（超出範圍會停在最後一列、最後一欄），要求回報游標位置（就是視窗大小），
+    // 再把游標移回提示後面：使用者看得到自己按的 Enter，終端機回顯的回報也印在這裡，下一次清畫面就清掉
+    io.out << "\x1b[999;999H\x1b[6n\x1b[1;" << displayWidth(prompt) + 1 << 'H' << std::flush;
+    const auto line = common::readLine(io.in);
+    if (!line) {
+        return false;
+    }
+    const std::optional<ScreenSize> reported = parseCursorReport(*line);
+    currentSize = chooseScreenSize(reported);
+    const std::string rest = stripCursorReports(*line);
+    if (rest.find_first_not_of(" \t") != std::string::npos) {
+        pendingInput = rest;
+    }
+    if (reported && (reported->cols < DEFAULT_SCREEN.cols || reported->rows < DEFAULT_SCREEN.rows)) {
+        // 視窗太小：版面用 100×40，提示放大後重新偵測（印在左上角，小視窗也看得到）
+        clearScreen(io.out);
+        io.out << paint(t("視窗太小（偵測到 ", "Window too small (detected ") + std::to_string(reported->cols) + "×" +
+                            std::to_string(reported->rows) + t("）", ")"),
+                        color::RED)
+               << '\n'
+               << t("請把視窗放大到至少 100×40，再到首頁選「重新偵測畫面大小」。",
+                    "Please enlarge it to at least 100×40, then choose \"Detect screen size\" on the home page.")
+               << '\n';
+        if (!pendingInput) {
+            readLine(io, paint(t("按 Enter 繼續…", "Press Enter to continue..."), color::GRAY));
+        }
+    }
+    clearScreen(io.out);
+    return true;
 }
 
 void waitEnter(Io& io) {
