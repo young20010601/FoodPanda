@@ -129,8 +129,8 @@ ui::Block renderReport(ui::Hotkeys& keys, customer_orders::OrderStore& store,
     content.push_back(ui::paint(ui::t("店家：", "Store: ") + storeInfo->name, ui::color::BOLD));
     content.push_back(ui::t("淨銷售額：餐點小計－餐點折扣（不含運費與小費）",
                             "Net sales: item subtotal - item discount (excluding delivery and tip)."));
-    content.push_back(ui::paint(ui::t("已包含 Paid／Completed，已扣除同意的客訴退款（退款最多扣到該筆淨額）。",
-                                      "Includes Paid/Completed, minus approved complaint refunds."),
+    content.push_back(ui::paint(ui::t("已包含 Paid／Delivering／Completed，已扣除同意的客訴退款（退款最多扣到該筆淨額）。",
+                                      "Includes Paid/Delivering/Completed, minus approved complaint refunds."),
                                 ui::color::GRAY));
     content.push_back("");
     if (!notice.empty()) {
