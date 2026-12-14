@@ -57,6 +57,8 @@ bool AdsStore::load(const std::filesystem::path& path, const menu::StoreCatalog&
         return true;
     }
 
+    // 快照要在解析之前讀：檔案剛好被另一個視窗換掉時，快照只會比解析的資料舊（下次多重新讀一次），不會比較新而漏讀
+    const std::string snapshot = common::readFile(path).value_or("");
     std::ifstream file(path);
     if (!file) {
         error = "無法讀取廣告資料檔：" + path.string();
@@ -88,7 +90,7 @@ bool AdsStore::load(const std::filesystem::path& path, const menu::StoreCatalog&
     }
     path_ = path;
     catalog_ = &catalog;
-    snapshot_ = common::readFile(path).value_or("");
+    snapshot_ = snapshot;
     advertisement_ = std::move(loaded);
     return true;
 }
