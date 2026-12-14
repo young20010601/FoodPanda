@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "prep_time/prep_time.h"
 #include "store_account/screen.h"
 #include "ui/features.h"
@@ -371,8 +372,18 @@ std::vector<ui::StoreCard> homeCards(const StoreCatalog& data) {
 }
 
 void registerMenuFeature(const std::filesystem::path& path) {
-    catalog().load(path);
+    {
+        const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
+        catalog().load(path);
+    }
     ui::setRecommended(homeCards(catalog()));
+    // 每次畫首頁前重新讀菜單（後台視窗剛改的價格、庫存），有變才重算推薦店家卡。
+    // 不在菜單畫面裡重新讀：那時畫面手上拿著店家的參考，重新讀檔會讓它失效
+    ui::addHomeRefresher([] {
+        if (catalog().refresh()) {
+            ui::setRecommended(homeCards(catalog()));
+        }
+    });
     ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) { runMenu(io, catalog(), ui::selectedItem()); });
     ui::registerFeature(ui::Feature::MenuEdit, [](ui::Io& io) { runMenuEditor(io); });
     // 後台「庫存不足」那一行：只看目前登入的店家，每次畫後台時重新算

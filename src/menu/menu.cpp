@@ -10,6 +10,7 @@
 #include <system_error>
 
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "ui/widgets.h"
 
 namespace menu {
@@ -101,6 +102,7 @@ int StoreCatalog::load(const std::filesystem::path& path) {
     importedDefaults_ = 0;
     edited_.clear();
     originalPrices_.clear();
+    snapshot_ = common::readFile(path).value_or("");
 
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
@@ -247,10 +249,7 @@ bool StoreCatalog::save() const {
     if (path_.has_parent_path()) {
         std::filesystem::create_directories(path_.parent_path(), ec);
     }
-    std::ofstream file(path_);
-    if (!file) {
-        return false;
-    }
+    std::ostringstream file;
     file << DEFAULTS_TAG << SEPARATOR << importedDefaults_ << SEPARATOR << defaultsFingerprint() << '\n';
     for (const auto& s : stores_) {
         writeStore(file, s);
@@ -263,7 +262,32 @@ bool StoreCatalog::save() const {
             file << 'E' << SEPARATOR << s.id << '\n';
         }
     }
-    return static_cast<bool>(file);
+    // 先寫暫存檔再整個換掉，前台視窗不會讀到寫一半的檔
+    if (!common::writeFileAtomically(path_, file.str())) {
+        return false;
+    }
+    snapshot_ = file.str();
+    return true;
+}
+
+bool StoreCatalog::reloadLocked() {
+    if (path_.empty()) {
+        return false;
+    }
+    const std::optional<std::string> current = common::readFile(path_);
+    if (!current || *current == snapshot_) {
+        return false;  // 讀不到就保留記憶體資料；沒被改過也不用重讀
+    }
+    load(path_);
+    return true;
+}
+
+bool StoreCatalog::refresh() {
+    if (path_.empty()) {
+        return false;
+    }
+    const auto lock = common::FileLock::acquire(path_);
+    return lock && reloadLocked();
 }
 
 const common::Store* StoreCatalog::findStore(const std::string& name) const {
@@ -306,6 +330,9 @@ std::string editMessage(EditResult result) {
                          "A store can have at most " + std::to_string(MAX_ITEMS_PER_STORE) + " items.");
         case EditResult::BadSalePrice:
             return ui::t("特價要比原價低，至少 1 元。", "Sale price must be at least 1 and below the original price.");
+        case EditResult::Busy:
+            return ui::t("菜單資料正在被另一個視窗使用，存檔失敗，請再試一次。",
+                         "Menu data is in use by another window. Not saved; please try again.");
     }
     return "";
 }
@@ -342,6 +369,11 @@ EditResult StoreCatalog::markEdited(int storeId) {
 bool StoreCatalog::isEdited(int storeId) const { return edited_.contains(storeId); }
 
 EditResult StoreCatalog::addItem(int storeId, const std::string& name, int price, int stock) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return EditResult::Busy;
+    }
+    reloadLocked();
     const auto store = std::find_if(stores_.begin(), stores_.end(), [storeId](const common::Store& s) { return s.id == storeId; });
     if (store == stores_.end()) {
         return EditResult::NoSuchStore;
@@ -379,6 +411,11 @@ EditResult StoreCatalog::addItem(int storeId, const std::string& name, int price
 }
 
 EditResult StoreCatalog::renameItem(int itemId, const std::string& name) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return EditResult::Busy;
+    }
+    reloadLocked();
     std::size_t index = 0;
     common::Store* store = storeOfItem(itemId, index);
     if (store == nullptr) {
@@ -397,6 +434,11 @@ EditResult StoreCatalog::renameItem(int itemId, const std::string& name) {
 }
 
 EditResult StoreCatalog::setPrice(int itemId, int price) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return EditResult::Busy;
+    }
+    reloadLocked();
     std::size_t index = 0;
     common::Store* store = storeOfItem(itemId, index);
     if (store == nullptr) {
@@ -411,6 +453,11 @@ EditResult StoreCatalog::setPrice(int itemId, int price) {
 }
 
 EditResult StoreCatalog::setSalePrice(int itemId, int salePrice) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return EditResult::Busy;
+    }
+    reloadLocked();
     std::size_t index = 0;
     common::Store* store = storeOfItem(itemId, index);
     if (store == nullptr) {
@@ -427,6 +474,11 @@ EditResult StoreCatalog::setSalePrice(int itemId, int salePrice) {
 }
 
 EditResult StoreCatalog::clearSale(int itemId) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return EditResult::Busy;
+    }
+    reloadLocked();
     std::size_t index = 0;
     common::Store* store = storeOfItem(itemId, index);
     if (store == nullptr) {
@@ -447,6 +499,11 @@ std::optional<int> StoreCatalog::originalPrice(int itemId) const {
 }
 
 EditResult StoreCatalog::setStock(int itemId, int stock) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return EditResult::Busy;
+    }
+    reloadLocked();
     std::size_t index = 0;
     common::Store* store = storeOfItem(itemId, index);
     if (store == nullptr) {
@@ -460,6 +517,11 @@ EditResult StoreCatalog::setStock(int itemId, int stock) {
 }
 
 EditResult StoreCatalog::removeItem(int itemId) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return EditResult::Busy;
+    }
+    reloadLocked();
     std::size_t index = 0;
     common::Store* store = storeOfItem(itemId, index);
     if (store == nullptr) {

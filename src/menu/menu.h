@@ -42,6 +42,7 @@ enum class EditResult {
     DuplicateName,  // 同一家店已經有同名的餐點
     Full,           // 這家店的餐點編號用完了（最多 MAX_ITEMS_PER_STORE 道）
     BadSalePrice,   // 特價不是 1～原價減 1
+    Busy,           // 另一個視窗正在存菜單，搶不到鎖；什麼都沒改
 };
 // 給畫面顯示的說明（中英文跟著介面語言）
 std::string editMessage(EditResult result);
@@ -62,8 +63,11 @@ public:
     // 被刪掉的店不會補回來，不是預設的店（例如後台新增的）不會動。
     // 格式錯誤的行會略過；回傳略過的行數。
     int load(const std::filesystem::path& path);
-    // 寫回 load 時的檔案；寫不進去回傳 false
+    // 寫回 load 時的檔案（原子寫入）；寫不進去回傳 false
     bool save() const;
+    // 在鎖內重新讀檔（另一個後台視窗剛改的菜單）；搶不到鎖或讀不到時沿用手上的資料。
+    // 檔案有被改過時，之前拿到的 Store、MenuItem 指標會失效，所以只在首頁重畫前呼叫。有重新讀回傳 true
+    bool refresh();
 
     const std::vector<common::Store>& stores() const { return stores_; }
     // 找不到回傳 nullptr
@@ -75,7 +79,8 @@ public:
     const common::MenuItem* findItem(int itemId) const;
 
     // ── 修改菜單（給後台「菜單與庫存」用）──
-    // 成功時立刻存檔，前台下次畫菜單就看得到；失敗時什麼都不改，回傳原因（可以用 editMessage 顯示）。
+    // 每個修改都先上鎖、重新讀檔再改（另一個後台視窗剛改的不會被蓋掉），成功時立刻存檔，前台下次畫首頁就讀得到；
+    // 失敗時什麼都不改，回傳原因（可以用 editMessage 顯示）。重新讀檔後之前拿到的指標可能失效，要用編號重新找。
     // 改過的店會記成「店家改過」，之後預設店家自動同步時不會被蓋回預設值。
     // 新增餐點：名稱同一家店裡不能重複；新餐點排在那家店的最後面，編號自動給（店家編號 × 100 + 序號）
     EditResult addItem(int storeId, const std::string& name, int price, int stock = -1);
@@ -96,6 +101,8 @@ public:
     bool isEdited(int storeId) const;
 
 private:
+    // 呼叫前要先拿到鎖：檔案內容跟上次讀到／寫出的不一樣才重新讀（一樣就不動，原本的指標不會失效）
+    bool reloadLocked();
     // 把 defaultStores() 裡第 importedDefaults_ 家以後的店家補進來；回傳補了幾家
     int addNewDefaults();
     // 把檔案裡已匯入、而且沒在後台改過的預設店家（前 importedDefaults_ 家）換成最新的預設資料；回傳換了幾家
@@ -106,6 +113,7 @@ private:
     EditResult markEdited(int storeId);
 
     std::filesystem::path path_;
+    mutable std::string snapshot_;
     std::vector<common::Store> stores_;
     std::size_t importedDefaults_ = 0;  // 已經匯入過 defaultStores() 的前幾家，存在資料檔第一行
     std::set<int> edited_;              // 在後台改過的店家編號，存在資料檔的 E 行
