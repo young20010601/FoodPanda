@@ -7,6 +7,7 @@
 
 #include "account/account.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "ui/widgets.h"
 
 namespace complaint {
@@ -135,6 +136,7 @@ int ComplaintStore::load(const std::filesystem::path& path) {
     path_ = path;
     complaints_.clear();
     nextId_ = 1;
+    snapshot_ = common::readFile(path).value_or("");
 
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
@@ -172,12 +174,24 @@ int ComplaintStore::load(const std::filesystem::path& path) {
     return skipped;
 }
 
-void ComplaintStore::reload() {
-    std::error_code ec;
-    if (path_.empty() || !std::filesystem::is_regular_file(path_, ec) || !std::ifstream(path_)) {
-        return;  // 讀不到就保留記憶體資料，否則接著存檔會把其他客訴洗掉
+void ComplaintStore::reloadLocked() {
+    if (path_.empty()) {
+        return;
+    }
+    const std::optional<std::string> current = common::readFile(path_);
+    if (!current || *current == snapshot_) {
+        return;  // 讀不到就保留記憶體資料，否則接著存檔會把其他客訴洗掉；沒被改過也不用重讀
     }
     load(path_);
+}
+
+void ComplaintStore::reload() {
+    if (path_.empty()) {
+        return;
+    }
+    if (const auto lock = common::FileLock::acquire(path_)) {
+        reloadLocked();
+    }
 }
 
 bool ComplaintStore::save() const {
@@ -188,21 +202,28 @@ bool ComplaintStore::save() const {
     if (path_.has_parent_path()) {
         std::filesystem::create_directories(path_.parent_path(), ec);
     }
-    std::ofstream file(path_);
-    if (!file) {
-        return false;
-    }
+    std::ostringstream file;
     for (const auto& c : complaints_) {
         file << 'C' << SEPARATOR << c.id << SEPARATOR << c.studentId << SEPARATOR << c.orderId << SEPARATOR
              << c.storeId << SEPARATOR
              << schedule::formatTime(c.time) << SEPARATOR << codeOf(c.category) << SEPARATOR << c.refund << SEPARATOR
              << codeOf(c.status) << SEPARATOR << c.description << SEPARATOR << c.reply << '\n';
     }
-    return static_cast<bool>(file);
+    // 先寫暫存檔再整個換掉，另一個視窗不會讀到寫一半的檔
+    if (!common::writeFileAtomically(path_, file.str())) {
+        return false;
+    }
+    snapshot_ = file.str();
+    return true;
 }
 
 int ComplaintStore::add(const Complaint& draft) {
-    reload();  // 前台、後台可能是兩個同時開著的程式：修改前先讀最新的檔案，存檔才不會蓋掉對方剛寫的資料
+    // 前台、後台可能是兩個同時開著的程式：上鎖後讀最新的檔案再改，存檔才不會蓋掉對方剛寫的資料，編號也不重複
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return 0;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
+    }
+    reloadLocked();
     if (!account::isValidStudentId(draft.studentId) || draft.orderId < 0 || ofOrder(draft.orderId) ||
         draft.storeId <= 0 || !isValidText(draft.description) || draft.refund < 0 ||
         (draft.orderId == 0 && draft.refund > MAX_REFUND)) {
@@ -267,7 +288,11 @@ bool ComplaintStore::resolve(int id, Status status, const std::string& reply) {
     if (status == Status::Pending || !isValidText(reply)) {
         return false;
     }
-    reload();
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return false;
+    }
+    reloadLocked();
     const auto it = std::find_if(complaints_.begin(), complaints_.end(), [id](const Complaint& c) { return c.id == id; });
     if (it == complaints_.end() || it->status != Status::Pending) {
         return false;

@@ -333,6 +333,7 @@ void registerCustomerOrdersFeature(const std::filesystem::path& path) {
         ui::registerFeature(ui::Feature::OrderHistory, [](ui::Io& io) {
             std::string refreshError;
             orders().refresh(refreshError);  // 進入時重新讀檔，看得到店家剛接的單；讀失敗時沿用手上的資料
+            complaint::complaints().reload();  // 訂單明細會顯示售後結果，店家剛處理的也要看得到
             runCustomerOrders(io, orders(), schedule::nowTaipei);
         });
     }
