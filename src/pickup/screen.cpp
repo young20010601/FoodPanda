@@ -112,6 +112,8 @@ void registerPickupFeature(const std::filesystem::path& path) {
         runPickup(io, notices(), schedule::reservations(), menu::catalog(), schedule::nowTaipei);
     });
     ui::setReminderCounter([] {
+        // 每次畫前台首頁時：先把到時間的預約送出成訂單（送出後會變成 🔔 通知），再算提醒數
+        schedule::submitDueReservations();
         const common::User* user = account::currentUser();
         return user ? bellCount(user->studentId, notices(), schedule::reservations(), schedule::nowTaipei()) : 0;
     });

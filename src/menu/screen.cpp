@@ -1,5 +1,6 @@
 #include "menu/screen.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <limits>
 #include <optional>
@@ -29,8 +30,16 @@ std::size_t storeCellWidth() { return (boxWidth() - 4 - CATEGORY_WIDTH) / STORES
 // 售完標示「  售完」，沒售完的餐點也留這一欄，價格才會對齊同一欄
 std::string soldOutLabel() { return ui::t("  售完", "  Sold out"); }
 
-// 餐點名稱那一欄：框內扣掉號碼 3 格、價格欄、售完欄，剩下的都給名稱，價格和售完標示靠右
-std::size_t itemNameWidth() { return boxWidth() - 4 - 3 - PRICE_WIDTH - ui::displayWidth(soldOutLabel()); }
+// 特價時價格後面接的「  原價$N」
+std::string originalPriceLabel(int original) { return ui::t("  原價$", "  was $") + std::to_string(original); }
+
+// 價格後面那一欄（售完、原價）留的寬度：取兩者最寬的，原價留到 MAX_PRICE；沒有標示的餐點也留，價格才會對齊同一欄
+std::size_t trailingWidth() {
+    return std::max(ui::displayWidth(soldOutLabel()), ui::displayWidth(originalPriceLabel(MAX_PRICE)));
+}
+
+// 餐點名稱那一欄：框內扣掉號碼 3 格、價格欄、後面的標示欄，剩下的都給名稱，價格和標示靠右
+std::size_t itemNameWidth() { return boxWidth() - 4 - 3 - PRICE_WIDTH - trailingWidth(); }
 
 // 種類圖示，跟首頁分類一樣
 std::string icon(const std::string& category) {
@@ -74,7 +83,12 @@ void runItemEditor(ui::Io& io, int storeId, int itemId) {
             content.push_back(ui::t("這道餐點已不存在。", "This item no longer exists."));
         } else {
             content.push_back(ui::t("店家：", "Store: ") + store->name);
-            content.push_back(ui::t("餐點：", "Item: ") + item->name + "  $" + std::to_string(item->price) + "  " +
+            const std::optional<int> original = catalog().originalPrice(itemId);
+            const std::string saleNote = original ? ui::t("（特價，原價 $", " (on sale, was $") +
+                                                        std::to_string(*original) + ui::t("）", ")")
+                                                  : "";
+            content.push_back(ui::t("餐點：", "Item: ") + item->name + "  $" + std::to_string(item->price) + saleNote +
+                              "  " +
                               (item->stock < 0 ? ui::t("不限量", "Unlimited")
                                                : item->stock == 0 ? ui::t("售完", "Sold out")
                                                                   : ui::t("庫存 ", "Stock ") +
@@ -101,8 +115,11 @@ void runItemEditor(ui::Io& io, int storeId, int itemId) {
                     common::readInt(ui::t("輸入新價格（1～100000 元）：", "Enter the new price (1-100000): "),
                                     1, MAX_PRICE);
                 if (price) {
+                    const bool wasOnSale = catalog().originalPrice(itemId).has_value();
                     const EditResult result = catalog().setPrice(itemId, *price);
-                    status = result == EditResult::Ok ? ui::t("價格已更新。", "Price updated.") : editMessage(result);
+                    status = result != EditResult::Ok ? editMessage(result)
+                             : wasOnSale ? ui::t("已取消特價，價格已更新。", "Sale cancelled and price updated.")
+                                         : ui::t("價格已更新。", "Price updated.");
                 }
             });
             content.push_back(priceKey + " " + ui::t("修改價格", "Change price"));
@@ -134,6 +151,30 @@ void runItemEditor(ui::Io& io, int storeId, int itemId) {
                                                   : editMessage(result);
             });
             content.push_back(removeKey + " " + ui::t("永久刪除", "Delete permanently"));
+            // 特價選項排在最後，原本 1～4 號的操作編號不變
+            // 特價上限是原價減 1；已經在特價時以記住的原價為準
+            const int basePrice = original.value_or(item->price);
+            const std::string saleKey = keys.add([&status, itemId, basePrice](ui::Io&) {
+                const auto sale = common::readInt(ui::t("輸入特價（1～" + std::to_string(basePrice - 1) + " 元，0 取消）：",
+                                                        "Enter the sale price (1-" + std::to_string(basePrice - 1) +
+                                                            ", 0 to cancel): "),
+                                                  0, basePrice - 1);
+                if (!sale || *sale == 0) {
+                    return;
+                }
+                const EditResult result = catalog().setSalePrice(itemId, *sale);
+                status = result == EditResult::Ok ? ui::t("特價已設定，前台菜單馬上看得到。", "Sale price set.")
+                                                  : editMessage(result);
+            });
+            content.push_back(saleKey + " " + ui::t("設定特價", "Set sale price"));
+            if (original) {
+                const std::string clearKey = keys.add([&status, itemId](ui::Io&) {
+                    const EditResult result = catalog().clearSale(itemId);
+                    status = result == EditResult::Ok ? ui::t("已取消特價，恢復原價。", "Sale cancelled.")
+                                                      : editMessage(result);
+                });
+                content.push_back(clearKey + " " + ui::t("取消特價", "Cancel sale"));
+            }
         }
         if (!status.empty()) {
             content.push_back("");
@@ -162,7 +203,9 @@ void runStoreEditor(ui::Io& io, int storeId) {
                                                      : item.stock == 0 ? ui::t("售完", "Sold out")
                                                                        : ui::t("庫存 ", "Stock ") +
                                                                              std::to_string(item.stock);
-            content.push_back(key + " " + item.name + "  $" + std::to_string(item.price) + "  " + stock);
+            const std::string sale =
+                catalog().originalPrice(item.id) ? ui::paint(ui::t("（特價）", " (sale)"), ui::color::YELLOW) : "";
+            content.push_back(key + " " + item.name + "  $" + std::to_string(item.price) + sale + "  " + stock);
         }
         const std::string addKey = keys.add([&status, storeId](ui::Io& io) {
             const auto price =
@@ -273,7 +316,15 @@ ui::Block renderMenu(const common::Store& store, ui::Hotkeys& keys) {
             continue;
         }
         const std::string key = keys.add(ui::opener(ui::Feature::Cart, store.name + "｜" + item.name));
-        content.push_back(ui::padRight(key, 3) + ui::padRight(item.name, itemNameWidth()) + padLeft(price, PRICE_WIDTH));
+        std::string row = ui::padRight(key, 3) + ui::padRight(item.name, itemNameWidth());
+        // 特價：價格用金色，後面接灰色的原價（終端機不一定支援刪除線，所以不用）
+        if (const auto original = catalog().originalPrice(item.id)) {
+            row += ui::paint(padLeft(price, PRICE_WIDTH), ui::color::YELLOW) +
+                   ui::paint(originalPriceLabel(*original), ui::color::GRAY);
+        } else {
+            row += padLeft(price, PRICE_WIDTH);
+        }
+        content.push_back(row);
     }
     content.push_back("");
     content.push_back(ui::paint(ui::t("輸入餐點號碼加入購物車", "Enter an item number to add it to the cart"),

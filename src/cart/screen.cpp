@@ -1653,6 +1653,18 @@ void openGroupOrderFeature(ui::Io& io) {
 
 }  // namespace
 
+std::vector<DeliveryCharge> checkoutDeliveryCharges(const std::vector<CartLine>& items) {
+    return deliveryCharges(items);
+}
+
+std::vector<Promotion> checkoutPromotions(const std::vector<CartLine>& items) {
+    return availablePromotions(items);
+}
+
+std::string checkoutPricingError(PricingError error) {
+    return pricingErrorMessage(error);
+}
+
 void registerCartFeatures(const std::filesystem::path& path, const std::filesystem::path& groupOrderPath,
                           const std::filesystem::path& abandonedMealPath) {
     cartDataPath() = path;
