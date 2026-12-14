@@ -23,6 +23,35 @@ if (!choice) {
 }
 ```
 
+## safe_file.h
+
+兩個程式同時開（例如顧客一個視窗、店家一個視窗）時，安全讀寫同一個資料檔的工具。會被兩個程式共用的資料檔都要用它。
+
+| 函式／類別 | 用途 |
+| --- | --- |
+| `std::optional<FileLock> FileLock::acquire(file, options = {})` | 搶 `file` 的鎖（建立 `file.lock` 目錄）；搶不到時每 20 毫秒重試，8 秒還搶不到回傳 `std::nullopt`。鎖目錄 5 秒沒更新就當成程式被關掉留下的，自動清掉。離開範圍時自動放掉 |
+| `bool writeFileAtomically(file, content)` | 先寫 `file.tmp`、關檔確認沒出錯，再用 `rename` 蓋過原檔；失敗時刪掉 `.tmp`、回傳 `false`，原檔不動 |
+| `std::optional<std::string> readFile(file)` | 整個檔讀成字串；不存在、讀失敗或長度跟檔案大小不同（讀的同時被改）回傳 `std::nullopt` |
+| `std::filesystem::path lockPathOf(file)` | `file` 的鎖目錄路徑（`file.lock`） |
+
+修改資料一律照這個順序（鎖只包住讀寫檔那一下，不要在等使用者輸入時拿著鎖）：
+
+```cpp
+const auto lock = common::FileLock::acquire(path_);
+if (!lock) {
+    return false;  // 當成存檔失敗，畫面顯示「存檔失敗，請再試一次」，資料不動
+}
+load(path_);                 // 鎖內重新讀檔，拿到另一個程式剛存的資料（編號也在這之後才決定）
+/* 修改 */
+std::ostringstream out;
+/* 照原本的格式寫進 out */
+return common::writeFileAtomically(path_, out.str());
+```
+
+顯示前也在鎖內重新讀檔，另一個視窗的修改進入該頁就看得到。
+
+**重新讀檔時，內容跟上次讀到／寫出的一樣就不要動記憶體裡的資料**（store 記住上次的內容，用 `readFile` 比對）。這樣只開一個視窗時，呼叫端手上的指標不會因為重新讀檔而失效；只有另一個視窗真的改過檔才會換新資料。
+
 ## user.h
 
 使用者（台大學生）的資料結構，購物車、訂單、系所排行榜等模組都用它認人。由 account 模組建立與登入，用 `account::currentUser()` 取得目前登入的人。
