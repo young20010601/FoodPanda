@@ -1,6 +1,5 @@
 #include "prep_time/screen.h"
 
-#include <algorithm>
 #include <chrono>
 #include <string>
 
@@ -44,9 +43,14 @@ std::string askMinutes(ui::Io& io, int storeId) {
 }
 
 // 顧客到某家店的「備餐＋摩托車外送」分鐘；distance 的 estimate 已經把備餐時間算進去
-int minutesForStore(const distance::DistanceStore& places, const distance::Location& origin, int storeId) {
+std::optional<int> minutesForStore(const distance::DistanceStore& places, const distance::Location& origin,
+                                   int storeId) {
     const common::Store* store = menu::catalog().findStore(storeId);
-    return places.estimate(origin, store != nullptr ? store->area : "", storeId).motorcycleMinutes;
+    if (store == nullptr) {
+        return std::nullopt;
+    }
+    const int minutes = places.estimate(origin, store->area, storeId).motorcycleMinutes;
+    return minutes > 0 ? std::optional<int>{minutes} : std::nullopt;
 }
 
 }  // namespace
@@ -79,33 +83,32 @@ void runPrepTimeScreen(ui::Io& io, std::optional<int> storeId) {
 }
 
 std::optional<ui::DeliveryStatus> arrivalOf(const std::vector<const customer_orders::OrderRecord*>& orders,
-                                            const std::function<int(int)>& minutesForStore) {
-    const customer_orders::OrderRecord* latest = nullptr;
-    for (const customer_orders::OrderRecord* order : orders) {
-        if (order == nullptr || (latest != nullptr && order->id <= latest->id)) {
-            continue;
-        }
-        const bool active = std::any_of(order->stores.begin(), order->stores.end(), [](const auto& store) {
-            return store.status == customer_orders::OrderStatus::Paid;
-        });
-        if (active && schedule::parseTime(order->orderedAt)) {
-            latest = order;
-        }
-    }
-    if (latest == nullptr) {
+                                            const customer_orders::DeliveryTimeEstimator& estimateMinutes) {
+    const std::vector<customer_orders::DeliveryEstimate> estimates =
+        customer_orders::deliveryEstimates(orders, estimateMinutes);
+    if (estimates.empty()) {
         return std::nullopt;
     }
-    int longest = 0;
-    for (const customer_orders::StoreOrder& store : latest->stores) {
-        if (store.status == customer_orders::OrderStatus::Paid) {
-            longest = std::max(longest, minutesForStore(store.storeId));
+    const int latestOrderId = estimates.front().orderId;
+    std::optional<schedule::Minutes> latestArrival;
+    for (const customer_orders::DeliveryEstimate& estimate : estimates) {
+        if (estimate.orderId != latestOrderId) {
+            break;
+        }
+        if (!estimate.eta) {
+            return std::nullopt;
+        }
+        if (!latestArrival || *estimate.eta > *latestArrival) {
+            latestArrival = estimate.eta;
         }
     }
-    // orderedAt 是台灣時間（UTC+8），換成 system_clock 要減 8 小時
-    const schedule::Minutes orderedAt = *schedule::parseTime(latest->orderedAt);
-    const std::chrono::sys_time<std::chrono::minutes> arrival{orderedAt.time_since_epoch() - std::chrono::hours{8} +
-                                                              std::chrono::minutes{longest}};
-    return ui::DeliveryStatus{latest->id, arrival};
+    if (!latestArrival) {
+        return std::nullopt;
+    }
+    // ETA 是台灣時間（UTC+8），換成 system_clock 要減 8 小時
+    const std::chrono::sys_time<std::chrono::minutes> arrival{latestArrival->time_since_epoch() -
+                                                              std::chrono::hours{8}};
+    return ui::DeliveryStatus{latestOrderId, arrival};
 }
 
 void registerPrepTimeFeature() {
@@ -131,7 +134,9 @@ void registerPrepTimeFeature() {
         if (origin == nullptr) {
             return std::nullopt;
         }
-        return arrivalOf(mine, [&places, origin](int storeId) { return minutesForStore(places, *origin, storeId); });
+        return arrivalOf(mine, [&places, origin](int storeId) {
+            return minutesForStore(places, *origin, storeId);
+        });
     });
 }
 

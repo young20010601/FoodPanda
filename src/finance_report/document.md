@@ -6,13 +6,13 @@
 
 ## 資料來源
 
-讀取 `customer_orders::OrderStore`（`data/customer_orders.txt`），店家只依 `StoreOrder.storeId` 篩選；退款用 `complaint::complaints().ofOrder(StoreOrder.id)` 查（`data/complaints.txt`），只算狀態是 Accepted 的。不另外存資料，customer_orders 不用改。
+讀取 `customer_orders::OrderStore`（`data/customer_orders.txt`），店家只依 `StoreOrder.storeId` 篩選；退款用 `complaint::complaints().ofOrder(StoreOrder.id)` 查（`data/complaints.txt`），只算狀態是 Accepted 的。不另外存資料；customer_orders 提供逐店狀態，報表只讀取。
 
 ## 計算規格
 
 - 單筆店家淨銷售額：`itemSubtotal - itemDiscount` 減掉已同意的客訴退款（退款最多扣到 0）。
 - 退款扣在原訂單成交的那一期；今日營收也一樣（今天的訂單被退款，今天的營收就少）。
-- 許可狀態：`Paid`、`Completed`。
+- 許可狀態：`Paid`、`Delivering`、`Completed`。
 - 訂單數：逐店訂單數，不是顧客總訂單數。
 - 平均訂單額：淨銷售額／該期間逐店訂單數。
 - 時間依 `YYYY-MM-DD HH:MM` 的自然年月、年季、年份分組。

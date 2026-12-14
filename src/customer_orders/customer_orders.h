@@ -2,6 +2,7 @@
 #define CUSTOMER_ORDERS_CUSTOMER_ORDERS_H
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -16,6 +17,7 @@ inline const std::filesystem::path DEFAULT_PATH{"data/customer_orders.txt"};
 
 enum class OrderStatus {
     Paid,
+    Delivering,
     Completed,
 };
 
@@ -61,6 +63,17 @@ struct OrderRecord {
     int totalPaid = 0;
 };
 
+struct DeliveryEstimate {
+    int orderId = 0;
+    int storeOrderId = 0;
+    int storeId = 0;
+    std::string storeName;
+    std::optional<schedule::Minutes> eta;
+    std::string error;
+};
+
+using DeliveryTimeEstimator = std::function<std::optional<int>(int storeId)>;
+
 struct SpendingSummary {
     int today = 0;
     int thisWeek = 0;
@@ -73,6 +86,7 @@ public:
     bool save(std::string& error) const;
 
     std::optional<int> add(OrderRecord order, std::string& error);
+    bool markDelivering(int storeOrderId, int storeId, std::string& error);
     bool markCompleted(int storeOrderId, const std::string& studentId, std::string& error);
     bool setMonthlyBudget(const std::string& studentId, int amount, std::string& error);
 
@@ -93,6 +107,10 @@ private:
     int nextId_ = 1;
     bool ready_ = false;
 };
+
+std::vector<DeliveryEstimate> deliveryEstimates(
+    const std::vector<const OrderRecord*>& orders,
+    const DeliveryTimeEstimator& estimateMinutes);
 
 OrderStore& orders();
 

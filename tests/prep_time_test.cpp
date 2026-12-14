@@ -110,7 +110,8 @@ TEST_F(PrepTimeTest, DistanceEstimateUsesStorePrepTime) {
 TEST_F(PrepTimeTest, ArrivalWaitsForSlowestStore) {
     using customer_orders::OrderStatus;
     const customer_orders::OrderRecord o =
-        order(7, "2026-12-13 12:00", {storeOrder(1, OrderStatus::Paid), storeOrder(2, OrderStatus::Paid)});
+        order(7, "2026-12-13 12:00",
+              {storeOrder(1, OrderStatus::Delivering), storeOrder(2, OrderStatus::Delivering)});
     const auto status = prep_time::arrivalOf({&o}, [](int storeId) { return storeId == 1 ? 20 : 35; });
     ASSERT_TRUE(status.has_value());
     EXPECT_EQ(status->orderId, 7);
@@ -121,7 +122,8 @@ TEST_F(PrepTimeTest, ArrivalWaitsForSlowestStore) {
 TEST_F(PrepTimeTest, ArrivalIgnoresReceivedStores) {
     using customer_orders::OrderStatus;
     const customer_orders::OrderRecord o =
-        order(7, "2026-12-13 12:00", {storeOrder(1, OrderStatus::Paid), storeOrder(2, OrderStatus::Completed)});
+        order(7, "2026-12-13 12:00",
+              {storeOrder(1, OrderStatus::Delivering), storeOrder(2, OrderStatus::Completed)});
     const auto status = prep_time::arrivalOf({&o}, [](int storeId) { return storeId == 1 ? 20 : 35; });
     ASSERT_TRUE(status.has_value());
     EXPECT_EQ(status->arrival, utc(2026, 12, 13, 4, 20));
@@ -129,8 +131,10 @@ TEST_F(PrepTimeTest, ArrivalIgnoresReceivedStores) {
 
 TEST_F(PrepTimeTest, ArrivalPicksLatestActiveOrder) {
     using customer_orders::OrderStatus;
-    const customer_orders::OrderRecord older = order(3, "2026-12-13 11:00", {storeOrder(1, OrderStatus::Paid)});
-    const customer_orders::OrderRecord newer = order(5, "2026-12-13 12:00", {storeOrder(1, OrderStatus::Paid)});
+    const customer_orders::OrderRecord older =
+        order(3, "2026-12-13 11:00", {storeOrder(1, OrderStatus::Delivering)});
+    const customer_orders::OrderRecord newer =
+        order(5, "2026-12-13 12:00", {storeOrder(1, OrderStatus::Delivering)});
     const customer_orders::OrderRecord done = order(9, "2026-12-13 13:00", {storeOrder(1, OrderStatus::Completed)});
     const auto status = prep_time::arrivalOf({&newer, &done, &older}, [](int) { return 10; });
     ASSERT_TRUE(status.has_value());
@@ -142,6 +146,20 @@ TEST_F(PrepTimeTest, NoActiveOrderMeansNoDelivery) {
     const customer_orders::OrderRecord done = order(9, "2026-12-13 13:00", {storeOrder(1, OrderStatus::Completed)});
     EXPECT_FALSE(prep_time::arrivalOf({}, [](int) { return 10; }).has_value());
     EXPECT_FALSE(prep_time::arrivalOf({&done}, [](int) { return 10; }).has_value());
+}
+
+TEST_F(PrepTimeTest, PaidOrdersAreNotDelivering) {
+    const customer_orders::OrderRecord paid =
+        order(9, "2026-12-13 13:00", {storeOrder(1, customer_orders::OrderStatus::Paid)});
+    EXPECT_FALSE(prep_time::arrivalOf({&paid}, [](int) { return 10; }).has_value());
+}
+
+TEST_F(PrepTimeTest, LatestOrderWithUnavailableEstimateHasNoCountdown) {
+    const customer_orders::OrderRecord active =
+        order(9, "2026-12-13 13:00", {storeOrder(1, customer_orders::OrderStatus::Delivering)});
+    EXPECT_FALSE(prep_time::arrivalOf(
+                     {&active}, [](int) -> std::optional<int> { return std::nullopt; })
+                     .has_value());
 }
 
 TEST_F(PrepTimeTest, ScreenRetriesBadInputThenSaves) {

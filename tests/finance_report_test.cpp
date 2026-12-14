@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <optional>
 
 #include "complaint/complaint.h"
 #include "customer_orders/customer_orders.h"
@@ -66,31 +67,38 @@ TEST(FinanceReportTest, AggregatesMonthsAndKeepsZeroPeriods) {
     EXPECT_EQ(rows[2].orderCount, 1);
 }
 
-TEST(FinanceReportTest, IsolatesStoresAndCountsPaidAndCompleted) {
+TEST(FinanceReportTest, IsolatesStoresAndCountsPaidDeliveringAndCompleted) {
     customer_orders::OrderStore store;
     std::string error;
     ASSERT_TRUE(loadEmptyStore(store, error)) << error;
 
     customer_orders::OrderRecord paid = draftOrder("2026-12-10 12:00", 1, 300, 30,
                                                    101, "便當", 300, 1);
-    paid.stores.front().status = customer_orders::OrderStatus::Paid;
-    ASSERT_TRUE(store.add(paid, error).has_value());
+    const std::optional<int> paidId = store.add(paid, error);
+    ASSERT_TRUE(paidId.has_value()) << error;
 
     customer_orders::OrderRecord completed = draftOrder("2026-12-11 12:00", 1, 500, 100,
                                                          102, "套餐", 500, 1);
-    completed.stores.front().status = customer_orders::OrderStatus::Completed;
-    ASSERT_TRUE(store.add(completed, error).has_value());
+    const std::optional<int> completedId = store.add(completed, error);
+    ASSERT_TRUE(completedId.has_value()) << error;
+    ASSERT_TRUE(store.markCompleted(store.find(*completedId)->stores.front().id, "B12902001", error)) << error;
+
+    customer_orders::OrderRecord delivering = draftOrder("2026-12-12 12:00", 1, 400, 50,
+                                                         103, "外送餐", 400, 1);
+    const std::optional<int> deliveringId = store.add(delivering, error);
+    ASSERT_TRUE(deliveringId.has_value()) << error;
+    ASSERT_TRUE(store.markDelivering(store.find(*deliveringId)->stores.front().id, 1, error)) << error;
 
     customer_orders::OrderRecord other = draftOrder("2026-12-12 12:00", 2, 900, 0,
-                                                     103, "其他店", 900, 1);
+                                                     104, "其他店", 900, 1);
     ASSERT_TRUE(store.add(other, error).has_value());
 
     const std::vector<finance_report::PeriodRow> rows =
         finance_report::aggregate(store, 1, finance_report::PeriodType::Month,
                                   {2026, 12, 2026, 12});
     ASSERT_EQ(rows.size(), 1U);
-    EXPECT_EQ(rows[0].netSales, 670);
-    EXPECT_EQ(rows[0].orderCount, 2);
+    EXPECT_EQ(rows[0].netSales, 1020);
+    EXPECT_EQ(rows[0].orderCount, 3);
 }
 
 TEST(FinanceReportTest, SupportsQuarterYearAndTodayRevenue) {
@@ -99,8 +107,11 @@ TEST(FinanceReportTest, SupportsQuarterYearAndTodayRevenue) {
     ASSERT_TRUE(loadEmptyStore(store, error)) << error;
     ASSERT_TRUE(store.add(draftOrder("2026-01-10 12:00", 1, 100, 0,
                                      101, "便當", 100, 1), error).has_value());
-    ASSERT_TRUE(store.add(draftOrder("2026-10-10 12:00", 1, 200, 20,
-                                     102, "套餐", 200, 1), error).has_value());
+    customer_orders::OrderRecord delivering = draftOrder("2026-10-10 12:00", 1, 200, 20,
+                                                         102, "套餐", 200, 1);
+    const std::optional<int> deliveringId = store.add(delivering, error);
+    ASSERT_TRUE(deliveringId.has_value()) << error;
+    ASSERT_TRUE(store.markDelivering(store.find(*deliveringId)->stores.front().id, 1, error)) << error;
 
     const std::vector<finance_report::PeriodRow> quarters =
         finance_report::aggregate(store, 1, finance_report::PeriodType::Quarter,

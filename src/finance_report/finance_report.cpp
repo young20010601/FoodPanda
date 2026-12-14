@@ -87,6 +87,7 @@ void collect(const customer_orders::OrderStore& store, int storeId, PeriodType t
         for (const customer_orders::StoreOrder& shop : order->stores) {
             if (shop.storeId != storeId ||
                 (shop.status != customer_orders::OrderStatus::Paid &&
+                 shop.status != customer_orders::OrderStatus::Delivering &&
                  shop.status != customer_orders::OrderStatus::Completed)) {
                 continue;
             }
@@ -236,6 +237,7 @@ int todayRevenue(const customer_orders::OrderStore& store, int storeId, schedule
         for (const customer_orders::StoreOrder& shop : order->stores) {
             if (shop.storeId == storeId &&
                 (shop.status == customer_orders::OrderStatus::Paid ||
+                 shop.status == customer_orders::OrderStatus::Delivering ||
                  shop.status == customer_orders::OrderStatus::Completed)) {
                 const int net = shop.itemSubtotal - shop.itemDiscount;
                 addAmount(net - refundOf(shop, net), result);

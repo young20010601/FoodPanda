@@ -33,7 +33,7 @@ const int minutes = prep_time::minutesOf(storeId).value_or(prep_time::DEFAULT_MI
 | `prep_time.h` | `DEFAULT_MINUTES`、`MIN_MINUTES`、`MAX_MINUTES` | 預設 15 分鐘，可設定 1～120 分鐘 |
 | `prep_time.h` | `setDataPath(path)`、`dataPath()` | 換資料檔位置（測試用） |
 | `screen.h` | `runPrepTimeScreen(io, storeId)` | 後台設定畫面 |
-| `screen.h` | `arrivalOf(orders, minutesForStore)` | 算顧客進行中訂單的預計送達時刻 |
+| `screen.h` | `arrivalOf(orders, estimateMinutes)` | 從 `customer_orders::deliveryEstimates()` 取得外送中訂單 ETA，提供給 UI 倒數 |
 | `screen.h` | `registerPrepTimeFeature()` | 接上後台 ⏰ 並註冊外送倒數的資料來源 |
 
 ## 資料檔

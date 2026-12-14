@@ -162,7 +162,12 @@ bool parsePaymentMethod(const std::string& text, payment::PaymentMethod& method)
 }
 
 std::string orderStatusText(OrderStatus status) {
-    return status == OrderStatus::Completed ? "COMPLETED" : "PAID";
+    switch (status) {
+        case OrderStatus::Paid: return "PAID";
+        case OrderStatus::Delivering: return "DELIVERING";
+        case OrderStatus::Completed: return "COMPLETED";
+    }
+    return "";
 }
 
 bool parseOrderStatus(const std::string& text, OrderStatus& status) {
@@ -172,6 +177,10 @@ bool parseOrderStatus(const std::string& text, OrderStatus& status) {
     }
     if (text == "COMPLETED") {
         status = OrderStatus::Completed;
+        return true;
+    }
+    if (text == "DELIVERING") {
+        status = OrderStatus::Delivering;
         return true;
     }
     return false;
@@ -481,7 +490,41 @@ bool OrderStore::markCompleted(int storeOrderId, const std::string& studentId, s
                 error = "這筆店家訂單已確認完成。";
                 return false;
             }
+            const OrderStatus previousStatus = store.status;
             store.status = OrderStatus::Completed;
+            if (!save(error)) {
+                store.status = previousStatus;
+                return false;
+            }
+            return true;
+        }
+    }
+    error = "找不到這筆顧客訂單。";
+    return false;
+}
+
+bool OrderStore::markDelivering(int storeOrderId, int storeId, std::string& error) {
+    error.clear();
+    if (!ready_) {
+        error = "顧客訂單資料尚未成功載入。";
+        return false;
+    }
+    for (OrderRecord& order : orders_) {
+        for (StoreOrder& store : order.stores) {
+            if (store.id != storeOrderId) {
+                continue;
+            }
+            if (store.storeId != storeId) {
+                error = "這筆訂單不屬於目前店家。";
+                return false;
+            }
+            if (store.status != OrderStatus::Paid) {
+                error = store.status == OrderStatus::Delivering
+                            ? "這筆訂單已在外送中。"
+                            : "已完成的訂單不能開始外送。";
+                return false;
+            }
+            store.status = OrderStatus::Delivering;
             if (!save(error)) {
                 store.status = OrderStatus::Paid;
                 return false;
@@ -489,7 +532,7 @@ bool OrderStore::markCompleted(int storeOrderId, const std::string& studentId, s
             return true;
         }
     }
-    error = "找不到這筆顧客訂單。";
+    error = "找不到這筆店家訂單。";
     return false;
 }
 
@@ -630,6 +673,42 @@ BudgetState OrderStore::budgetState(const std::string& studentId, int monthlySpe
         return BudgetState::NearLimit;
     }
     return BudgetState::WithinLimit;
+}
+
+std::vector<DeliveryEstimate> deliveryEstimates(
+    const std::vector<const OrderRecord*>& orders,
+    const DeliveryTimeEstimator& estimateMinutes) {
+    std::vector<DeliveryEstimate> result;
+    for (const OrderRecord* order : orders) {
+        if (order == nullptr) {
+            continue;
+        }
+        const std::optional<schedule::Minutes> orderedAt = schedule::parseTime(order->orderedAt);
+        for (const StoreOrder& store : order->stores) {
+            if (store.status != OrderStatus::Delivering) {
+                continue;
+            }
+            DeliveryEstimate estimate{order->id, store.id, store.storeId, store.storeName, std::nullopt, {}};
+            if (!orderedAt) {
+                estimate.error = "訂單時間格式錯誤，無法估算送達時間。";
+            } else if (!estimateMinutes) {
+                estimate.error = "沒有提供備餐與外送時間估算函式。";
+            } else if (const std::optional<int> minutes = estimateMinutes(store.storeId);
+                       !minutes || *minutes <= 0) {
+                estimate.error = "缺少有效的店家備餐與外送時間估算。";
+            } else {
+                estimate.eta = *orderedAt + std::chrono::minutes{*minutes};
+            }
+            result.push_back(std::move(estimate));
+        }
+    }
+    std::sort(result.begin(), result.end(), [](const DeliveryEstimate& left, const DeliveryEstimate& right) {
+        if (left.orderId != right.orderId) {
+            return left.orderId > right.orderId;
+        }
+        return left.storeOrderId < right.storeOrderId;
+    });
+    return result;
 }
 
 }  // namespace customer_orders
