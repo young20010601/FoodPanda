@@ -9,6 +9,7 @@
 #include "account/account.h"
 #include "cart/screen.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "complaint/complaint.h"
 #include "complaint/screen.h"
 #include "menu/screen.h"
@@ -112,6 +113,8 @@ std::string budgetStateName(BudgetState state) {
 
 std::vector<complaint::OrderChoice> complaintOrders(const std::string& studentId) {
     std::vector<complaint::OrderChoice> result;
+    std::string refreshError;
+    orders().refresh(refreshError);  // 讀失敗時沿用手上的資料
     for (const OrderRecord* order : orders().of(studentId)) {
         for (const StoreOrder& store : order->stores) {
             if (store.status != OrderStatus::Completed) {
@@ -313,7 +316,12 @@ void runCustomerOrders(ui::Io& io, OrderStore& store, const schedule::Clock& clo
 
 void registerCustomerOrdersFeature(const std::filesystem::path& path) {
     loadNotice().clear();
-    if (!orders().load(path, loadNotice())) {
+    bool loaded = false;
+    {
+        const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
+        loaded = orders().load(path, loadNotice());
+    }
+    if (!loaded) {
         ui::registerFeature(ui::Feature::OrderHistory, [](ui::Io& io) {
             ui::runScreen(io, [](ui::Hotkeys&) {
                 return ui::Block{ui::paint(ui::t("訂單資料載入失敗：", "Failed to load order data: ") +
@@ -323,6 +331,8 @@ void registerCustomerOrdersFeature(const std::filesystem::path& path) {
         });
     } else {
         ui::registerFeature(ui::Feature::OrderHistory, [](ui::Io& io) {
+            std::string refreshError;
+            orders().refresh(refreshError);  // 進入時重新讀檔，看得到店家剛接的單；讀失敗時沿用手上的資料
             runCustomerOrders(io, orders(), schedule::nowTaipei);
         });
     }
