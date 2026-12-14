@@ -273,6 +273,8 @@ bool OrderStore::load(const std::filesystem::path& path, std::string& error) {
         return true;
     }
 
+    // 快照要在解析之前讀：檔案剛好被另一個視窗換掉時，快照只會比解析的資料舊（下次多重新讀一次），不會比較新而漏讀
+    const std::string snapshot = common::readFile(path_).value_or("");
     std::ifstream input(path_, std::ios::binary);
     if (!input) {
         error = "無法讀取顧客訂單資料檔。";
@@ -384,7 +386,7 @@ bool OrderStore::load(const std::filesystem::path& path, std::string& error) {
     monthlyBudgets_ = std::move(parsedBudgets);
     nextId_ = nextId;
     ready_ = true;
-    snapshot_ = common::readFile(path_).value_or("");
+    snapshot_ = snapshot;
     return true;
 }
 
