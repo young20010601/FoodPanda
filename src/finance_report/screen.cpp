@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "common/input.h"
+#include "complaint/complaint.h"
 #include "finance_report/finance_report.h"
 #include "store_account/screen.h"
 #include "ui/app.h"
@@ -257,9 +258,15 @@ void registerFinanceReportFeature() {
         if (current == nullptr) {
             return 0;
         }
+        std::string refreshError;
+        customer_orders::orders().refresh(refreshError);  // 每次畫後台首頁都重新讀檔，顧客剛確認收餐的營收算得到
         return todayRevenue(customer_orders::orders(), current->id, schedule::nowTaipei());
     });
     ui::registerFeature(ui::Feature::FinanceReport, [](ui::Io& io) {
+        // 進入時重新讀檔：報表要用最新的訂單和退款結果；讀失敗時沿用手上的資料
+        std::string refreshError;
+        customer_orders::orders().refresh(refreshError);
+        complaint::complaints().reload();
         runFinanceReport(io, customer_orders::orders());
     });
 }
