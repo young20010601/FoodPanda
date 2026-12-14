@@ -4,6 +4,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -196,6 +197,46 @@ TEST_F(AccountFileTest, RegisterThenReloadAndLogin) {
     EXPECT_EQ(user->department, "電機系");
     EXPECT_FALSE(reloaded.login("B11901099", "secret2").has_value());
     EXPECT_FALSE(reloaded.login("B00000000", "secret1").has_value());
+}
+
+// 兩個前台視窗：各自註冊不同學號，兩個帳號都在；同一個學號不能在兩個視窗各註冊一次；
+// 另一個視窗 refresh() 後就能用剛註冊的帳號登入
+TEST_F(AccountFileTest, TwoWindowsRegisteringKeepBothAccounts) {
+    account::AccountStore a;
+    account::AccountStore b;
+    a.load(path_);
+    b.load(path_);
+    common::User first = NEW_USER;
+    first.studentId = "B11901001";
+    common::User second = NEW_USER;
+    second.studentId = "B11901002";
+    EXPECT_EQ(a.registerUser(first, "secret1"), account::RegisterResult::Ok);
+    EXPECT_EQ(b.registerUser(second, "secret2"), account::RegisterResult::Ok);
+    EXPECT_EQ(b.registerUser(first, "other99"), account::RegisterResult::DuplicateStudentId);
+
+    EXPECT_FALSE(a.login("B11901002", "secret2").has_value());
+    a.refresh();
+    EXPECT_TRUE(a.login("B11901002", "secret2").has_value());
+
+    // 4 個執行緒同時各註冊 5 個學號：20 個都在
+    std::vector<std::thread> windows;
+    for (int w = 0; w < 4; ++w) {
+        windows.emplace_back([this, w] {
+            account::AccountStore window;
+            window.load(path_);
+            for (int i = 0; i < 5; ++i) {
+                common::User user = NEW_USER;
+                user.studentId = "B1190" + std::to_string(2000 + w * 10 + i);
+                EXPECT_EQ(window.registerUser(user, "secret1"), account::RegisterResult::Ok);
+            }
+        });
+    }
+    for (auto& window : windows) {
+        window.join();
+    }
+    account::AccountStore reloaded;
+    reloaded.load(path_);
+    EXPECT_EQ(reloaded.size(), 1u + 2u + 20u);  // 示範帳號 + 2 + 20
 }
 
 TEST_F(AccountFileTest, RegisterRejectsInvalidData) {
