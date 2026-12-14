@@ -165,13 +165,18 @@ void playSplash(std::ostream& out) {
     if (!animationsEnabled()) {
         return;
     }
-    Block screen(TOP_PADDING, "");
+    Block screen;
     for (const auto& line : logo()) {
         screen.push_back(line);
     }
     screen.push_back("");
     screen.push_back("NTU Food Order");
-    screen.insert(screen.end(), BOTTOM_PADDING, "");
+    // 全螢幕：上下補空行到剛好一個畫面高，Logo 在視窗正中間；關閉全螢幕時維持原本的上下留白
+    const std::size_t height = screenHeight();
+    const std::size_t top = height >= screen.size() ? (height - screen.size()) / 2 : TOP_PADDING;
+    const std::size_t bottom = height >= screen.size() ? height - screen.size() - top : BOTTOM_PADDING;
+    screen.insert(screen.begin(), top, "");
+    screen.insert(screen.end(), bottom, "");
 
     for (int gray = FIRST_GRAY; gray >= LAST_GRAY; gray -= GRAY_STEP) {
         const std::string fg = "\x1b[38;5;" + std::to_string(gray) + "m";
@@ -189,9 +194,6 @@ void playSplash(std::ostream& out) {
         }
         out << std::flush;
         sleepFor(FRAME_DELAY);
-    }
-    if (fullScreenEnabled()) {
-        return;  // 全螢幕：Logo 留在畫面上，runApp 在下面顯示「按 Enter 開始」，偵測完才清畫面
     }
     // 開場結束：先回左上角用 \x1b[J 把 Logo 原地擦成白底，再照規定清畫面（含捲動紀錄）。
     // 有些終端機（例如 Windows 的 VS Code 終端機）收到 \x1b[2J 時是把用過的行捲進捲動紀錄，

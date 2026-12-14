@@ -1,5 +1,6 @@
 #include "ui/app.h"
 
+#include <chrono>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -490,20 +491,32 @@ void runBackend(Io& io) {
     runWithBackendAccess(io, [](Io& backendIo) { runScreen(backendIo, renderBackend, {"後台首頁", "Dashboard"}); });
 }
 
+// 開場顯示「按 Enter 開始」之後，等多久才送出視窗大小查詢
+constexpr std::chrono::milliseconds START_DETECT_DELAY{500};
+
 void runApp(Io& io) {
-    playSplash(io.out);
     if (fullScreenEnabled()) {
-        // 開場動畫留在畫面上，提示放在下面（沒有動畫時先清畫面）；偵測時輸入結束就直接離開
-        if (!animationsEnabled()) {
-            clearScreen(io.out);
-        }
+        // 先只顯示「按 Enter 開始」（還不知道視窗多大，用 100×40 估計置中），按 Enter 時同時偵測；
+        // 開場動畫等量到大小再播，才能依視窗置中。偵測時輸入結束就直接離開
         const std::string prompt = t("按 Enter 開始", "Press Enter to start");
-        const std::size_t left = (screenWidth() - std::min(screenWidth(), displayWidth(prompt))) / 2;
-        if (!detectScreenSize(io, "\r" + std::string(left, ' ') + paint(prompt, color::GRAY))) {
+        const std::size_t width = DEFAULT_SCREEN.cols - 1;
+        const std::size_t left = (width - std::min(width, displayWidth(prompt))) / 2;
+        const auto showPrompt = [&] {
+            clearScreen(io.out);
+            io.out << "\x1b[" << DEFAULT_SCREEN.rows / 2 << ";1H" << std::string(left, ' ') << paint(prompt, color::GRAY)
+                   << std::flush;
+        };
+        showPrompt();
+        // 等一下再送查詢：實測 Windows Terminal 剛開時視窗還沒放大到最大，馬上問會量到 100×40（等 200 毫秒就正確，留一些餘裕）；
+        // 放大後再畫一次，不然放大多出來的列不是白底
+        sleepFor(START_DETECT_DELAY);
+        showPrompt();
+        if (!detectScreenSize(io, "")) {
             restoreTerminal(io.out);
             return;
         }
     }
+    playSplash(io.out);
     runScreen(io, [](Hotkeys& keys) {
         Block screen = {titleBar("🍱 " + t("台大點餐", "NTU Eats"), t("台大專屬的訂餐平台", "Food ordering for NTU"),
                                  color::DARK_BAR),

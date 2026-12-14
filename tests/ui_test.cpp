@@ -1942,18 +1942,35 @@ TEST(FullScreenTest, RedetectChangesLayoutSize) {
     EXPECT_TRUE(contains(out, "按 Enter 重新偵測畫面大小"));
 }
 
-TEST(FullScreenTest, StartPromptShowsAfterSplashAndStartsWithRedirectedInput) {
+TEST(FullScreenTest, StartPromptShowsBeforeSplashAndStartsWithRedirectedInput) {
     const FullScreenOn on({100, 40});
     {
         const AnimationsOn animations;
+        waits.clear();
         const std::string out = runIo(reportOf({120, 45}) + "\n0\n", ui::runApp);
-        const auto prompt = out.find("按 Enter 開始");
+        // 顯示提示後先等 0.5 秒才送查詢（等 Windows Terminal 把視窗放大），開場動畫的每一格在那之後
+        ASSERT_FALSE(waits.empty());
+        EXPECT_EQ(waits.front(), std::chrono::microseconds{std::chrono::milliseconds{500}});
+        // 先清畫面，提示在第 20 列、用 100×40 估計置中（99 欄裡 12 格寬的字，左邊 43 格）
+        const auto prompt = out.find("\x1b[20;1H" + std::string(43, ' ') + ui::paint("按 Enter 開始", ui::color::GRAY));
         ASSERT_NE(prompt, std::string::npos);
-        // 開場動畫之後才顯示提示；提示之後才要求回報、清畫面
-        EXPECT_LT(out.find("\x1b[38;5;235m"), prompt);
-        const auto request = out.find("\x1b[999;999H\x1b[6n", prompt);
+        ASSERT_NE(out.find("\x1b[38;5;254m"), std::string::npos);
+        EXPECT_LT(prompt, out.find("\x1b[38;5;254m"));  // 開場動畫（最淡那一格）在提示之後
+        // 提示之後才隱藏文字、要求回報；讀完先恢復顏色再清畫面
+        const auto hide = out.find("\x1b[8;38;5;231m", prompt);
+        ASSERT_NE(hide, std::string::npos);
+        const auto request = out.find("\x1b[999;999H\x1b[6n\x1b[?6n", hide);
         ASSERT_NE(request, std::string::npos);
-        EXPECT_NE(out.find("\x1b[2J\x1b[3J\x1b[H", request), std::string::npos);
+        const auto restore = out.find(ui::color::BASE, request);
+        ASSERT_NE(restore, std::string::npos);
+        EXPECT_EQ(out.find("\x1b[2J", request), restore + std::string(ui::color::BASE).size() +
+                                                      std::string(ui::color::BASE).size());
+        // 開場動畫用偵測到的 120×45：每一列都置中在 119 欄裡、剛好 45 列
+        const auto logo = out.find("NTU Food Order", request);
+        ASSERT_NE(logo, std::string::npos);
+        const auto lineStart = out.rfind('\n', logo) + 1;
+        const std::string line = out.substr(lineStart, out.find('\n', logo) - lineStart);
+        EXPECT_EQ(ui::displayWidth(line), 119u) << line;
         expectExactFrames(out, {120, 45}, "after splash");
     }
     // 輸入重導向：第一行「1」不是回報，用 100×40，「1」直接進前台
