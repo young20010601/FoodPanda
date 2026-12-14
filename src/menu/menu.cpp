@@ -470,4 +470,25 @@ EditResult StoreCatalog::removeItem(int itemId) {
     return markEdited(store->id);
 }
 
+std::vector<std::string> lowStockLabels(const common::Store& store) {
+    std::vector<std::string> labels;
+    std::size_t hidden = 0;
+    for (const common::MenuItem& item : store.items) {
+        if (item.stock < 0 || item.stock > LOW_STOCK_LIMIT) {
+            continue;
+        }
+        if (labels.size() >= MAX_LOW_STOCK_SHOWN) {
+            ++hidden;
+            continue;
+        }
+        labels.push_back(item.name + " " +
+                         (item.stock == 0 ? ui::t("售完", "sold out")
+                                          : ui::t("剩 ", "") + std::to_string(item.stock) + ui::t("", " left")));
+    }
+    if (hidden > 0) {
+        labels.push_back(ui::t("…等 ", "+") + std::to_string(hidden) + ui::t(" 項", " more"));
+    }
+    return labels;
+}
+
 }  // namespace menu

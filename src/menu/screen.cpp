@@ -358,6 +358,12 @@ void registerMenuFeature(const std::filesystem::path& path) {
     ui::setRecommended(homeCards(catalog()));
     ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) { runMenu(io, catalog(), ui::selectedItem()); });
     ui::registerFeature(ui::Feature::MenuEdit, [](ui::Io& io) { runMenuEditor(io); });
+    // 後台「庫存不足」那一行：只看目前登入的店家，每次畫後台時重新算
+    ui::setLowStockProvider([]() {
+        const std::optional<int> storeId = store_account::currentStoreId();
+        const common::Store* store = storeId ? catalog().findStore(*storeId) : nullptr;
+        return store == nullptr ? std::vector<std::string>{} : lowStockLabels(*store);
+    });
 }
 
 }  // namespace menu
