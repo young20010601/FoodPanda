@@ -157,9 +157,12 @@ void runReviewReply(ui::Io& io, review::ReviewStore& store, std::optional<int> s
 
 void registerReviewReplyFeature() {
     ui::registerFeature(ui::Feature::ReplyReviews, [](ui::Io& io) {
+        review::reviews().refresh();  // 進入時重新讀檔：顧客視窗剛寫的評論也列得出來
         runReviewReply(io, review::reviews(), store_account::currentStoreId());
     });
     ui::setRatingCounter([] {
+        // 後台首頁每次重畫都重新讀檔，評分和待回覆數跟著顧客視窗更新（下面的待回覆數接著用同一份資料）
+        review::reviews().refresh();
         const auto id = store_account::currentStoreId();
         return id ? review::reviews().summary(*id).average10 : 0;
     });
