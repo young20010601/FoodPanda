@@ -8,6 +8,7 @@
 
 #include "account/account.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "ui/widgets.h"
 
 namespace store_account {
@@ -81,14 +82,16 @@ bool StoreAccountStore::load(const std::filesystem::path& path, int& skippedRows
                 return false;
             }
         }
-        std::ofstream created(path_);
-        if (!created) {
+        if (!common::writeFileAtomically(path_, "")) {
             error = "無法建立帳號資料檔：" + path_.string();
             return false;
         }
+        snapshot_.clear();
         return true;
     }
 
+    // 快照要在解析之前讀：檔案剛好被另一個視窗換掉時，快照只會比解析的資料舊，不會比較新而漏讀
+    const std::string snapshot = common::readFile(path_).value_or("");
     std::ifstream file(path_);
     if (!file) {
         error = "無法讀取帳號資料檔：" + path_.string();
@@ -124,7 +127,31 @@ bool StoreAccountStore::load(const std::filesystem::path& path, int& skippedRows
         error = "讀取帳號資料檔時發生錯誤：" + path_.string();
         return false;
     }
+    snapshot_ = snapshot;
     return true;
+}
+
+void StoreAccountStore::reloadLocked() {
+    const std::optional<std::string> current = common::readFile(path_);
+    if (path_.empty() || !current || *current == snapshot_) {
+        return;
+    }
+    StoreAccountStore fresh(catalog_);
+    int skippedRows = 0;
+    std::string error;
+    if (fresh.load(path_, skippedRows, error)) {
+        accounts_ = std::move(fresh.accounts_);
+        snapshot_ = std::move(fresh.snapshot_);
+    }
+}
+
+void StoreAccountStore::refresh() {
+    if (path_.empty()) {
+        return;
+    }
+    if (const auto lock = common::FileLock::acquire(path_)) {
+        reloadLocked();
+    }
 }
 
 bool StoreAccountStore::save() const {
@@ -138,33 +165,15 @@ bool StoreAccountStore::save() const {
             return false;
         }
     }
-    std::filesystem::path temporaryPath = path_;
-    temporaryPath += ".tmp";
-    std::ofstream file(temporaryPath);
-    if (!file) {
-        return false;
-    }
+    std::ostringstream file;
     for (const Account& account : accounts_) {
         file << account.storeId << SEPARATOR << account.username << SEPARATOR << account.salt << SEPARATOR
              << account.passwordHash << '\n';
     }
-    file.flush();
-    if (!file) {
-        file.close();
-        std::filesystem::remove(temporaryPath, ec);
+    if (!common::writeFileAtomically(path_, file.str())) {
         return false;
     }
-    file.close();
-    if (!file) {
-        std::filesystem::remove(temporaryPath, ec);
-        return false;
-    }
-
-    std::filesystem::rename(temporaryPath, path_, ec);
-    if (ec) {
-        std::filesystem::remove(temporaryPath, ec);
-        return false;
-    }
+    snapshot_ = file.str();
     return true;
 }
 
@@ -172,6 +181,12 @@ Result StoreAccountStore::createAccount(int storeId, const std::string& username
     if (catalog_.findStore(storeId) == nullptr) {
         return Result::NoSuchStore;
     }
+    // 兩個後台視窗同時認領：上鎖後重新讀檔，同一家店、同一個帳號名稱不會被建立兩次
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return Result::SaveFailed;
+    }
+    reloadLocked();
     if (hasAccountForStore(storeId)) {
         return Result::StoreAlreadyClaimed;
     }

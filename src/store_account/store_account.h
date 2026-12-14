@@ -36,8 +36,12 @@ public:
 
     // 讀取帳號資料；檔案不存在時建立空檔。格式錯誤的行會略過並計入 skippedRows。
     bool load(const std::filesystem::path& path, int& skippedRows, std::string& error);
+    // 原子寫入（先寫 .tmp 再換掉），另一個視窗不會讀到寫一半的檔
     bool save() const;
+    // 在鎖內重新讀檔（另一個後台視窗剛建立的帳號）；搶不到鎖、讀不到或讀檔出錯時沿用手上的資料。登入前呼叫
+    void refresh();
 
+    // 先上鎖、重新讀檔，再檢查店家有沒有被認領、帳號名稱有沒有重複；搶不到鎖回傳 SaveFailed
     Result createAccount(int storeId, const std::string& username, const std::string& password);
     bool hasUsername(const std::string& username) const;
     std::optional<int> login(const std::string& username, const std::string& password) const;
@@ -53,9 +57,13 @@ private:
         std::string passwordHash;
     };
 
+    // 呼叫前要先拿到鎖：檔案內容跟上次讀到／寫出的不一樣才重新讀；讀進另一份，成功才換掉帳號清單
+    void reloadLocked();
+
     const menu::StoreCatalog& catalog_;
     std::filesystem::path path_;
     std::vector<Account> accounts_;
+    mutable std::string snapshot_;
 };
 
 }  // namespace store_account
