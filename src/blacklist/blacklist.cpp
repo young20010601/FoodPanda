@@ -198,6 +198,8 @@ bool BlacklistStore::load(const std::filesystem::path& path, std::string& error)
         return save();
     }
 
+    // 快照要在解析之前讀：檔案剛好被另一個視窗換掉時，快照只會比解析的資料舊（下次多重新讀一次），不會比較新而漏讀
+    const std::string snapshot = common::readFile(path).value_or("");
     std::ifstream input(path, std::ios::binary);
     if (!input) {
         error = "無法讀取奧客紀錄資料檔。";
@@ -278,7 +280,7 @@ bool BlacklistStore::load(const std::filesystem::path& path, std::string& error)
         error = "讀取奧客紀錄資料檔失敗。";
         return false;
     }
-    snapshot_ = common::readFile(path).value_or("");
+    snapshot_ = snapshot;
     return true;
 }
 
