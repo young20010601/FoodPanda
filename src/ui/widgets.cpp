@@ -413,8 +413,11 @@ bool detectScreenSize(Io& io, const std::string& prompt) {
     // （就是視窗大小），ESC 8 再回到提示後面：終端機回顯的回報印在這裡，等一下清畫面就清掉
     // 同時送 \x1b[?6n（DECXCPR）：Windows Terminal 在使用者還沒按過任何鍵時（開場那一次），會把 \x1b[6n 的
     // 回報「ESC[列;欄R」當成 Shift+Alt+F3 這類功能鍵吃掉，getline 讀不到；「ESC[?列;欄;1R」不會被誤認，一樣讀得到
-    io.out << prompt << "\x1b" "7\x1b[999;999H\x1b[6n\x1b[?6n\x1b" "8" << std::flush;
+    // 提示印完才隱藏文字（SGR 8，再把字色設成跟白底一樣，不支援 SGR 8 的終端機也看不到）：
+    // 終端機回顯的回報「^[[?41;156;1R」印出來也看不到；讀完立刻恢復顏色
+    io.out << prompt << "\x1b[8;38;5;231m\x1b" "7\x1b[999;999H\x1b[6n\x1b[?6n\x1b" "8" << std::flush;
     const auto line = common::readLine(io.in);
+    io.out << color::BASE << std::flush;
     if (!line) {
         return false;
     }
