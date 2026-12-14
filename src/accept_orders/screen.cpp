@@ -63,7 +63,18 @@ std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderSto
         }
         return ui::box(content, boxWidth(), ui::color::LINE, "📥 " + ui::t("接單", "Accept order"));
     });
-    return accepted ? entry : std::nullopt;
+    if (!accepted) {
+        return std::nullopt;
+    }
+    // 接單時在鎖內重新讀過檔，另一個視窗改過訂單的話 entry 的指標已經失效：用編號重新找一次
+    for (const customer_orders::OrderRecord* order : orders.ofStore(storeId)) {
+        for (const customer_orders::StoreOrder& store : order->stores) {
+            if (store.id == *storeOrderId) {
+                return PendingEntry{order, &store};
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 void registerAcceptOrdersFeature() {
@@ -73,6 +84,9 @@ void registerAcceptOrdersFeature() {
         if (!storeId) {
             return rows;
         }
+        // 每次畫後台首頁都重新讀檔，顧客視窗剛下的單按 Enter 就出現；讀失敗時沿用手上的資料
+        std::string refreshError;
+        customer_orders::orders().refresh(refreshError);
         for (const PendingEntry& entry : pendingOrders(customer_orders::orders(), *storeId)) {
             // 目前的訂單都是外送、沒有備註欄位
             rows.push_back({"#" + std::to_string(entry.store->id), itemSummary(*entry.store), entry.store->totalPaid,
@@ -82,6 +96,8 @@ void registerAcceptOrdersFeature() {
     });
     ui::setOrderCountCounter([]() {
         const std::optional<int> storeId = store_account::currentStoreId();
+        std::string refreshError;
+        customer_orders::orders().refresh(refreshError);
         return storeId ? todayOrderCount(customer_orders::orders(), *storeId, schedule::nowTaipei()) : 0;
     });
     ui::registerFeature(ui::Feature::AcceptOrders, [](ui::Io& io) {
@@ -93,6 +109,8 @@ void registerAcceptOrdersFeature() {
             const std::optional<common::User> user = account::findUser(account::DEFAULT_PATH, studentId);
             return user ? user->nickname : ui::t("顧客", "Customer");
         };
+        std::string refreshError;
+        customer_orders::orders().refresh(refreshError);  // 進入時重新讀檔：顧客可能剛確認收餐或又下了單
         const std::optional<PendingEntry> accepted =
             runAcceptOrder(io, customer_orders::orders(), *storeId, ui::selectedItem(), nicknameOf);
         if (accepted) {
