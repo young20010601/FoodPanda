@@ -10,6 +10,7 @@
 
 #include "account/account.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 
 namespace blacklist {
 
@@ -277,7 +278,30 @@ bool BlacklistStore::load(const std::filesystem::path& path, std::string& error)
         error = "讀取奧客紀錄資料檔失敗。";
         return false;
     }
+    snapshot_ = common::readFile(path).value_or("");
     return true;
+}
+
+void BlacklistStore::reloadLocked() {
+    const std::optional<std::string> current = common::readFile(path_);
+    if (path_.empty() || !current || *current == snapshot_) {
+        return;
+    }
+    // 讀進另一份再換掉：load 讀到一半發現格式錯誤時，手上的資料不會被清空
+    BlacklistStore fresh;
+    std::string error;
+    if (fresh.load(path_, error)) {
+        *this = std::move(fresh);
+    }
+}
+
+void BlacklistStore::refresh() {
+    if (path_.empty()) {
+        return;
+    }
+    if (const auto lock = common::FileLock::acquire(path_)) {
+        reloadLocked();
+    }
 }
 
 bool BlacklistStore::save() const {
@@ -287,8 +311,7 @@ bool BlacklistStore::save() const {
         std::filesystem::create_directories(parent, fileError);
         if (fileError) return false;
     }
-    std::ofstream output(path_, std::ios::binary | std::ios::trunc);
-    if (!output) return false;
+    std::ostringstream output;
     output << "BLACKLIST|" << nextAliasId_ << '|' << nextRecordId_ << '\n';
     for (const auto& alias : aliases_) {
         output << "ALIAS|" << alias.id << '|' << alias.studentId << '|' << alias.name << '\n';
@@ -299,8 +322,10 @@ bool BlacklistStore::save() const {
                << record.behavior << '|' << record.occurredAt << '|'
                << record.createdAt << '\n';
     }
-    output.close();
-    return static_cast<bool>(output);
+    // 先寫暫存檔再整個換掉，另一個視窗不會讀到寫一半的檔
+    if (!common::writeFileAtomically(path_, output.str())) return false;
+    snapshot_ = output.str();
+    return true;
 }
 
 std::vector<CustomerAlias> BlacklistStore::aliasesOf(const std::string& studentId) const {
@@ -356,6 +381,9 @@ AddResult BlacklistStore::addAlias(const std::string& studentId, const std::stri
     const std::string normalizedId = account::normalizeStudentId(studentId);
     if (!account::isValidStudentId(normalizedId)) return AddResult::InvalidStudentId;
     if (!isValidAliasName(name)) return AddResult::InvalidAlias;
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) return AddResult::SaveFailed;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
+    reloadLocked();
 
     const std::vector<CustomerAlias> existing = aliasesOf(normalizedId);
     const std::string normalizedName = normalizeName(name);
@@ -379,6 +407,9 @@ AddResult BlacklistStore::addRecord(const std::string& studentId, int aliasId, i
     if (!isValidBehavior(behavior)) return AddResult::InvalidBehavior;
     if (!validTimestamp(occurredAt)) return AddResult::InvalidTime;
     if (storeId <= 0) return AddResult::InvalidStore;
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) return AddResult::SaveFailed;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
+    reloadLocked();
     const CustomerAlias* alias = findAlias(aliasId);
     if (alias == nullptr || alias->studentId != normalizedId) return AddResult::InvalidAlias;
 
@@ -397,6 +428,9 @@ AddResult BlacklistStore::updateRecord(int recordId, int storeId, int aliasId,
     if (storeId <= 0) return AddResult::InvalidStore;
     if (!isValidBehavior(behavior)) return AddResult::InvalidBehavior;
     if (!validTimestamp(occurredAt)) return AddResult::InvalidTime;
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) return AddResult::SaveFailed;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
+    reloadLocked();
     for (auto& record : records_) {
         if (record.id != recordId) continue;
         if (record.storeId != storeId) return AddResult::InvalidStore;
@@ -416,6 +450,9 @@ AddResult BlacklistStore::updateRecord(int recordId, int storeId, int aliasId,
 }
 
 bool BlacklistStore::removeRecord(int recordId, int storeId) {
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) return false;
+    reloadLocked();
     for (std::size_t i = 0; i < records_.size(); ++i) {
         if (records_[i].id != recordId) continue;
         if (records_[i].storeId != storeId) return false;
@@ -435,6 +472,7 @@ BlacklistStore& store() {
     static bool loaded = false;
     if (!loaded) {
         std::string error;
+        const auto lock = common::FileLock::acquire(DEFAULT_PATH);  // 另一個視窗正在存檔時，等它存完再讀
         instance.load(DEFAULT_PATH, error);
         loaded = true;
     }

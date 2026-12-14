@@ -45,7 +45,10 @@ struct BehaviorRecord {
 class BlacklistStore {
 public:
     bool load(const std::filesystem::path& path, std::string& error);
+    // 原子寫入（先寫 .tmp 再換掉）
     bool save() const;
+    // 在鎖內重新讀檔（別家店的後台視窗剛加的紀錄）；搶不到鎖、讀不到或格式錯誤時沿用手上的資料
+    void refresh();
 
     std::vector<CustomerAlias> aliasesOf(const std::string& studentId) const;
     std::vector<BehaviorRecord> recordsOf(const std::string& studentId) const;
@@ -58,10 +61,15 @@ public:
                         const std::string& behavior, const std::string& occurredAt);
     AddResult updateRecord(int recordId, int storeId, int aliasId,
                            const std::string& behavior, const std::string& occurredAt);
+    // 新增、修改、刪除都先上鎖、重新讀檔再改；搶不到鎖時回傳 SaveFailed（removeRecord 回傳 false），什麼都沒改
     bool removeRecord(int recordId, int storeId);
 
 private:
+    // 呼叫前要先拿到鎖：檔案內容跟上次讀到／寫出的不一樣才重新讀；讀成功才換掉記憶體資料
+    void reloadLocked();
+
     std::filesystem::path path_;
+    mutable std::string snapshot_;
     int nextAliasId_ = 1;
     int nextRecordId_ = 1;
     std::vector<CustomerAlias> aliases_;
