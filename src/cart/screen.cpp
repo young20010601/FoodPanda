@@ -19,6 +19,7 @@
 #include "account/account.h"
 #include "cart/cart.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "menu/screen.h"
 #include "payment/screen.h"
 #include "ranking/ranking.h"
@@ -52,8 +53,19 @@ std::map<std::string, CustomerCart>& customerCarts() {
     return carts;
 }
 
+// 上次讀到／寫出的購物車資料檔內容：重新讀檔時用來判斷另一個視窗有沒有改過
+std::string& cartSnapshot() {
+    static std::string snapshot;
+    return snapshot;
+}
+
 std::filesystem::path& cartDataPath() {
     static std::filesystem::path path = DEFAULT_PATH;
+    return path;
+}
+
+std::filesystem::path& groupOrdersDataPath() {
+    static std::filesystem::path path;
     return path;
 }
 
@@ -130,14 +142,7 @@ bool saveCustomerCarts() {
         }
     }
 
-    std::ofstream file(path);
-    if (!file) {
-        cartStorageNotice() =
-            ui::t("無法寫入購物車資料檔，購物車尚未保存。",
-                  "Could not write the cart data file; the cart was not saved.");
-        return false;
-    }
-
+    std::ostringstream file;
     file << FILE_HEADER << '\n';
     for (const auto& [studentId, customerCart] : customerCarts()) {
         for (const CartLine& line : customerCart.cart.items()) {
@@ -149,14 +154,14 @@ bool saveCustomerCarts() {
             }
         }
     }
-    file.flush();
-    if (!file) {
+    // 先寫暫存檔再整個換掉，另一個視窗不會讀到寫一半的檔
+    if (!common::writeFileAtomically(path, file.str())) {
         cartStorageNotice() =
             ui::t("寫入購物車資料時發生錯誤，購物車尚未保存。",
                   "An error occurred while writing cart data; the cart was not saved.");
         return false;
     }
-
+    cartSnapshot() = file.str();
     cartStorageNotice().clear();
     return true;
 }
@@ -208,6 +213,8 @@ void loadCustomerCarts() {
         return;
     }
 
+    // 快照要在解析之前讀：檔案剛好被另一個視窗換掉時，快照只會比解析的資料舊，不會比較新而漏讀
+    cartSnapshot() = common::readFile(path).value_or("");
     std::ifstream file(path);
     if (!file) {
         cartStorageReady() = false;
@@ -297,6 +304,57 @@ void loadCustomerCarts() {
             ui::t(" 筆無效或已不可購買的餐點，已略過。",
                   " invalid or unavailable item(s), which were skipped.");
     }
+}
+
+// 呼叫前要先拿到購物車資料檔的鎖（棄單餐點要先重新讀過：購物車裡的棄單餐點要對得上）。
+// 檔案被另一個視窗改過才重新讀；目前登入的顧客的購物車保留記憶體裡的版本（只有這個視窗會改它，
+// 存檔失敗時的變更也不會丟），而且用 extract／insert 放回原本的節點，畫面手上的參考不會失效
+void reloadCustomerCartsLocked() {
+    const std::optional<std::string> current = common::readFile(cartDataPath());
+    if (!cartStorageReady() || !current || *current == cartSnapshot()) {
+        return;
+    }
+    const common::User* user = account::currentUser();
+    auto mine = user == nullptr ? std::map<std::string, CustomerCart>::node_type{}
+                                : customerCarts().extract(user->studentId);
+    loadCustomerCarts();
+    if (!mine.empty()) {
+        customerCarts().erase(mine.key());
+        customerCarts().insert(std::move(mine));
+    }
+}
+
+// 三個資料檔的鎖，物件活著的期間都拿著
+struct CartFileLocks {
+    std::optional<common::FileLock> meals;
+    std::optional<common::FileLock> carts;
+    std::optional<common::FileLock> groups;
+};
+
+// 修改購物車、併單或棄單餐點之前呼叫（使用者輸入完之後，不要拿著鎖等輸入）：
+// 依固定順序（棄單餐點 → 購物車 → 併單）鎖住三個資料檔並重新讀檔，另一個視窗剛存的資料不會被蓋掉。
+// 搶不到鎖時 notice 設成「存檔失敗，請再試一次」並回傳 nullopt，呼叫端什麼都不要改
+std::optional<CartFileLocks> lockCartFiles(std::string& notice) {
+    CartFileLocks locks;
+    locks.meals = common::FileLock::acquire(abandonedMealsDataPath());
+    locks.carts = locks.meals ? common::FileLock::acquire(cartDataPath()) : std::nullopt;
+    locks.groups = locks.carts && groupOrders().ready() ? common::FileLock::acquire(groupOrdersDataPath())
+                                                        : std::nullopt;
+    if (!locks.meals || !locks.carts || (groupOrders().ready() && !locks.groups)) {
+        notice = ui::t("購物車資料正在被另一個視窗使用，存檔失敗，請再試一次。",
+                       "Cart data is in use by another window. Not saved; please try again.");
+        return std::nullopt;
+    }
+    abandonedMeals().reload();
+    reloadCustomerCartsLocked();
+    groupOrders().reload();
+    return locks;
+}
+
+// 進入畫面前重新讀檔（看得到另一個視窗剛加的併單餐點、剛上架的棄單餐點）；搶不到鎖就沿用手上的資料
+void refreshCartFiles() {
+    std::string ignored;
+    lockCartFiles(ignored);
 }
 
 std::string takeCartStorageNotice() {
@@ -692,8 +750,10 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
     }
 
     const bool rankingUpdated = ranking::recordOrder(*user);
+    std::string lockNotice;
+    const auto locks = lockCartFiles(lockNotice);  // 搶不到鎖時跟存檔失敗一樣，提醒不要重複結帳
     customerCart.cart.clear();
-    const bool cartSaved = saveCustomerCarts();
+    const bool cartSaved = locks && saveCustomerCarts();
     notice = payment::paymentErrorMessage(payment::PaymentError::None);
     const std::string budgetNotice = customer_orders::budgetAlert(user->studentId, schedule::nowTaipei());
     if (!budgetNotice.empty()) {
@@ -737,6 +797,10 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
                     if (!quantity) {
                         return;
                     }
+                    const auto locks = lockCartFiles(notice);
+                    if (!locks) {
+                        return;
+                    }
                     const CartChangeResult result = customerCart.cart.setQuantity(itemId, *quantity, stock);
                     if (result != CartChangeResult::Ok) {
                         io.out << ui::paint(
@@ -752,6 +816,10 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
             }
             const std::string removeKey =
                 keys.add([&customerCart, &notice, selectedLine](ui::Io&) {
+                    const auto locks = lockCartFiles(notice);
+                    if (!locks) {
+                        return;
+                    }
                     const common::User* user = account::currentUser();
                     if (selectedLine.abandonedMealId > 0) {
                         const AbandonedMealResult result =
@@ -815,6 +883,10 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
                                                    "Clear the cart? (1 yes, 0 no) > "),
                                           0, 1);
                               if (confirmed && *confirmed == 1) {
+                                  const auto locks = lockCartFiles(notice);
+                                  if (!locks) {
+                                      return;
+                                  }
                                   const std::vector<CartLine> oldItems = customerCart.cart.items();
                                   const common::User* user = account::currentUser();
                                   std::vector<int> releasedOfferIds;
@@ -1055,6 +1127,10 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
                               if (!confirmed || *confirmed != 1) {
                                   return;
                               }
+                              const auto locks = lockCartFiles(notice);
+                              if (!locks) {
+                                  return;
+                              }
                               const common::User* currentUser = account::currentUser();
                               const GroupOrderResult result =
                                   currentUser == nullptr ? GroupOrderResult::NotParticipant
@@ -1077,6 +1153,10 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
                                                    "Disbanding deletes all group items. Continue? (1 yes, 0 no) > "),
                                           0, 1);
                               if (!confirmed || *confirmed != 1) {
+                                  return;
+                              }
+                              const auto locks = lockCartFiles(notice);
+                              if (!locks) {
                                   return;
                               }
                               const common::User* user = account::currentUser();
@@ -1105,6 +1185,10 @@ void runCreateGroupFlow(ui::Io& io, std::string& notice) {
         content.push_back(ui::t("選擇這筆拼單的餐廳：", "Choose the restaurant for this group order:"));
         for (const common::Store& store : stores) {
             content.push_back(keys.add([&notice, storeId = store.id](ui::Io&) {
+                                  const auto locks = lockCartFiles(notice);
+                                  if (!locks) {
+                                      return;
+                                  }
                                   const common::User* user = account::currentUser();
                                   const auto code = user == nullptr
                                                         ? std::optional<std::string>{}
@@ -1133,6 +1217,7 @@ void runGroupItemsScreen(ui::Io& io, std::string& notice) {
         return;
     }
     ui::runScreen(io, [&notice, studentId = user->studentId](ui::Hotkeys& keys) {
+        refreshCartFiles();  // 每次重畫都重新讀檔：按鍵只記編號，不拿指標，重新讀檔是安全的
         ui::Block content;
         if (!notice.empty()) {
             content.push_back(ui::paint(notice, ui::color::GRAY));
@@ -1169,6 +1254,10 @@ void runGroupItemsScreen(ui::Io& io, std::string& notice) {
                                   if (!quantity) {
                                       return;
                                   }
+                                  const auto locks = lockCartFiles(notice);
+                                  if (!locks) {
+                                      return;
+                                  }
                                   const GroupOrderResult result =
                                       groupOrders().setQuantity(studentId, itemId, *quantity, stock);
                                   if (result == GroupOrderResult::Ok && saveGroupOrders()) {
@@ -1182,6 +1271,10 @@ void runGroupItemsScreen(ui::Io& io, std::string& notice) {
                               " " + label + " ×" + std::to_string(groupLine.quantity) + "  " +
                               keys.add([&notice, itemId = groupLine.itemId,
                                         studentId](ui::Io&) {
+                                  const auto locks = lockCartFiles(notice);
+                                  if (!locks) {
+                                      return;
+                                  }
                                   if (!groupOrders().removeItem(studentId, itemId)) {
                                       notice = groupOrderResultMessage(GroupOrderResult::ItemNotFound);
                                   } else if (saveGroupOrders()) {
@@ -1213,6 +1306,7 @@ void runGroupOrderScreen(ui::Io& io, std::string notice = {}) {
         groupOrderNotice().clear();
     }
     ui::runScreen(io, [&notice](ui::Hotkeys& keys) {
+        refreshCartFiles();  // 每次重畫都重新讀檔，其他成員剛加入或加的餐點按 Enter 就看得到
         const common::User* user = account::currentUser();
         const GroupOrder* group = user == nullptr ? nullptr : groupOrders().forStudent(user->studentId);
         if (group != nullptr) {
@@ -1233,6 +1327,10 @@ void runGroupOrderScreen(ui::Io& io, std::string notice = {}) {
                               const auto code = ui::readLine(
                                   actionIo, ui::t("輸入 6 位數拼單代碼 > ", "Enter the 6-digit group code > "));
                               if (!code) {
+                                  return;
+                              }
+                              const auto locks = lockCartFiles(notice);
+                              if (!locks) {
                                   return;
                               }
                               const common::User* currentUser = account::currentUser();
@@ -1365,6 +1463,10 @@ void publishAbandonedMeal(ui::Io& io, std::string& notice) {
         return;
     }
 
+    const auto locks = lockCartFiles(notice);
+    if (!locks) {
+        return;
+    }
     const auto offerId = abandonedMeals().publish(user->studentId, store.id, store.name, item.id,
                                                    item.name, item.price);
     if (!offerId) {
@@ -1414,6 +1516,16 @@ void purchaseAbandonedMeal(ui::Io& io, CustomerCart& customerCart, int offerId, 
         return;
     }
 
+    const auto locks = lockCartFiles(notice);
+    if (!locks) {
+        return;
+    }
+    // 重新讀檔後之前的指標可能失效，而且另一個視窗可能剛買走：重新找一次
+    offer = abandonedMeals().find(offerId);
+    if (offer == nullptr) {
+        notice = abandonedMealResultMessage(AbandonedMealResult::NotFound);
+        return;
+    }
     const CartLine line{offer->storeId, offer->storeName, offer->itemId, offer->itemName,
                         abandonedMealPrice(offer->originalPrice), 1, offer->id};
     const AbandonedMealResult result = abandonedMeals().purchase(offerId, user->studentId);
@@ -1491,6 +1603,7 @@ ui::Block renderAbandonedMeals(CustomerCart& customerCart, ui::Hotkeys& keys,
 void runAbandonedMealsScreen(ui::Io& io, CustomerCart& customerCart) {
     std::string notice = abandonedMealsNotice();
     ui::runScreen(io, [&customerCart, &notice](ui::Hotkeys& keys) {
+        refreshCartFiles();  // 每次重畫都重新讀檔，別人剛刊登或買走的餐點看得到；按鍵只記編號
         return renderAbandonedMeals(customerCart, keys, notice);
     });
 }
@@ -1520,6 +1633,15 @@ void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::stri
             runGroupOrderScreen(io, groupOrderNotice());
             return;
         }
+        // 只在修改和存檔的這一段拿著鎖；打開下一個畫面（會等使用者輸入）之前先放掉
+        std::string busyNotice;
+        auto locks = lockCartFiles(busyNotice);
+        if (!locks) {
+            ui::runScreen(io, [&customerCart, &busyNotice](ui::Hotkeys& keys) {
+                return renderCart(customerCart, keys, busyNotice);
+            });
+            return;
+        }
         if (user != nullptr && groupOrders().forStudent(user->studentId) != nullptr) {
             std::string notice;
             const GroupOrderResult result =
@@ -1533,6 +1655,7 @@ void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::stri
             } else {
                 notice = groupOrderResultMessage(result);
             }
+            locks.reset();
             runGroupOrderScreen(io, notice);
             return;
         }
@@ -1575,6 +1698,7 @@ void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::stri
                 notice += ui::t("餐點資料無效，無法加入。", "Invalid item; unable to add it.");
                 break;
         }
+        locks.reset();
         ui::runScreen(io, [&customerCart, &notice](ui::Hotkeys& keys) {
             return renderCart(customerCart, keys, notice);
         });
@@ -1608,6 +1732,7 @@ void openPersonalCheckoutFeature(ui::Io& io) {
 }
 
 void openCheckoutFeature(ui::Io& io) {
+    refreshCartFiles();  // 進入時重新讀檔：看得到剛被別人加進拼單的狀態
     const common::User* user = account::currentUser();
     if (user != nullptr && groupOrders().forStudent(user->studentId) != nullptr) {
         runGroupOrderScreen(io);
@@ -1668,6 +1793,7 @@ std::string checkoutPricingError(PricingError error) {
 void registerCartFeatures(const std::filesystem::path& path, const std::filesystem::path& groupOrderPath,
                           const std::filesystem::path& abandonedMealPath) {
     cartDataPath() = path;
+    groupOrdersDataPath() = groupOrderPath;
     abandonedMealsDataPath() = abandonedMealPath;
     loadAbandonedMeals();
     loadCustomerCarts();
@@ -1718,6 +1844,10 @@ CartImportResult addCurrentMenuItems(const std::vector<CartLine>& items) {
         group.line.quantity += line.quantity;
     }
 
+    const auto locks = lockCartFiles(result.error);
+    if (!locks) {
+        return result;
+    }
     CustomerCart& customerCart = customerCarts()[user->studentId];
     const Cart previousCart = customerCart.cart;
     for (const auto& [key, group] : requested) {

@@ -13,6 +13,7 @@
 
 #include "account/account.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 
 namespace cart {
 
@@ -370,6 +371,8 @@ bool AbandonedMealStore::load(const std::filesystem::path& path, std::string& er
         return true;
     }
 
+    // 快照要在解析之前讀：檔案剛好被另一個視窗換掉時，快照只會比解析的資料舊（下次多重新讀一次），不會比較新而漏讀
+    const std::string snapshot = common::readFile(path_).value_or("");
     std::ifstream file(path_);
     if (!file) {
         error = "無法讀取棄單餐點資料檔。";
@@ -439,6 +442,25 @@ bool AbandonedMealStore::load(const std::filesystem::path& path, std::string& er
     offers_ = std::move(loadedOffers);
     nextOfferId_ = *parsedNextOfferId;
     storageReady_ = true;
+    snapshot_ = snapshot;
+    return true;
+}
+
+bool AbandonedMealStore::reload() {
+    if (!storageReady_) {
+        return false;
+    }
+    const std::optional<std::string> current = common::readFile(path_);
+    if (!current || *current == snapshot_) {
+        return false;
+    }
+    // 讀進另一份再換掉：格式錯誤時 load 會中途停下，手上的資料不能被清空
+    AbandonedMealStore fresh;
+    std::string error;
+    if (!fresh.load(path_, error)) {
+        return false;
+    }
+    *this = std::move(fresh);
     return true;
 }
 
@@ -454,10 +476,7 @@ bool AbandonedMealStore::save() const {
         }
     }
 
-    std::ofstream file(path_);
-    if (!file) {
-        return false;
-    }
+    std::ostringstream file;
     file << ABANDONED_MEAL_FILE_HEADER << GROUP_SEPARATOR << nextOfferId_ << '\n';
     for (const AbandonedMealOffer& offer : offers_) {
         file << "M" << GROUP_SEPARATOR << offer.id << GROUP_SEPARATOR << offer.sellerStudentId
@@ -465,8 +484,11 @@ bool AbandonedMealStore::save() const {
              << GROUP_SEPARATOR << offer.itemId << GROUP_SEPARATOR << offer.originalPrice
              << GROUP_SEPARATOR << offer.storeName << GROUP_SEPARATOR << offer.itemName << '\n';
     }
-    file.flush();
-    return static_cast<bool>(file);
+    if (!common::writeFileAtomically(path_, file.str())) {
+        return false;
+    }
+    snapshot_ = file.str();
+    return true;
 }
 
 std::optional<int> AbandonedMealStore::publish(const std::string& sellerStudentId, int storeId,
@@ -595,6 +617,8 @@ bool GroupOrderStore::load(const std::filesystem::path& path, std::string& error
         return true;
     }
 
+    // 快照要在解析之前讀：檔案剛好被另一個視窗換掉時，快照只會比解析的資料舊（下次多重新讀一次），不會比較新而漏讀
+    const std::string snapshot = common::readFile(path_).value_or("");
     std::ifstream file(path_);
     if (!file) {
         error = "無法讀取併單資料檔。";
@@ -701,6 +725,24 @@ bool GroupOrderStore::load(const std::filesystem::path& path, std::string& error
     groups_ = std::move(loadedGroups);
     nextCode_ = *parsedNextCode;
     storageReady_ = true;
+    snapshot_ = snapshot;
+    return true;
+}
+
+bool GroupOrderStore::reload() {
+    if (!storageReady_) {
+        return false;
+    }
+    const std::optional<std::string> current = common::readFile(path_);
+    if (!current || *current == snapshot_) {
+        return false;
+    }
+    GroupOrderStore fresh;
+    std::string error;
+    if (!fresh.load(path_, error)) {
+        return false;
+    }
+    *this = std::move(fresh);
     return true;
 }
 
@@ -716,10 +758,7 @@ bool GroupOrderStore::save() const {
         }
     }
 
-    std::ofstream file(path_);
-    if (!file) {
-        return false;
-    }
+    std::ostringstream file;
     file << GROUP_FILE_HEADER << GROUP_SEPARATOR << nextCode_ << '\n';
     for (const GroupOrder& group : groups_) {
         file << "G" << GROUP_SEPARATOR << group.code << GROUP_SEPARATOR << group.creatorStudentId
@@ -732,8 +771,11 @@ bool GroupOrderStore::save() const {
                  << GROUP_SEPARATOR << item.itemId << GROUP_SEPARATOR << item.quantity << '\n';
         }
     }
-    file.flush();
-    return static_cast<bool>(file);
+    if (!common::writeFileAtomically(path_, file.str())) {
+        return false;
+    }
+    snapshot_ = file.str();
+    return true;
 }
 
 std::optional<std::string> GroupOrderStore::create(const std::string& studentId, int storeId) {
