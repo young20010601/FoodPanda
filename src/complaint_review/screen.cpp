@@ -208,6 +208,7 @@ void registerComplaintReviewFeature() {
         runComplaintReview(io, complaint::complaints(), store_account::currentStoreId());
     });
     ui::setPendingRefundCounter([] {
+        complaint::complaints().reload();  // 後台首頁每次重畫都重新讀檔，顧客剛送出的客訴按 Enter 就算進去
         const auto id = store_account::currentStoreId();
         return id ? complaint::complaints().pendingCount(*id) : 0;
     });

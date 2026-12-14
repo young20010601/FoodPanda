@@ -38,3 +38,7 @@
 - 處理後不能修改或重開。
 - 沒有篩選（例如只看待處理）或排序切換。
 - 退款沒有真的金流，只記錄狀態。
+
+## 兩個視窗同時使用
+
+進入「客訴退款」和後台首頁每次重畫（待處理數）時呼叫 `complaint::complaints().reload()`，顧客視窗剛送出的客訴按 Enter 就出現。處理本身由 `ComplaintStore::resolve` 上鎖、重新讀檔、原子寫入（見 complaint 的 document.md）。
