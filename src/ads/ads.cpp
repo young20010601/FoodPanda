@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <sstream>
 #include <system_error>
 #include <utility>
 
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "ui/widgets.h"
 
 namespace ads {
@@ -49,6 +51,8 @@ bool AdsStore::load(const std::filesystem::path& path, const menu::StoreCatalog&
             return false;
         }
         path_ = path;
+        catalog_ = &catalog;
+        snapshot_.clear();
         advertisement_.reset();
         return true;
     }
@@ -83,8 +87,30 @@ bool AdsStore::load(const std::filesystem::path& path, const menu::StoreCatalog&
         return false;
     }
     path_ = path;
+    catalog_ = &catalog;
+    snapshot_ = common::readFile(path).value_or("");
     advertisement_ = std::move(loaded);
     return true;
+}
+
+bool AdsStore::reloadLocked() {
+    if (path_.empty() || catalog_ == nullptr) {
+        return false;
+    }
+    const std::optional<std::string> current = common::readFile(path_);
+    if (!current || *current == snapshot_) {
+        return false;
+    }
+    std::string error;
+    return load(path_, *catalog_, error);  // 格式錯誤時 load 不會改記憶體裡的廣告
+}
+
+bool AdsStore::refresh() {
+    if (path_.empty()) {
+        return false;
+    }
+    const auto lock = common::FileLock::acquire(path_);
+    return lock && reloadLocked();
 }
 
 bool AdsStore::save() const {
@@ -99,31 +125,15 @@ bool AdsStore::save() const {
         }
     }
 
-    std::filesystem::path temporaryPath = path_;
-    temporaryPath += ".tmp";
-    std::ofstream file(temporaryPath);
-    if (!file) {
-        return false;
-    }
+    std::ostringstream file;
     if (advertisement_) {
         file << advertisement_->storeId << SEPARATOR << advertisement_->message << '\n';
     }
-    file.flush();
-    if (!file) {
-        file.close();
-        std::filesystem::remove(temporaryPath, ec);
+    // 先寫暫存檔再整個換掉，前台視窗不會讀到寫一半的檔
+    if (!common::writeFileAtomically(path_, file.str())) {
         return false;
     }
-    file.close();
-    if (!file) {
-        std::filesystem::remove(temporaryPath, ec);
-        return false;
-    }
-    std::filesystem::rename(temporaryPath, path_, ec);
-    if (ec) {
-        std::filesystem::remove(temporaryPath, ec);
-        return false;
-    }
+    snapshot_ = file.str();
     return true;
 }
 
@@ -134,6 +144,11 @@ Result AdsStore::publish(int storeId, const std::string& message, const menu::St
     if (!isValidMessage(message)) {
         return Result::InvalidMessage;
     }
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return Result::SaveFailed;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
+    }
+    reloadLocked();
     const std::optional<Advertisement> previous = advertisement_;
     advertisement_ = Advertisement{storeId, message};
     if (!save()) {
@@ -144,6 +159,11 @@ Result AdsStore::publish(int storeId, const std::string& message, const menu::St
 }
 
 Result AdsStore::unpublish(int storeId) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return Result::SaveFailed;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
+    }
+    reloadLocked();
     if (!advertisement_) {
         return Result::NoAdvertisement;
     }
