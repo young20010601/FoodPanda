@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <fstream>
+#include <sstream>
 #include <system_error>
 
 #include "account/account.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "ui/app.h"
 #include "ui/features.h"
 
@@ -85,6 +87,7 @@ void refreshHome() {
 int RankingStore::load(const std::filesystem::path& path) {
     path_ = path;
     counts_.clear();
+    snapshot_ = common::readFile(path).value_or("");  // 在解析之前讀：快照只會比資料舊，不會比較新而漏讀
 
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
@@ -123,10 +126,7 @@ bool RankingStore::save() const {
     if (path_.has_parent_path()) {
         std::filesystem::create_directories(path_.parent_path(), ec);
     }
-    std::ofstream file(path_);
-    if (!file) {
-        return false;
-    }
+    std::ostringstream file;
     // 依系所清單的順序寫，檔案比較好讀
     for (const auto& department : account::departments()) {
         const auto it = counts_.find(department);
@@ -134,13 +134,43 @@ bool RankingStore::save() const {
             file << department << SEPARATOR << it->second << '\n';
         }
     }
-    return static_cast<bool>(file);
+    // 先寫暫存檔再整個換掉，另一個視窗不會讀到寫一半的檔
+    if (!common::writeFileAtomically(path_, file.str())) {
+        return false;
+    }
+    snapshot_ = file.str();
+    return true;
+}
+
+bool RankingStore::reloadLocked() {
+    if (path_.empty()) {
+        return false;
+    }
+    const std::optional<std::string> current = common::readFile(path_);
+    if (!current || *current == snapshot_) {
+        return false;
+    }
+    load(path_);
+    return true;
+}
+
+bool RankingStore::refresh() {
+    if (path_.empty()) {
+        return false;
+    }
+    const auto lock = common::FileLock::acquire(path_);
+    return lock && reloadLocked();
 }
 
 bool RankingStore::recordOrder(const common::User& user) {
     if (!account::isValidDepartment(user.department)) {
         return false;
     }
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return false;
+    }
+    reloadLocked();
     int& count = counts_[user.department];
     ++count;
     if (!save()) {
@@ -244,9 +274,19 @@ ui::Block renderRanking(const RankingStore& data, const common::User* me) {
 }
 
 void registerRankingFeature(const std::filesystem::path& path) {
-    store().load(path);
+    {
+        const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
+        store().load(path);
+    }
     refreshHome();
+    // 每次畫首頁前重新讀檔，另一個視窗的訂單也算進首頁前三名；有變才更新
+    ui::addHomeRefresher([] {
+        if (store().refresh()) {
+            refreshHome();
+        }
+    });
     ui::registerFeature(ui::Feature::DeptRanking, [](ui::Io& io) {
+        store().refresh();
         // 每次重畫都重新算排行，訂單一成立名次就跟著變
         ui::runScreen(io, [](ui::Hotkeys&) { return renderRanking(store(), account::currentUser()); });
     });

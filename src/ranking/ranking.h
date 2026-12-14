@@ -26,10 +26,13 @@ class RankingStore {
 public:
     // 讀入各系單數。檔案不存在時建立示範單數。格式錯誤的行略過，回傳略過的行數。
     int load(const std::filesystem::path& path);
-    // 寫回 load 時的檔案；寫不進去回傳 false
+    // 寫回 load 時的檔案（原子寫入）；寫不進去回傳 false
     bool save() const;
+    // 在鎖內重新讀檔（另一個視窗剛記的訂單）；搶不到鎖或讀不到時沿用手上的資料。有重新讀回傳 true
+    bool refresh();
 
-    // 記一筆訂單到 user 的系所並立刻存檔。系所不在 account::departments() 或存檔失敗時回傳 false，單數不變。
+    // 記一筆訂單到 user 的系所並立刻存檔：先上鎖、重新讀檔再加一，兩個視窗同時下單不會少算。
+    // 系所不在 account::departments()、搶不到鎖或存檔失敗時回傳 false，單數不變。
     bool recordOrder(const common::User& user);
 
     int ordersOf(const std::string& department) const;
@@ -38,8 +41,11 @@ public:
 
 private:
     void addDefaults();
+    // 呼叫前要先拿到鎖：檔案內容跟上次讀到／寫出的不一樣才重新讀
+    bool reloadLocked();
 
     std::filesystem::path path_;
+    mutable std::string snapshot_;
     std::map<std::string, int> counts_;
 };
 
