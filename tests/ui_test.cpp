@@ -100,6 +100,18 @@ TEST(BoxTest, AllLinesHaveBoxWidth) {
     }
 }
 
+TEST(BoxTest, SplitsLinesContainingNewlines) {
+    // renderTable 回傳整張表（每行結尾有換行），放進框裡要一行一行包框，不能多一行空白
+    const ui::Block b = ui::box({"上", ui::renderTable({"a"}, {{"1"}}), "下"}, 20, ui::color::GRAY);
+    ASSERT_EQ(b.size(), 9u);
+    EXPECT_NE(b[2].find("+---+"), std::string::npos);
+    EXPECT_NE(b[7].find("下"), std::string::npos);
+    for (const auto& line : b) {
+        EXPECT_EQ(line.find('\n'), std::string::npos);
+        EXPECT_EQ(ui::displayWidth(line), 20u) << line;
+    }
+}
+
 TEST(BesideTest, AlignsBlocksOfDifferentHeight) {
     const ui::Block joined = ui::beside({{"中文", "a"}, {"x"}}, 2);
     ASSERT_EQ(joined.size(), 2u);

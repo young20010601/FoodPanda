@@ -250,8 +250,19 @@ Block box(const Block& content, std::size_t width, const char* borderColor, cons
 
     Block result;
     result.push_back(paint(top, borderColor));
-    for (const auto& line : content) {
+    const auto addRow = [&](const std::string& line) {
         result.push_back(paint("│", borderColor) + " " + padRight(line, inner) + " " + paint("│", borderColor));
+    };
+    for (const auto& line : content) {
+        // 一行裡有換行（例如 renderTable 的整張表）就拆成好幾行，每行都包框；結尾的換行不多畫空行
+        std::size_t start = 0;
+        for (std::size_t nl = line.find('\n'); nl != std::string::npos; nl = line.find('\n', start)) {
+            addRow(line.substr(start, nl - start));
+            start = nl + 1;
+        }
+        if (start == 0 || start < line.size()) {
+            addRow(line.substr(start));
+        }
     }
     result.push_back(paint("╰" + repeat("─", width - 2) + "╯", borderColor));
     return result;
