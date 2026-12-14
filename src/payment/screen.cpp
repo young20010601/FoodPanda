@@ -10,6 +10,7 @@
 
 #include "account/account.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "ui/features.h"
 
 namespace payment {
@@ -213,6 +214,7 @@ std::optional<int> chooseCard(ui::Io& io, const std::string& studentId, std::str
         notice = cardErrorMessage(CardError::StorageUnavailable);
         return std::nullopt;
     }
+    cards.refresh();  // 另一個視窗剛綁的卡也選得到
     const std::vector<CreditCard> customerCards = cards.cardsOf(studentId);
     if (customerCards.empty()) {
         notice = ui::t("尚未綁定信用卡，請先到「付款」功能新增。", "No cards are bound. Add one in Payment first.");
@@ -248,12 +250,18 @@ std::optional<int> chooseCard(ui::Io& io, const std::string& studentId, std::str
 
 void registerPaymentFeature(const std::filesystem::path& path) {
     std::string error;
-    if (!cardStore().load(path, error)) {
+    bool loaded = false;
+    {
+        const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
+        loaded = cardStore().load(path, error);
+    }
+    if (!loaded) {
         loadNotice() = std::move(error);
     } else {
         loadNotice().clear();
     }
     ui::registerFeature(ui::Feature::Payment, [](ui::Io& io) {
+        cardStore().refresh();  // 進入時重新讀檔
         runPaymentScreen(io, cardStore());
     });
 }

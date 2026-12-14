@@ -121,6 +121,37 @@ TEST(PaymentCardStoreTest, SupportsCustomerScopedDefaultsAndDeletion) {
     EXPECT_EQ(cards.cardsOf("B12902002").size(), 1u);
 }
 
+// 甲、乙兩個前台視窗各自讀進卡片後各綁一張：兩張都在、編號不重複；甲 refresh() 後看得到檔案裡的最新資料
+TEST(PaymentCardStoreTest, TwoWindowsAddingCardsKeepBothWithDistinctIds) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_payment_two_windows_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::filesystem::remove_all(path); }
+    } cleanup{dir};
+    const std::filesystem::path path = dir / "payment_cards.txt";
+    payment::PaymentCardStore a;
+    payment::PaymentCardStore b;
+    std::string error;
+    ASSERT_TRUE(a.load(path, error)) << error;
+    ASSERT_TRUE(b.load(path, error)) << error;
+
+    const auto first = a.addCard("B12902001", CARD_NUMBER, "12/99", CVV, 2026, 12);
+    const auto second = b.addCard("B12902002", "5555444433332222", "11/99", "123", 2026, 12);
+    ASSERT_EQ(first.error, payment::CardError::None);
+    ASSERT_EQ(second.error, payment::CardError::None);
+    EXPECT_NE(first.cardId, second.cardId);
+    EXPECT_TRUE(a.cardsOf("B12902002").empty());
+    a.refresh();
+    EXPECT_EQ(a.cardsOf("B12902002").size(), 1u);
+
+    payment::PaymentCardStore reloaded;
+    ASSERT_TRUE(reloaded.load(path, error)) << error;
+    EXPECT_EQ(reloaded.cardsOf("B12902001").size(), 1u);
+    EXPECT_EQ(reloaded.cardsOf("B12902002").size(), 1u);
+}
+
 TEST(PaymentTest, CompletesCashAndSelectedValidCardButRejectsInvalidCardPayments) {
     const std::filesystem::path dir =
         std::filesystem::temp_directory_path() / "foodpanda_payment_completion_test";

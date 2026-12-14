@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "account/account.h"
+#include "common/safe_file.h"
 
 namespace payment {
 
@@ -185,17 +186,12 @@ bool PaymentCardStore::load(const std::filesystem::path& path, std::string& erro
                 return false;
             }
         }
-        std::ofstream newFile(path_);
-        if (!newFile) {
+        const std::string initial = std::string(FILE_HEADER) + "|1\n";
+        if (!common::writeFileAtomically(path_, initial)) {
             error = "無法建立信用卡資料檔。";
             return false;
         }
-        newFile << FILE_HEADER << "|1\n";
-        newFile.flush();
-        if (!newFile) {
-            error = "無法初始化信用卡資料檔。";
-            return false;
-        }
+        snapshot_ = initial;
         storageReady_ = true;
         error.clear();
         return true;
@@ -205,6 +201,8 @@ bool PaymentCardStore::load(const std::filesystem::path& path, std::string& erro
         return false;
     }
 
+    // 快照要在解析之前讀：檔案剛好被另一個視窗換掉時，快照只會比解析的資料舊，不會比較新而漏讀
+    const std::string snapshot = common::readFile(path_).value_or("");
     std::ifstream file(path_);
     if (!file) {
         error = "無法讀取信用卡資料檔。";
@@ -261,8 +259,30 @@ bool PaymentCardStore::load(const std::filesystem::path& path, std::string& erro
     cards_ = std::move(loadedCards);
     nextCardId_ = nextCardId;
     storageReady_ = true;
+    snapshot_ = snapshot;
     error.clear();
     return true;
+}
+
+void PaymentCardStore::reloadLocked() {
+    const std::optional<std::string> current = common::readFile(path_);
+    if (!storageReady_ || !current || *current == snapshot_) {
+        return;
+    }
+    PaymentCardStore fresh;
+    std::string error;
+    if (fresh.load(path_, error)) {
+        *this = std::move(fresh);
+    }
+}
+
+void PaymentCardStore::refresh() {
+    if (!storageReady_) {
+        return;
+    }
+    if (const auto lock = common::FileLock::acquire(path_)) {
+        reloadLocked();
+    }
 }
 
 bool PaymentCardStore::save() const {
@@ -277,17 +297,17 @@ bool PaymentCardStore::save() const {
             return false;
         }
     }
-    std::ofstream file(path_);
-    if (!file) {
-        return false;
-    }
+    std::ostringstream file;
     file << FILE_HEADER << '|' << nextCardId_ << '\n';
     for (const CreditCard& card : cards_) {
         file << "CARD|" << card.id << '|' << card.studentId << '|' << card.maskedNumber() << '|'
              << card.expiryMonth << '|' << card.expiryYear << '|' << (card.isDefault ? 1 : 0) << '\n';
     }
-    file.flush();
-    return static_cast<bool>(file);
+    if (!common::writeFileAtomically(path_, file.str())) {
+        return false;
+    }
+    snapshot_ = file.str();
+    return true;
 }
 
 CardOperationResult PaymentCardStore::addCard(const std::string& studentId,
@@ -322,6 +342,11 @@ CardOperationResult PaymentCardStore::addCard(const std::string& studentId,
     if (!isValidCvv(cvv)) {
         return {CardError::InvalidCvv, std::nullopt};
     }
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) {
+        return {CardError::StorageUnavailable, std::nullopt};  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
+    }
+    reloadLocked();
 
     const int oldNextCardId = nextCardId_;
     const std::vector<CreditCard> oldCards = cards_;
@@ -349,6 +374,11 @@ CardError PaymentCardStore::removeCard(const std::string& studentId, int cardId)
     if (!storageReady_) {
         return CardError::StorageUnavailable;
     }
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) {
+        return CardError::StorageUnavailable;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
+    }
+    reloadLocked();
     auto card = std::find_if(cards_.begin(), cards_.end(), [&](const CreditCard& candidate) {
         return candidate.id == cardId && candidate.studentId == studentId;
     });
@@ -377,6 +407,11 @@ CardError PaymentCardStore::setDefault(const std::string& studentId, int cardId)
     if (!storageReady_) {
         return CardError::StorageUnavailable;
     }
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) {
+        return CardError::StorageUnavailable;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
+    }
+    reloadLocked();
     const auto selected = std::find_if(cards_.begin(), cards_.end(), [&](const CreditCard& candidate) {
         return candidate.id == cardId && candidate.studentId == studentId;
     });
