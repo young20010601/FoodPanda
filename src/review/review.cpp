@@ -8,6 +8,7 @@
 
 #include "account/account.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 
 namespace review {
 
@@ -65,6 +66,7 @@ int ReviewStore::load(const std::filesystem::path& path) {
     path_ = path;
     reviews_.clear();
     nextId_ = 1;
+    snapshot_ = common::readFile(path).value_or("");
 
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
@@ -101,11 +103,23 @@ int ReviewStore::load(const std::filesystem::path& path) {
 void ReviewStore::reloadIfLoaded() {
     // 前台、後台可能是兩個同時開著的程式：修改前先讀最新的檔案，存檔才不會蓋掉對方剛寫的資料。
     // 檔案不存在或打不開時保留記憶體裡的資料，否則接著存檔會把其他評論洗掉
-    std::error_code ec;
-    if (path_.empty() || !std::filesystem::is_regular_file(path_, ec) || !std::ifstream(path_)) {
+    if (path_.empty()) {
+        return;
+    }
+    const std::optional<std::string> current = common::readFile(path_);
+    if (!current || *current == snapshot_) {
         return;
     }
     load(path_);
+}
+
+void ReviewStore::refresh() {
+    if (path_.empty()) {
+        return;
+    }
+    if (const auto lock = common::FileLock::acquire(path_)) {
+        reloadIfLoaded();
+    }
 }
 
 bool ReviewStore::save() const {
@@ -116,19 +130,26 @@ bool ReviewStore::save() const {
     if (path_.has_parent_path()) {
         std::filesystem::create_directories(path_.parent_path(), ec);
     }
-    std::ofstream file(path_);
-    if (!file) {
-        return false;
-    }
+    std::ostringstream file;
     for (const auto& r : reviews_) {
         file << 'R' << SEPARATOR << r.id << SEPARATOR << r.studentId << SEPARATOR << r.nickname << SEPARATOR
              << r.storeOrderId << SEPARATOR << r.storeId << SEPARATOR << schedule::formatTime(r.time) << SEPARATOR
              << r.stars << SEPARATOR << r.text << SEPARATOR << r.reply << '\n';
     }
-    return static_cast<bool>(file);
+    // 先寫暫存檔再整個換掉，另一個視窗不會讀到寫一半的檔
+    if (!common::writeFileAtomically(path_, file.str())) {
+        return false;
+    }
+    snapshot_ = file.str();
+    return true;
 }
 
 int ReviewStore::add(const Review& draft) {
+    // 上鎖後重新讀檔：另一個視窗剛寫的評論不會被蓋掉，編號也在這之後才決定
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return 0;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
+    }
     reloadIfLoaded();
     Review r = draft;
     r.id = nextId_;
@@ -201,6 +222,10 @@ Summary ReviewStore::summary(int storeId) const {
 bool ReviewStore::reply(int id, const std::string& text) {
     if (!isValidText(text, false)) {
         return false;
+    }
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return false;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
     }
     reloadIfLoaded();
     const auto it = std::find_if(reviews_.begin(), reviews_.end(), [id](const Review& r) { return r.id == id; });

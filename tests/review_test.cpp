@@ -1,12 +1,17 @@
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <set>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include "account/account.h"
+#include "common/safe_file.h"
 #include "customer_orders/customer_orders.h"
 #include "menu/menu.h"
 #include "review/review.h"
@@ -218,6 +223,49 @@ TEST_F(ReviewFileTest, TwoProgramsDoNotOverwriteEachOther) {
     EXPECT_EQ(store_.add(draft(3, shop_->id, 5)), 0);
     EXPECT_NE(store_.find(first), nullptr);
     EXPECT_EQ(store_.ofStore(shop_->id).size(), 2u);
+}
+
+// 顧客視窗顯示評論前 refresh()，就看得到店家視窗剛寫的回覆
+TEST_F(ReviewFileTest, CustomerSeesReplyFromStoreWindowAfterRefresh) {
+    review::ReviewStore backend;
+    backend.load(path_);
+    const int id = store_.add(draft(1, shop_->id, 4));
+    ASSERT_GT(id, 0);
+    ASSERT_TRUE(backend.reply(id, "下次再來"));
+    EXPECT_EQ(store_.find(id)->reply, "");
+    store_.refresh();
+    EXPECT_EQ(store_.find(id)->reply, "下次再來");
+}
+
+// 4 個視窗同時各寫 10 則評論（不同訂單）：40 則都在、編號不重複
+TEST_F(ReviewFileTest, ConcurrentWindowsKeepEveryReviewWithDistinctIds) {
+    std::vector<std::thread> windows;
+    std::atomic<int> failures{0};
+    for (int w = 0; w < 4; ++w) {
+        windows.emplace_back([this, w, &failures] {
+            review::ReviewStore window;
+            window.load(path_);
+            for (int i = 0; i < 10; ++i) {
+                if (window.add(draft(w * 100 + i + 1, shop_->id, 5)) == 0) {
+                    ++failures;
+                }
+            }
+        });
+    }
+    for (auto& window : windows) {
+        window.join();
+    }
+    EXPECT_EQ(failures, 0);
+    review::ReviewStore reloaded;
+    reloaded.load(path_);
+    const auto all = reloaded.ofStore(shop_->id);
+    ASSERT_EQ(all.size(), 40u);
+    std::set<int> ids;
+    for (const auto* r : all) {
+        ids.insert(r->id);
+    }
+    EXPECT_EQ(ids.size(), 40u);
+    EXPECT_FALSE(std::filesystem::exists(common::lockPathOf(path_)));
 }
 
 TEST_F(ReviewFileTest, SkipsBrokenLines) {

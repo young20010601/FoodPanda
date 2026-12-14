@@ -9,7 +9,9 @@
 #include "account/account.h"
 #include "blacklist/blacklist.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "complaint/screen.h"
+#include "customer_orders/customer_orders.h"
 #include "menu/screen.h"
 #include "ui/features.h"
 
@@ -353,8 +355,15 @@ void runReviews(ui::Io& io, ReviewStore& store, const customer_orders::OrderStor
 }
 
 void registerReviewFeature(const std::filesystem::path& path) {
-    reviews().load(path);
+    {
+        const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
+        reviews().load(path);
+    }
     ui::registerFeature(ui::Feature::Reviews, [](ui::Io& io) {
+        // 進入時重新讀檔：店家剛回覆的評論、剛確認完成的訂單都看得到
+        reviews().refresh();
+        std::string refreshError;
+        customer_orders::orders().refresh(refreshError);
         runReviews(io, reviews(), customer_orders::orders(), menu::catalog(), schedule::nowTaipei);
     });
 }
