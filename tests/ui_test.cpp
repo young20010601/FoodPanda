@@ -1415,6 +1415,10 @@ TEST(ScreenSizeTest, ParsesCursorReport) {
     // 前面有壞掉的回報，後面的還是讀得到
     EXPECT_EQ(ui::parseCursorReport("\x1b[40;\x1b[45;130R"), (S{130, 45}));
     EXPECT_EQ(ui::parseCursorReport("\x1b\x1b[45;130R"), (S{130, 45}));
+    // DECXCPR（\x1b[?6n）的回報：多一個「?」，後面可能有頁碼
+    EXPECT_EQ(ui::parseCursorReport("\x1b[?40;100;1R"), (S{100, 40}));
+    EXPECT_EQ(ui::parseCursorReport("\x1b[?50;200R"), (S{200, 50}));
+    EXPECT_EQ(ui::parseCursorReport("\x1b[50;200R\x1b[?50;200;1R"), (S{200, 50}));
 }
 
 TEST(ScreenSizeTest, RejectsBadCursorReport) {
@@ -1443,6 +1447,10 @@ TEST(ScreenSizeTest, RejectsBadCursorReport) {
              "^[[40;120R",             // 終端機回顯的文字，不是真的 ESC
              "\x1b]40;120R",
              "\x1b[40;120r",
+             "\x1b[?40R",              // ? 形式缺欄
+             "\x1b[?40;120;R",         // 頁碼是空的
+             "\x1b[?40;120;1;2R",      // 多兩個數字
+             "\x1b[??40;120R",
          }) {
         EXPECT_EQ(ui::parseCursorReport(bad), std::nullopt);
     }
@@ -1455,6 +1463,7 @@ TEST(ScreenSizeTest, StripsCursorReports) {
     EXPECT_EQ(ui::stripCursorReports("a\x1b[1;2Rb\x1b[3;4Rc"), "abc");
     EXPECT_EQ(ui::stripCursorReports("\x1b[40;R 3"), "\x1b[40;R 3");  // 不是回報就不動
     EXPECT_EQ(ui::stripCursorReports("便當"), "便當");
+    EXPECT_EQ(ui::stripCursorReports("1\x1b[?40;120;1R"), "1");
 }
 
 TEST(ScreenSizeTest, ChoosesSizeWithinLimits) {
@@ -1498,6 +1507,15 @@ Detected detect(const std::string& input) {
 }
 
 }  // namespace
+
+TEST(ScreenSizeTest, DetectsSizeWhenOnlyExtendedReportArrives) {
+    // Windows Terminal 開場那一次：\x1b[6n 的回報被當成功能鍵吃掉，只剩 \x1b[?6n 的回報
+    const Detected d = detect("\x1b[?50;150;1R\n0\n");
+    EXPECT_TRUE(d.ok);
+    EXPECT_EQ(d.size, (ui::ScreenSize{150, 50}));
+    EXPECT_EQ(d.next, "0");
+    EXPECT_NE(d.out.find("\x1b[6n\x1b[?6n"), std::string::npos);
+}
 
 TEST(ScreenSizeTest, DetectsSizeFromTerminalReport) {
     const Detected d = detect("\x1b[50;150R\n0\n");

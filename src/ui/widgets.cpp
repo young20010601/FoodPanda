@@ -301,31 +301,51 @@ ScreenSize currentSize = DEFAULT_SCREEN;
 // 偵測畫面大小時，使用者在同一行多打的文字（例如輸入重導向的第一行「1」），留給下一次 readLine
 std::optional<std::string> pendingInput;
 
-// text[i] 開始是不是一個游標位置回報「ESC [ 數字 ; 數字 R」；是的話回傳長度和解析出的大小
+// text[i] 開始是不是一個游標位置回報「ESC [ 數字 ; 數字 R」，或 DECXCPR 的「ESC [ ? 數字 ; 數字 R」
+// （後面可能多一個頁碼「; 數字」）；是的話回傳長度和解析出的大小
 std::optional<std::pair<std::size_t, ScreenSize>> cursorReportAt(std::string_view text, std::size_t i) {
     if (i + 1 >= text.size() || text[i] != '\x1b' || text[i + 1] != '[') {
         return std::nullopt;
     }
     std::size_t pos = i + 2;
-    std::size_t numbers[2] = {0, 0};
-    for (int part = 0; part < 2; ++part) {
-        const std::size_t start = pos;
-        while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
-            numbers[part] = numbers[part] * 10 + static_cast<std::size_t>(text[pos] - '0');
-            ++pos;
-        }
-        // 每個數字 1～4 位數（終端機不會超過 9999 列），也避免數字太大溢位
-        if (pos == start || pos - start > 4 || numbers[part] == 0) {
-            return std::nullopt;
-        }
-        const char expected = part == 0 ? ';' : 'R';
-        if (pos >= text.size() || text[pos] != expected) {
-            return std::nullopt;
-        }
+    const bool extended = pos < text.size() && text[pos] == '?';
+    if (extended) {
         ++pos;
     }
-    // 回報的格式是「列;欄」
-    return std::pair{pos - i, ScreenSize{numbers[1], numbers[0]}};
+    // 讀一個 1～4 位數的數字（終端機不會超過 9999 列），也避免數字太大溢位
+    const auto readNumber = [&]() -> std::optional<std::size_t> {
+        const std::size_t start = pos;
+        std::size_t number = 0;
+        while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
+            number = number * 10 + static_cast<std::size_t>(text[pos] - '0');
+            ++pos;
+        }
+        if (pos == start || pos - start > 4) {
+            return std::nullopt;
+        }
+        return number;
+    };
+    const auto at = [&](char c) { return pos < text.size() && text[pos] == c; };
+    const auto row = readNumber();
+    if (!row || *row == 0 || !at(';')) {
+        return std::nullopt;
+    }
+    ++pos;
+    const auto col = readNumber();
+    if (!col || *col == 0) {
+        return std::nullopt;
+    }
+    if (extended && at(';')) {
+        ++pos;
+        if (!readNumber()) {
+            return std::nullopt;
+        }
+    }
+    if (!at('R')) {
+        return std::nullopt;
+    }
+    ++pos;
+    return std::pair{pos - i, ScreenSize{*col, *row}};
 }
 
 }  // namespace
@@ -391,7 +411,9 @@ std::optional<std::string> readLine(Io& io, const std::string& prompt) {
 bool detectScreenSize(Io& io, const std::string& prompt) {
     // ESC 7 記住提示後面的游標位置；游標移到右下角（超出範圍會停在最後一列、最後一欄），要求回報游標位置
     // （就是視窗大小），ESC 8 再回到提示後面：終端機回顯的回報印在這裡，等一下清畫面就清掉
-    io.out << prompt << "\x1b" "7\x1b[999;999H\x1b[6n\x1b" "8" << std::flush;
+    // 同時送 \x1b[?6n（DECXCPR）：Windows Terminal 在使用者還沒按過任何鍵時（開場那一次），會把 \x1b[6n 的
+    // 回報「ESC[列;欄R」當成 Shift+Alt+F3 這類功能鍵吃掉，getline 讀不到；「ESC[?列;欄;1R」不會被誤認，一樣讀得到
+    io.out << prompt << "\x1b" "7\x1b[999;999H\x1b[6n\x1b[?6n\x1b" "8" << std::flush;
     const auto line = common::readLine(io.in);
     if (!line) {
         return false;
