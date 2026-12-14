@@ -303,6 +303,9 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
 
 void registerOrderHistoryFeature() {
     ui::registerFeature(ui::Feature::StoreOrders, [](ui::Io& io) {
+        // 訂單每次都直接讀檔；售後結果和奧客紀錄也在進入時重新讀，看得到其他視窗剛改的
+        complaint::complaints().reload();
+        blacklist::store().refresh();
         std::vector<OrderRecord> orders;
         std::string error;
         const std::optional<int> currentStoreId = store_account::currentStoreId();
