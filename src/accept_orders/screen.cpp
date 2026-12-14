@@ -13,7 +13,8 @@ namespace accept_orders {
 
 namespace {
 
-constexpr std::size_t WIDTH = 60;
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
 
 std::string money(int amount) { return "$" + std::to_string(amount); }
 
@@ -28,7 +29,7 @@ std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderSto
         ui::clearScreen(io.out);
         for (const auto& line : ui::box({ui::paint(ui::t("這筆訂單已處理或不存在。", "This order was handled or doesn't exist."),
                                                    ui::color::RED)},
-                                        WIDTH, ui::color::LINE, "📥 " + ui::t("接單", "Accept order"))) {
+                                        boxWidth(), ui::color::LINE, "📥 " + ui::t("接單", "Accept order"))) {
             io.out << line << '\n';
         }
         ui::waitEnter(io);
@@ -60,7 +61,7 @@ std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderSto
                 accepted = orders.markDelivering(*storeOrderId, storeId, error);
             }) + " " + ui::t("接單並開始外送", "Accept and start delivery"));
         }
-        return ui::box(content, WIDTH, ui::color::LINE, "📥 " + ui::t("接單", "Accept order"));
+        return ui::box(content, boxWidth(), ui::color::LINE, "📥 " + ui::t("接單", "Accept order"));
     });
     return accepted ? entry : std::nullopt;
 }

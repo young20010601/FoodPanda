@@ -15,7 +15,8 @@ namespace ads {
 
 namespace {
 
-constexpr std::size_t BOX_WIDTH = 62;
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
 
 struct Runtime {
     AdsStore store;
@@ -84,7 +85,7 @@ ui::Block renderAds(ui::Hotkeys& keys, AdsStore& store, const menu::StoreCatalog
     if (current == nullptr) {
         content.push_back(ui::paint(ui::t("請先登入店家帳號。", "Log in to a store account first."),
                                     ui::color::RED));
-        return ui::box(content, BOX_WIDTH, ui::color::LINE, ui::t("廣告投放", "Advertising"));
+        return ui::box(content, boxWidth(), ui::color::LINE, ui::t("廣告投放", "Advertising"));
     }
 
     if (store.advertisement()) {
@@ -150,12 +151,12 @@ ui::Block renderAds(ui::Hotkeys& keys, AdsStore& store, const menu::StoreCatalog
             }
         }) + " " + ui::t("撤下我的廣告", "Unpublish my ad"));
     }
-    return ui::box(content, BOX_WIDTH, ui::color::LINE, ui::t("廣告投放", "Advertising"));
+    return ui::box(content, boxWidth(), ui::color::LINE, ui::t("廣告投放", "Advertising"));
 }
 
 void showLoadFailure(ui::Io& io, const std::string& error) {
     ui::clearScreen(io.out);
-    for (const auto& line : ui::box({ui::paint(error, ui::color::RED)}, BOX_WIDTH, ui::color::LINE,
+    for (const auto& line : ui::box({ui::paint(error, ui::color::RED)}, boxWidth(), ui::color::LINE,
                                     ui::t("廣告資料錯誤", "Advertisement data error"))) {
         io.out << line << '\n';
     }

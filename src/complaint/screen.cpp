@@ -15,11 +15,20 @@ namespace complaint {
 
 namespace {
 
-constexpr std::size_t BOX_WIDTH = 60;
-constexpr std::size_t INNER_WIDTH = BOX_WIDTH - 4;  // 框線和左右各 1 格空白
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
+std::size_t innerWidth() { return boxWidth() - 4; }  // 框線和左右各 1 格空白
 constexpr std::size_t LABEL_WIDTH = 6;              // 「店家  」
-constexpr std::size_t STORE_NAME_WIDTH = 14;        // 列表裡的店名欄
 constexpr std::size_t SHOW_ORDERS = 10;             // 新增客訴時最多列出最近幾筆訂單
+constexpr std::size_t CATEGORIES_PER_ROW = 4;
+
+// 列表裡的店名欄：一行扣掉其他欄位（號碼 3、時間 11、空白 4、金額 8、「  已客訴」8（客訴列表的狀態也放得下）），剩下的都給店名，金額靠右對齊成一欄
+std::size_t storeNameWidth() { return innerWidth() - 34; }
+
+// 左邊補空白到 width 寬（靠右對齊）
+std::string padLeft(const std::string& text, std::size_t width) {
+    return std::string(width - std::min(width, ui::displayWidth(text)), ' ') + text;
+}
 
 // 讀數字的結果：輸入了號碼、直接按 Enter、或輸入結束（EOF）
 enum class Reply { Number, Empty, End };
@@ -94,7 +103,7 @@ std::string label(const std::string& zh, const std::string& en) {
 
 // 標籤後面接一段可能很長的文字，超過寬度就換行並對齊標籤後面
 void addWrapped(ui::Block& content, const std::string& head, const std::string& text) {
-    const auto lines = wrapText(text, INNER_WIDTH - LABEL_WIDTH);
+    const auto lines = wrapText(text, innerWidth() - LABEL_WIDTH);
     for (std::size_t i = 0; i < lines.size(); ++i) {
         content.push_back((i == 0 ? head : std::string(LABEL_WIDTH, ' ')) + lines[i]);
     }
@@ -116,7 +125,7 @@ void showStep(ui::Io& io, const ui::Block& content) {
     ui::Block body = content;
     body.push_back("");
     body.push_back(ui::paint(ui::t("（直接按 Enter 取消客訴）", "(Press Enter to cancel)"), ui::color::GRAY));
-    printBlock(io, ui::box(body, BOX_WIDTH, ui::color::LINE, "📢 " + ui::t("新增客訴", "New complaint")));
+    printBlock(io, ui::box(body, boxWidth(), ui::color::LINE, "📢 " + ui::t("新增客訴", "New complaint")));
 }
 
 OrderSource& orderSource() {
@@ -135,8 +144,9 @@ bool pickStore(ui::Io& io, const menu::StoreCatalog& catalog, Complaint& draft, 
     ui::Block content = {stepTitle(1, "要客訴哪一種店？", "pick the store's category"), ""};
     std::string row;
     for (std::size_t i = 0; i < storeCategories.size(); ++i) {
-        row += ui::padRight(ui::paint(std::to_string(i + 1), ui::color::KEY) + " " + storeCategories[i], 12);
-        if (i % 4 == 3) {
+        row += ui::padRight(ui::paint(std::to_string(i + 1), ui::color::KEY) + " " + storeCategories[i],
+                            innerWidth() / CATEGORIES_PER_ROW);
+        if (i % CATEGORIES_PER_ROW == CATEGORIES_PER_ROW - 1) {
             content.push_back(row);
             row.clear();
         }
@@ -189,12 +199,13 @@ bool pickOrder(ui::Io& io, const ComplaintStore& store, Complaint& draft, int& m
     for (std::size_t i = 0; i < orders.size(); ++i) {
         const OrderChoice& o = orders[i];
         std::string text = (o.time.size() > 5 ? o.time.substr(5) : o.time) + "  " +
-                           ui::padRight(ui::fit(o.storeName, STORE_NAME_WIDTH), STORE_NAME_WIDTH) + "  " + money(o.total);
+                           ui::padRight(ui::fit(o.storeName, storeNameWidth()), storeNameWidth()) + "  " +
+                           padLeft(money(o.total), 8);
         if (store.ofOrder(o.orderId)) {
             text = ui::paint(text + ui::t("  已客訴", "  Filed"), ui::color::GRAY);
         }
         content.push_back(ui::padRight(ui::paint(std::to_string(i + 1), ui::color::KEY), 3) + text);
-        content.push_back("   " + ui::paint(ui::fit(o.items, INNER_WIDTH - 3), ui::color::GRAY));
+        content.push_back("   " + ui::paint(ui::fit(o.items, innerWidth() - 3), ui::color::GRAY));
     }
     showStep(io, content);
     while (true) {
@@ -299,11 +310,11 @@ void showDetail(ui::Io& io, const ComplaintStore& store, const menu::StoreCatalo
     if (c->reply.empty()) {
         content.push_back(ui::paint(ui::t("店家還沒回覆", "No reply yet"), ui::color::GRAY));
     }
-    for (const auto& line : wrapText(c->reply, INNER_WIDTH)) {
+    for (const auto& line : wrapText(c->reply, innerWidth())) {
         content.push_back(line);
     }
     ui::clearScreen(io.out);
-    printBlock(io, ui::box(content, BOX_WIDTH, ui::color::LINE, "📢 " + ui::t("客訴內容", "Complaint")));
+    printBlock(io, ui::box(content, boxWidth(), ui::color::LINE, "📢 " + ui::t("客訴內容", "Complaint")));
     ui::readLine(io, ui::t("按 Enter 返回 > ", "Press Enter to go back > "));
 }
 
@@ -315,7 +326,7 @@ ui::Block renderComplaint(ui::Hotkeys& keys, ComplaintStore& store, const menu::
         content.push_back(ui::t("客訴要先登入，店家才知道是誰的問題。", "Please log in first to file a complaint."));
         content.push_back("");
         content.push_back(keys.add(ui::opener(ui::Feature::Register)) + " 👤 " + ui::t("登入／註冊", "Log in / Sign up"));
-        return ui::box(content, BOX_WIDTH, ui::color::LINE, "📢 " + ui::t("客訴", "Complaints"));
+        return ui::box(content, boxWidth(), ui::color::LINE, "📢 " + ui::t("客訴", "Complaints"));
     }
     if (!notice.empty()) {
         content.push_back(ui::paint(notice, ui::color::GREEN));
@@ -337,10 +348,10 @@ ui::Block renderComplaint(ui::Hotkeys& keys, ComplaintStore& store, const menu::
         const int id = c->id;
         const std::string key = keys.add([&store, &catalog, id](ui::Io& io) { showDetail(io, store, catalog, id); });
         content.push_back(ui::padRight(key, 3) + shortTime(c->time) + "  " +
-                          ui::padRight(ui::fit(storeName(catalog, c->storeId), STORE_NAME_WIDTH), STORE_NAME_WIDTH) +
+                          ui::padRight(ui::fit(storeName(catalog, c->storeId), storeNameWidth()), storeNameWidth()) +
                           "  " + ui::paint(statusName(c->status, c->refund), statusColor(c->status)));
     }
-    return ui::box(content, BOX_WIDTH, ui::color::LINE, "📢 " + ui::t("客訴", "Complaints"));
+    return ui::box(content, boxWidth(), ui::color::LINE, "📢 " + ui::t("客訴", "Complaints"));
 }
 
 // UTF-8 一個字元佔幾個位元組（看第一個位元組）

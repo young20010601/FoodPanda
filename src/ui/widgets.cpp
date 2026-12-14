@@ -163,6 +163,39 @@ std::string fit(const std::string& text, std::size_t width) {
     return result + "…";
 }
 
+std::string fitColored(const std::string& text, std::size_t width) {
+    if (displayWidth(text) <= width) {
+        return text;
+    }
+    std::string result;
+    std::size_t used = 0;
+    std::size_t i = 0;
+    std::size_t prev = 0;
+    while (i < text.size()) {
+        if (text[i] == '\x1b' && i + 1 < text.size() && text[i + 1] == '[') {
+            // 顏色碼照抄（跟 displayWidth 一樣跳到字母為止）
+            std::size_t end = i + 2;
+            while (end < text.size() && !std::isalpha(static_cast<unsigned char>(text[end]))) {
+                ++end;
+            }
+            end = std::min(end + 1, text.size());
+            result.append(text, i, end - i);
+            i = end;
+            continue;
+        }
+        std::size_t len = 1;
+        const std::size_t w = widthAfter(decode(text, i, len), prev);
+        if (used + w + 1 > width) {  // 留 1 格給「…」
+            break;
+        }
+        result.append(text, i, len);
+        used += w;
+        prev = w;
+        i += len;
+    }
+    return result + (width > 0 ? "…" : "") + color::BASE;
+}
+
 void printHeader(std::ostream& out, const std::string& title) {
     const std::string line(std::max<std::size_t>(40, displayWidth(title) + 4), '=');
     out << paint(line, color::CYAN) << '\n'
@@ -217,8 +250,19 @@ Block box(const Block& content, std::size_t width, const char* borderColor, cons
 
     Block result;
     result.push_back(paint(top, borderColor));
-    for (const auto& line : content) {
+    const auto addRow = [&](const std::string& line) {
         result.push_back(paint("│", borderColor) + " " + padRight(line, inner) + " " + paint("│", borderColor));
+    };
+    for (const auto& line : content) {
+        // 一行裡有換行（例如 renderTable 的整張表）就拆成好幾行，每行都包框；結尾的換行不多畫空行
+        std::size_t start = 0;
+        for (std::size_t nl = line.find('\n'); nl != std::string::npos; nl = line.find('\n', start)) {
+            addRow(line.substr(start, nl - start));
+            start = nl + 1;
+        }
+        if (start == 0 || start < line.size()) {
+            addRow(line.substr(start));
+        }
     }
     result.push_back(paint("╰" + repeat("─", width - 2) + "╯", borderColor));
     return result;
@@ -248,9 +292,157 @@ Block beside(const std::vector<Block>& blocks, std::size_t gap) {
 
 std::string rule(std::size_t width) { return paint(repeat("─", width), color::GRAY); }
 
+// ── 全螢幕：視窗大小 ──
+
+namespace {
+
+bool fullScreenOn = true;
+ScreenSize currentSize = DEFAULT_SCREEN;
+// 偵測畫面大小時，使用者在同一行多打的文字（例如輸入重導向的第一行「1」），留給下一次 readLine
+std::optional<std::string> pendingInput;
+
+// text[i] 開始是不是一個游標位置回報「ESC [ 數字 ; 數字 R」，或 DECXCPR 的「ESC [ ? 數字 ; 數字 R」
+// （後面可能多一個頁碼「; 數字」）；是的話回傳長度和解析出的大小
+std::optional<std::pair<std::size_t, ScreenSize>> cursorReportAt(std::string_view text, std::size_t i) {
+    if (i + 1 >= text.size() || text[i] != '\x1b' || text[i + 1] != '[') {
+        return std::nullopt;
+    }
+    std::size_t pos = i + 2;
+    const bool extended = pos < text.size() && text[pos] == '?';
+    if (extended) {
+        ++pos;
+    }
+    // 讀一個 1～4 位數的數字（終端機不會超過 9999 列），也避免數字太大溢位
+    const auto readNumber = [&]() -> std::optional<std::size_t> {
+        const std::size_t start = pos;
+        std::size_t number = 0;
+        while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
+            number = number * 10 + static_cast<std::size_t>(text[pos] - '0');
+            ++pos;
+        }
+        if (pos == start || pos - start > 4) {
+            return std::nullopt;
+        }
+        return number;
+    };
+    const auto at = [&](char c) { return pos < text.size() && text[pos] == c; };
+    const auto row = readNumber();
+    if (!row || *row == 0 || !at(';')) {
+        return std::nullopt;
+    }
+    ++pos;
+    const auto col = readNumber();
+    if (!col || *col == 0) {
+        return std::nullopt;
+    }
+    if (extended && at(';')) {
+        ++pos;
+        if (!readNumber()) {
+            return std::nullopt;
+        }
+    }
+    if (!at('R')) {
+        return std::nullopt;
+    }
+    ++pos;
+    return std::pair{pos - i, ScreenSize{*col, *row}};
+}
+
+}  // namespace
+
+void setFullScreenEnabled(bool enabled) { fullScreenOn = enabled; }
+
+bool fullScreenEnabled() { return fullScreenOn; }
+
+ScreenSize screenSize() { return currentSize; }
+
+void setScreenSize(ScreenSize size) { currentSize = size; }
+
+// 全螢幕時比視窗少 1 欄：最後一欄永遠不寫字（只用 \x1b[K 塗白），任何一列都不會剛好寫滿而觸發自動換行
+std::size_t screenWidth() { return fullScreenOn ? currentSize.cols - std::min<std::size_t>(currentSize.cols, 1) : LEGACY_WIDTH; }
+
+std::size_t screenHeight() { return fullScreenOn ? currentSize.rows : 0; }
+
+std::optional<ScreenSize> parseCursorReport(std::string_view line) {
+    std::optional<ScreenSize> last;
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        if (const auto report = cursorReportAt(line, i)) {
+            last = report->second;
+            i += report->first - 1;
+        }
+    }
+    return last;
+}
+
+std::string stripCursorReports(std::string_view line) {
+    std::string result;
+    for (std::size_t i = 0; i < line.size();) {
+        if (const auto report = cursorReportAt(line, i)) {
+            i += report->first;
+        } else {
+            result += line[i];
+            ++i;
+        }
+    }
+    return result;
+}
+
+ScreenSize chooseScreenSize(std::optional<ScreenSize> reported) {
+    if (!reported || reported->cols < DEFAULT_SCREEN.cols || reported->rows < DEFAULT_SCREEN.rows) {
+        return DEFAULT_SCREEN;
+    }
+    return {std::min(reported->cols, MAX_SCREEN.cols), std::min(reported->rows, MAX_SCREEN.rows)};
+}
+
 std::optional<std::string> readLine(Io& io, const std::string& prompt) {
     io.out << prompt << std::flush;
-    return common::readLine(io.in);
+    if (pendingInput) {
+        std::string line = std::move(*pendingInput);
+        pendingInput.reset();
+        return line;
+    }
+    auto line = common::readLine(io.in);
+    if (line && line->find('\x1b') != std::string::npos) {
+        *line = stripCursorReports(*line);
+    }
+    return line;
+}
+
+bool detectScreenSize(Io& io, const std::string& prompt) {
+    // ESC 7 記住提示後面的游標位置；游標移到右下角（超出範圍會停在最後一列、最後一欄），要求回報游標位置
+    // （就是視窗大小），ESC 8 再回到提示後面：終端機回顯的回報印在這裡，等一下清畫面就清掉
+    // 同時送 \x1b[?6n（DECXCPR）：Windows Terminal 在使用者還沒按過任何鍵時（開場那一次），會把 \x1b[6n 的
+    // 回報「ESC[列;欄R」當成 Shift+Alt+F3 這類功能鍵吃掉，getline 讀不到；「ESC[?列;欄;1R」不會被誤認，一樣讀得到
+    // 提示印完才隱藏文字（SGR 8，再把字色設成跟白底一樣，不支援 SGR 8 的終端機也看不到）：
+    // 終端機回顯的回報「^[[?41;156;1R」印出來也看不到；讀完立刻恢復顏色
+    io.out << prompt << "\x1b[8;38;5;231m\x1b" "7\x1b[999;999H\x1b[6n\x1b[?6n\x1b" "8" << std::flush;
+    const auto line = common::readLine(io.in);
+    io.out << color::BASE << std::flush;
+    if (!line) {
+        return false;
+    }
+    const std::optional<ScreenSize> reported = parseCursorReport(*line);
+    currentSize = chooseScreenSize(reported);
+    const std::string rest = stripCursorReports(*line);
+    if (rest.find_first_not_of(" \t") != std::string::npos) {
+        pendingInput = rest;
+    }
+    if (reported && (reported->cols < DEFAULT_SCREEN.cols || reported->rows < DEFAULT_SCREEN.rows)) {
+        // 視窗太小：版面用 100×40，提示放大後重新偵測（印在左上角，小視窗也看得到）
+        clearScreen(io.out);
+        io.out << paint(t("視窗太小（偵測到 ", "Window too small (detected ") + std::to_string(reported->cols) + "×" +
+                            std::to_string(reported->rows) + t("）", ")"),
+                        color::RED)
+               << '\n'
+               << t("請把視窗放大到至少 100×40，再到首頁選「重新偵測畫面大小」。",
+                    "Please enlarge it to at least 100×40, then choose \"Detect screen size\" on the home page.")
+               << '\n';
+        if (!pendingInput) {
+            readLine(io, paint(t("按 Enter 繼續…", "Press Enter to continue..."), color::GRAY));
+        }
+    }
+    clearScreen(io.out);
+    return true;
 }
 
 void waitEnter(Io& io) {
@@ -321,6 +513,12 @@ Sleeper sleeper;  // 空的表示用 std::this_thread::sleep_for
 constexpr std::chrono::milliseconds TRANSITION_LINE_DELAY{8};
 constexpr std::chrono::milliseconds TRANSITION_MAX{200};
 
+// 底部說明列：0 返回、L 切換語言
+std::string helpLine() {
+    return paint("0", color::KEY) + ' ' + t("返回／離開", "Back / Exit") + "   " + paint("L", color::KEY) + ' ' +
+           t("English", "中文") + "   " + paint(t("橘色數字就是按鈕", "Orange numbers are buttons"), color::GRAY);
+}
+
 // 清畫面後印出整個畫面和底部說明列；transition 為 true 時一行一行輸出（輸出的位元組完全一樣，只差停頓）
 void drawScreen(Io& io, const Block& screen, bool transition = false) {
     Block lines;
@@ -328,9 +526,7 @@ void drawScreen(Io& io, const Block& screen, bool transition = false) {
         lines.push_back(line + "\x1b[K");  // \x1b[K：把這行剩下的部分也塗成白底
     }
     lines.push_back("");
-    lines.push_back(paint("0", color::KEY) + ' ' + t("返回／離開", "Back / Exit") + "   " + paint("L", color::KEY) +
-                    ' ' + t("English", "中文") + "   " +
-                    paint(t("橘色數字就是按鈕", "Orange numbers are buttons"), color::GRAY));
+    lines.push_back(helpLine());
 
     // 用微秒算：行數很多時，毫秒整數除法會變成 0、整頁沒有轉場
     const std::chrono::microseconds lineDelay =
@@ -346,9 +542,87 @@ void drawScreen(Io& io, const Block& screen, bool transition = false) {
     }
 }
 
+// 每一列剛好 screenWidth() 格：太長截斷加「…」，太短補白底空白
+void fillRows(Block& rows) {
+    const std::size_t width = screenWidth();
+    for (auto& row : rows) {
+        row = fitColored(row, width);
+        // 補到 screenWidth() 格，\x1b[K 把視窗最後一欄也塗成白底（不寫字，不會自動換行）
+        row = color::BASE + row + color::BASE + std::string(width - std::min(width, displayWidth(row)), ' ') + "\x1b[K";
+    }
+}
+
+// 全螢幕的一頁：剛好 screenHeight() 列。最上面是導覽列（bar），接著是這一頁的內容，不夠就補空行；
+// 倒數第 3 列是訊息列（分頁資訊、錯誤訊息），倒數第 2 列是說明列，最後一列是輸入提示。
+// 內容超過一頁時，在 keys 最後加「上一頁」「下一頁」兩個號碼（pageIndex 超過最後一頁時拉回來）
+Block fullScreenRows(Hotkeys& keys, const Block& bar, const Block& content, std::size_t& pageIndex,
+                     const std::string& error, const std::string& prompt) {
+    const std::size_t height = screenHeight();
+    const std::size_t perPage = std::max<std::size_t>(1, height - std::min(height, bar.size() + 3));
+    const std::size_t pages = std::max<std::size_t>(1, (content.size() + perPage - 1) / perPage);
+    pageIndex = std::min(pageIndex, pages - 1);
+
+    std::string message;
+    if (pages > 1) {
+        message = t("第 ", "Page ") + std::to_string(pageIndex + 1) + t("／", "/") + std::to_string(pages) +
+                  t(" 頁", "") + "   ";
+        message += keys.add([&pageIndex](Io&) { pageIndex -= pageIndex > 0 ? 1 : 0; }) + t(" 上一頁", " Prev") + "   ";
+        message += keys.add([&pageIndex](Io&) { ++pageIndex; }) + t(" 下一頁", " Next");
+    }
+    if (!error.empty()) {
+        message += (message.empty() ? "" : "   ") + paint(error, color::RED);
+    }
+
+    Block rows = bar;
+    const auto first = content.begin() + static_cast<std::ptrdiff_t>(pageIndex * perPage);
+    const std::size_t shown = std::min(perPage, content.size() - pageIndex * perPage);
+    rows.insert(rows.end(), first, first + static_cast<std::ptrdiff_t>(shown));
+    rows.resize(std::max(rows.size(), height - std::min(height, std::size_t{3})), "");
+    rows.push_back(message);
+    rows.push_back(helpLine());
+    rows.push_back(prompt);
+    fillRows(rows);
+    return rows;
+}
+
+// 全螢幕畫面：每一列用游標定位印在固定的列，最後游標停在最後一列的 promptWidth 格之後，等使用者輸入
+void drawFullScreen(Io& io, const Block& rows, std::size_t promptWidth, bool transition) {
+    const std::chrono::microseconds lineDelay = std::min<std::chrono::microseconds>(
+        TRANSITION_LINE_DELAY,
+        std::chrono::microseconds{TRANSITION_MAX} / static_cast<long long>(std::max<std::size_t>(1, rows.size())));
+    clearScreen(io.out);
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+        io.out << "\x1b[" << r + 1 << ";1H" << rows[r];
+        if (transition) {
+            io.out << std::flush;
+            sleepFor(lineDelay);
+        }
+    }
+    // 提示列補滿了空白，游標移回提示文字後面
+    io.out << "\x1b[" << rows.size() << ';' << std::min(promptWidth, screenWidth() - 1) + 1 << 'H';
+}
+
 }  // namespace
 
 void setPressDelay(std::chrono::milliseconds delay) { currentPressDelay = delay; }
+
+std::optional<std::string> showPage(Io& io, const Block& content, const std::string& prompt) {
+    if (!fullScreenOn) {
+        clearScreen(io.out);
+        for (const auto& line : content) {
+            io.out << line << '\n';
+        }
+        return readLine(io, prompt);
+    }
+    // 內容太多時只顯示放得下的部分（這種頁面只有幾行），提示固定在最後一列
+    Block rows(content.begin(), content.begin() + static_cast<std::ptrdiff_t>(
+                                                      std::min(content.size(), screenHeight() - std::min<std::size_t>(screenHeight(), 1))));
+    rows.resize(screenHeight() - std::min<std::size_t>(screenHeight(), 1), "");
+    rows.push_back(prompt);
+    fillRows(rows);
+    drawFullScreen(io, rows, displayWidth(prompt), false);
+    return readLine(io, "");
+}
 
 std::chrono::milliseconds pressDelay() { return currentPressDelay; }
 
@@ -368,7 +642,6 @@ void sleepFor(std::chrono::microseconds duration) {
 
 namespace {
 
-constexpr std::size_t BREADCRUMB_WIDTH = 92;  // 跟前台、後台畫面同寬
 constexpr std::size_t COUNTDOWN_GAP = 2;      // 路徑和外送倒數之間至少空幾格
 
 std::vector<PageTitle> pathStack;
@@ -405,12 +678,14 @@ public:
         }
         std::string line;
         if (countdown.empty()) {
-            line = paint(breadcrumbText(pathStack, BREADCRUMB_WIDTH), color::GRAY);
+            line = paint(breadcrumbText(pathStack, screenWidth()), color::GRAY);
         } else {
+            // 跟畫面同寬：倒數貼齊右邊界
+            const std::size_t width = screenWidth();
             const std::size_t right = displayWidth(countdown);
             const std::string path =
-                showsBar_ ? paint(breadcrumbText(pathStack, BREADCRUMB_WIDTH - right - COUNTDOWN_GAP), color::GRAY) : "";
-            line = padRight(path, BREADCRUMB_WIDTH - right) + countdown;
+                showsBar_ ? paint(breadcrumbText(pathStack, width - right - COUNTDOWN_GAP), color::GRAY) : "";
+            line = padRight(path, width - right) + countdown;
         }
         screen.insert(screen.begin(), {"", line});
         return screen;
@@ -525,19 +800,33 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageT
     const PageScope page(title);
     std::string error;
     bool newScreen = true;  // 剛進來算換到新畫面；之後只有動作換過畫面（清過畫面）才算
+    std::size_t pageIndex = 0;  // 全螢幕時內容超過一頁，目前在第幾頁（從 0 開始）
     while (true) {
         Hotkeys keys;
         // 每次重畫算一次外送倒數；同一次的按下回饋重畫沿用同一個結果，「已送達」不會閃掉
         const std::string countdown = countdownText(refreshDelivery());
-        drawScreen(io, page.withBar(render(keys), countdown), newScreen && animationsOn);
+        const std::string prompt = onText ? t("輸入關鍵字或號碼後按 Enter > ", "Enter a keyword or number > ")
+                                          : t("輸入號碼後按 Enter > ", "Enter a number > ");
+        // 全螢幕：導覽列、內容、訊息、說明、提示排成剛好一整個視窗；關閉時照舊（輸出跟以前逐位元組相同）
+        const auto draw = [&](Hotkeys& drawKeys, bool transition) {
+            if (fullScreenOn) {
+                // render 先登記畫面上的號碼，fullScreenRows 再把分頁號碼接在後面
+                const Block content = render(drawKeys);
+                drawFullScreen(io, fullScreenRows(drawKeys, page.withBar({}, countdown), content, pageIndex, error, prompt),
+                               displayWidth(prompt), transition);
+            } else {
+                drawScreen(io, page.withBar(render(drawKeys), countdown), transition);
+            }
+        };
+        draw(keys, newScreen && animationsOn);
         newScreen = false;
-        if (!error.empty()) {
+        if (!error.empty() && !fullScreenOn) {
             io.out << paint(error, color::RED) << '\n';
-            error.clear();
         }
+        const std::string shownError = error;
+        error.clear();
 
-        const auto line = readLine(io, onText ? t("輸入關鍵字或號碼後按 Enter > ", "Enter a keyword or number > ")
-                                              : t("輸入號碼後按 Enter > ", "Enter a number > "));
+        const auto line = readLine(io, fullScreenOn ? "" : prompt);
         if (!line) {
             return;
         }
@@ -575,7 +864,9 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageT
         if (animationsOn) {
             Hotkeys pressedKeys;
             pressedKeys.setPressed(*choice);
-            drawScreen(io, page.withBar(render(pressedKeys), countdown));
+            error = shownError;  // 按下回饋重畫時畫面要跟剛才一樣
+            draw(pressedKeys, false);
+            error.clear();
             io.out << std::flush;
             if (currentPressDelay.count() > 0) {
                 sleepFor(currentPressDelay);

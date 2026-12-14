@@ -39,7 +39,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 
 | 檔案 | 函式 | 用途 |
 | --- | --- | --- |
-| `app.h` | `runApp(io)` | 程式入口：先播開場動畫，再進入口畫面，`main` 呼叫這個就好 |
+| `app.h` | `runApp(io)` | 程式入口：先顯示「按 Enter 開始」並偵測視窗大小，再用偵測到的大小播開場動畫，最後進入口畫面，`main` 呼叫這個就好 |
 | `app.h` | `playSplash(out)` | 開場動畫（`runApp` 會自己呼叫，其他模組不用呼叫）；動畫關閉時什麼都不輸出 |
 | `app.h` | `setHomeData(data)`、`setDashboard(data)` | 換掉首頁／後台的示範資料 |
 | `app.h` | `setHomeAdvertisement(title, detail)` | 只更新首頁廣告版位；標題為店名，兩欄皆空表示沒有廣告 |
@@ -72,6 +72,12 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `widgets.h` | `renderTable(headers, rows)` | 中文也能對齊的表格 |
 | `widgets.h` | `readLine(io, prompt)`、`waitEnter(io)` | 顯示提示再讀一行（內部用 `common::readLine`）；按 Enter 繼續 |
 | `widgets.h` | `displayWidth`、`padRight`、`center`、`fit` | 中文／emoji 寬度計算與對齊 |
+| `widgets.h` | `fitColored(text, width)` | 跟 `fit` 一樣截斷加「…」，但文字裡可以有顏色碼 |
+| `widgets.h` | `screenWidth()`、`screenHeight()` | 畫面寬度、高度（見下方「全螢幕」）；想讓自己的框線拉滿就用 `screenWidth()` 當寬度 |
+| `widgets.h` | `setFullScreenEnabled(on)`、`fullScreenEnabled()` | 全螢幕總開關，預設開；`tests/ui_test.cpp` 一啟動就關掉 |
+| `widgets.h` | `screenSize()`、`setScreenSize(size)`、`detectScreenSize(io, prompt)` | 目前的視窗大小、偵測視窗大小（`runApp` 和首頁的「重新偵測畫面大小」會呼叫，一般不用呼叫） |
+| `widgets.h` | `parseCursorReport(line)`、`stripCursorReports(line)`、`chooseScreenSize(reported)` | 解析終端機回報、去掉回報、依規則決定大小（偵測用，拆出來方便測試） |
+| `widgets.h` | `showPage(io, content, prompt)` | 不是選單的一頁（例如「功能還沒開放」）：印出內容再讀一行，全螢幕時填滿視窗、提示在最後一列 |
 
 ## 麵包屑導覽列
 
@@ -111,7 +117,7 @@ ui::setDeliveryProvider([]() -> std::optional<ui::DeliveryStatus> {
 - 前台的 `runScreen` 每次重畫（換頁、按 Enter）呼叫一次 provider，用 `arrival - 現在` 算剩餘分鐘（無條件進位）。規定只能 `std::getline`，所以不會每秒自己更新。
 - 時間到了顯示「🛵 已送達」**一次**：送達後第一次畫出的那一頁顯示（同一頁的按下回饋重畫也顯示），換頁或按 Enter 後消失；同一筆訂單編號不會再顯示，新的訂單編號送達時會再顯示一次。
 - 只在前台（`runFrontend` 期間）顯示，後台、入口畫面不顯示。
-- 路徑太長時先從左邊截斷路徑，倒數一定完整；整行不超過 92 格。
+- 路徑太長時先從左邊截斷路徑，倒數一定完整；倒數貼齊畫面右邊界，整行不超過畫面寬度（全螢幕時是視窗寬度，關閉時 92 格）。
 - 沒有導覽列的 `runScreen` 畫面，有進行中的外送時最上面也會多一個空行和只有倒數的一行；沒有外送時畫面不變。自己寫迴圈、沒用 `runScreen` 的畫面看不到倒數。
 - 首頁底列的「🛵 外送中・約 N 分鐘送達」（用字跟導覽列一樣）：有註冊 provider 時跟導覽列用同一份資料（`ui::currentDelivery()`）；沒註冊時沿用 `HomeData::deliveryMinutes` 示範資料。
 - 測試用 `ui::setClock(假時間)` 換掉現在時間，不靠真實時間。
@@ -125,7 +131,37 @@ ui::setDeliveryProvider([]() -> std::optional<ui::DeliveryStatus> {
 
 ## 開場動畫
 
-程式一開始（`runApp`）會先顯示置中的方塊大字「台大訂餐系統」和副標「NTU Food Order」，顏色從淡灰漸層到深色，共約 3 秒；結束時清掉整個畫面，再進入口畫面。動畫關閉（`setAnimationsEnabled(false)`）時直接進入口。組員不用做任何事。
+程式一開始（`runApp`）先只顯示「按 Enter 開始」（同時偵測視窗大小，見「全螢幕」）；按下後依偵測到的視窗大小，在正中間顯示方塊大字「台大訂餐系統」和副標「NTU Food Order」，顏色從淡灰漸層到深色，共約 3 秒，結束後清掉整個畫面，再進入口畫面。動畫關閉（`setAnimationsEnabled(false)`）時按 Enter 後直接進入口畫面。組員不用做任何事。
+
+## 全螢幕
+
+每一頁自動填滿整個終端機視窗，使用者不用輸入任何數字。
+
+- **偵測**：程式一開始顯示「按 Enter 開始」，同時送出 `\x1b[999;999H\x1b[6n\x1b[?6n`（游標移到右下角、要求終端機回報游標位置），使用者按 Enter 時終端機回報的 `\x1b[列;欄R`（或 `\x1b[?列;欄;1R`）會一起被 `std::getline` 讀到，解析出視窗大小。等 Enter 的期間文字設成隱藏，回顯的回報看不到。只用 ANSI 和 `std::getline`，沒有呼叫作業系統。
+- **大小規則**：偵測不到（終端機不支援、解析失敗）或比 100×40 小 → 用 100×40；比 250×80 大 → 縮到 250×80（只縮超過的那一邊）。比 100×40 小時會提示「視窗太小，請放大到至少 100×40，再到首頁選「重新偵測畫面大小」」。
+- **重新偵測**：前台首頁、後台首頁最下面右邊有「📐 重新偵測畫面大小」（號碼是最後一個，原本的號碼都不變），視窗大小改過後按它、再按 Enter 就重新量。
+- **輸入重導向照常**：例如 `printf '1\n0\n' | ./food_order`，第一行「1」不是回報，會用 100×40，「1」照樣交給入口畫面，不會被吃掉。
+- **回顯不殘留**：終端機把回報顯示在畫面上時（例如 `^[[40;120R`），偵測完馬上清畫面（含捲動紀錄）清掉；回報太晚到、混進下一行輸入時，`ui::readLine` 會先把它去掉，不會變成「輸入錯誤」。
+
+用 `runScreen` 的畫面（包含組員的）**自動**變成這樣，每一頁剛好 H 列，每列畫 W−1 欄（W 是視窗寬度）：
+
+| 列 | 內容 |
+| --- | --- |
+| 1 ～ H−3 | 導覽列＋畫面內容；不夠就補空白列 |
+| H−2 | 訊息列：分頁資訊和「上一頁／下一頁」、錯誤訊息（例如「畫面上沒有這個號碼」） |
+| H−1 | 「0 返回／離開　L English…」 |
+| H | 輸入提示，游標停在提示後面 |
+
+- **每一列剛好 W−1 格**：太長就截斷加「…」（顏色保留），太短就補白底空白；視窗最後一欄不寫字，只用 `\x1b[K` 塗成白底，整個畫面都是白底。
+- **為什麼少 1 欄**：一列剛好寫滿到最後一欄時，終端機會進入「下一個字自動換行」的狀態；在 Windows Terminal 實測，首頁的購物車那一行、AD 框和排行榜框會跑到別列（推測是 Windows 的主控台轉換層 ConPTY 把這種列當成換行的列處理）。最後一欄不寫字，就不會進入待換行狀態。`ui::screenWidth()` 回傳的就是 W−1。
+- **分頁**：內容超過 H−3 列時，在你的按鈕後面多兩個號碼「上一頁」「下一頁」。看不到的那一頁的號碼照樣按得到。
+- **ui 自己的畫面**（入口、前台首頁、後台首頁、「功能還沒開放」）框線、標題列、分隔線都拉滿到 W。
+
+### 組員畫面要注意的
+
+- **框線不會自動拉滿**：自己寫死寬度的框（例如 `box(..., 72, ...)`）維持原寬，右邊補白底空白，不會留黑邊。想拉滿就改用 `ui::screenWidth()` 當寬度（關閉全螢幕時它是 92，跟以前一樣）。
+- **自己印提示、自己讀輸入的地方**（登入「學號 >」、新增餐點、評論、付款等表單）會接在最下面的提示列後面往下印，畫面會往上捲；功能正常，回到下一個 `runScreen` 畫面就恢復成滿版。要完全滿版得改用 `runScreen`。
+- **測試不受影響**：`tests/ui_test.cpp` 一啟動就 `setFullScreenEnabled(false)`，關閉時所有輸出跟加全螢幕之前逐位元組相同。
 
 ## 頁面轉場
 

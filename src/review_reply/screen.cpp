@@ -13,8 +13,9 @@ namespace review_reply {
 
 namespace {
 
-constexpr std::size_t BOX_WIDTH = 60;
-constexpr std::size_t INNER_WIDTH = BOX_WIDTH - 4;  // 框線和左右各 1 格空白
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
+std::size_t innerWidth() { return boxWidth() - 4; }  // 框線和左右各 1 格空白
 constexpr std::size_t INDENT = 3;                   // 評論文字往右縮排幾格
 
 void printBlock(ui::Io& io, const ui::Block& block) {
@@ -24,7 +25,7 @@ void printBlock(ui::Io& io, const ui::Block& block) {
 }
 
 void addIndented(ui::Block& content, const std::string& text, const char* color = nullptr) {
-    for (const auto& line : complaint::wrapText(text, INNER_WIDTH - INDENT)) {
+    for (const auto& line : complaint::wrapText(text, innerWidth() - INDENT)) {
         content.push_back(std::string(INDENT, ' ') + (color ? ui::paint(line, color) : line));
     }
 }
@@ -76,7 +77,7 @@ Notice doReply(ui::Io& io, review::ReviewStore& store, int reviewId) {
                                 ui::color::GRAY));
     const std::string title = r->reply.empty() ? ui::t("回覆評論", "Reply") : ui::t("修改回覆", "Edit reply");
     ui::clearScreen(io.out);
-    printBlock(io, ui::box(content, BOX_WIDTH, ui::color::LINE, "⭐ " + title));
+    printBlock(io, ui::box(content, boxWidth(), ui::color::LINE, "⭐ " + title));
     while (true) {
         const auto text = ui::readLine(io, ui::t("回覆 > ", "Reply > "));
         if (!text || *text == "0") {
@@ -131,7 +132,7 @@ ui::Block renderList(ui::Hotkeys& keys, review::ReviewStore& store, int storeId,
     content.push_back("");
     content.push_back(ui::paint(ui::t("輸入評論號碼回覆（已回覆的可以修改）", "Pick a review to reply or edit"),
                                 ui::color::GRAY));
-    return ui::box(content, BOX_WIDTH, ui::color::LINE, "⭐ " + ui::t("回覆評論", "Reply reviews"));
+    return ui::box(content, boxWidth(), ui::color::LINE, "⭐ " + ui::t("回覆評論", "Reply reviews"));
 }
 
 }  // namespace

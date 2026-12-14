@@ -200,7 +200,7 @@ TEST_F(PickupFileTest, ScreenLinesFitInBox) {
         while (std::getline(lines, line)) {
             const auto start = line.find("│");
             if (start != std::string::npos) {
-                EXPECT_EQ(ui::displayWidth(line.substr(start)), 60u) << line;
+                EXPECT_EQ(ui::displayWidth(line.substr(start)), ui::screenWidth()) << line;
             }
         }
     }

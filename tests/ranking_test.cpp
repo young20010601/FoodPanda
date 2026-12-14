@@ -163,7 +163,7 @@ TEST_F(RankingTest, RenderFitsBox) {
     for (const auto lang : {ui::Lang::Zh, ui::Lang::En}) {
         ui::setLang(lang);
         for (const auto& line : ranking::renderRanking(store, &me)) {
-            EXPECT_EQ(ui::displayWidth(line), 64u) << line;
+            EXPECT_EQ(ui::displayWidth(line), ui::screenWidth()) << line;
         }
     }
 }

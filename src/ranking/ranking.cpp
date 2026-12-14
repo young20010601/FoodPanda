@@ -15,9 +15,15 @@ namespace ranking {
 namespace {
 
 constexpr char SEPARATOR = '|';
-constexpr std::size_t BOX_WIDTH = 64;
-constexpr std::size_t BAR_WIDTH = 20;    // 單數最多的系長條有幾格
 constexpr std::size_t DEPT_WIDTH = 10;   // 最長的「工科海洋系」寬 10
+// 一行除了長條以外的寬度：獎牌 2、名次 2、系名 10、單數 10、「 ← 你」5、空白和框線，留一點空間
+constexpr std::size_t BAR_OVERHEAD = 44;
+
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
+
+// 單數最多的系長條有幾格：畫面變寬時長條跟著變長，單數欄靠右（框 64 格時是 20）
+std::size_t barWidth() { return boxWidth() - BAR_OVERHEAD; }
 constexpr int HOME_COUNT = 3;            // 首頁小卡片顯示前三名
 
 // 系所在 account::departments() 裡的位置，同單數時用來決定先後，讓排行每次都一樣
@@ -46,7 +52,7 @@ std::string row(const Entry& e, int maxOrders, bool mine) {
     const std::string medal = e.rank >= 1 && e.rank <= 3 ? medals[static_cast<std::size_t>(e.rank - 1)] : "  ";
     // 長條長度跟單數成正比，有單的系至少 1 格
     const std::size_t bar =
-        maxOrders > 0 ? std::max<std::size_t>(1, static_cast<std::size_t>(e.orders) * BAR_WIDTH /
+        maxOrders > 0 ? std::max<std::size_t>(1, static_cast<std::size_t>(e.orders) * barWidth() /
                                                      static_cast<std::size_t>(maxOrders))
                       : 0;
     std::string dept = ui::padRight(e.department, DEPT_WIDTH);
@@ -54,7 +60,7 @@ std::string row(const Entry& e, int maxOrders, bool mine) {
         dept = ui::paint(dept, ui::color::KEY);
     }
     std::string line = medal + " " + padLeft(std::to_string(e.rank), 2) + "  " + dept + " " +
-                       ui::paint(ui::padRight(repeat("━", bar), BAR_WIDTH), mine ? ui::color::KEY : ui::color::YELLOW) +
+                       ui::paint(ui::padRight(repeat("━", bar), barWidth()), mine ? ui::color::KEY : ui::color::YELLOW) +
                        " " + padLeft(ordersText(e.orders), 10);
     if (mine) {
         line += ui::paint(ui::t(" ← 你", " ← you"), ui::color::KEY);
@@ -234,7 +240,7 @@ ui::Block renderRanking(const RankingStore& data, const common::User* me) {
                           ui::t("・第 ", " · #") + std::to_string(myEntry->rank) + ui::t(" 名・", " · ") +
                           ordersText(myEntry->orders));
     }
-    return ui::box(content, BOX_WIDTH, ui::color::YELLOW, "🏆 " + ui::t("系所排行榜", "Dept. ranking"));
+    return ui::box(content, boxWidth(), ui::color::YELLOW, "🏆 " + ui::t("系所排行榜", "Dept. ranking"));
 }
 
 void registerRankingFeature(const std::filesystem::path& path) {

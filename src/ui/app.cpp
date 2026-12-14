@@ -1,5 +1,6 @@
 #include "ui/app.h"
 
+#include <chrono>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -10,7 +11,6 @@ namespace ui {
 
 namespace {
 
-constexpr std::size_t SCREEN_WIDTH = 92;
 
 // 示範資料：讓介面在其他模組完成前也能展示，模組接上後用 setHomeData / setDashboard 換掉
 HomeData demoHome() {
@@ -126,13 +126,13 @@ std::string rating(int rating10) {
 std::string titleBar(const std::string& left, const std::string& right, const char* style) {
     const std::string text = " " + left;
     const std::size_t used = displayWidth(text) + displayWidth(right) + 1;
-    const std::size_t gap = used < SCREEN_WIDTH ? SCREEN_WIDTH - used : 1;
+    const std::size_t gap = used < screenWidth() ? screenWidth() - used : 1;
     return paint(text + std::string(gap, ' ') + right + " ", style);
 }
 
 // 左邊放標題、右邊放「看全部 →」這類連結
 std::string sectionTitle(const std::string& left, const std::string& right) {
-    return padRight(paint(left, color::BOLD), SCREEN_WIDTH - displayWidth(right)) + right;
+    return padRight(paint(left, color::BOLD), screenWidth() - displayWidth(right)) + right;
 }
 
 // 一排圖示按鈕：上面「號碼 圖示」，下面小字說明
@@ -143,7 +143,7 @@ struct IconButton {
     Action action;
 };
 Block iconRow(Hotkeys& keys, const std::vector<IconButton>& buttons) {
-    const std::size_t cell = SCREEN_WIDTH / buttons.size();
+    const std::size_t cell = screenWidth() / buttons.size();
     std::string top;
     std::string bottom;
     for (const auto& b : buttons) {
@@ -152,6 +152,17 @@ Block iconRow(Hotkeys& keys, const std::vector<IconButton>& buttons) {
     }
     return {top, bottom};
 }
+
+// 一排 count 張卡片、中間隔 gap 格，平分整個畫面寬度時第 index 張的寬度（92 格時跟以前一樣：3 張 30、4 張 22、2 張 45）；
+// 全螢幕時除不盡的幾格給最後一張，右邊不留白
+std::size_t cardWidth(std::size_t count, std::size_t gap, std::size_t index) {
+    const std::size_t width = (screenWidth() - (count - 1) * gap) / count;
+    const std::size_t rest = screenWidth() - (count - 1) * gap - width * count;
+    return width + (fullScreenEnabled() && index + 1 == count ? rest : 0);
+}
+
+// 廣告、待接訂單這種左邊的大框：右邊留給 33 格的排行榜／訊息卡（92 格時是 58）
+std::size_t leftPanelWidth() { return screenWidth() - 34; }
 
 Block append(Block a, const Block& b) {
     a.insert(a.end(), b.begin(), b.end());
@@ -168,8 +179,8 @@ Block topBar(Hotkeys& keys) {
     const std::string place = keys.add(opener(Feature::Distance, d.location)) + " 📍 " + d.location + " ▾";
     const Block left = {"", bell + "   " + place, ""};
     const Block search = card(keys, opener(Feature::Search),
-                              {"🔍 " + paint(t("搜尋店家、餐點…", "Search stores or dishes..."), color::GRAY)}, 36,
-                              color::LINE);
+                              {"🔍 " + paint(t("搜尋店家、餐點…", "Search stores or dishes..."), color::GRAY)},
+                              36 + screenWidth() - LEGACY_WIDTH, color::LINE);  // 畫面變寬時搜尋框跟著變寬
     // 號碼要照畫面順序登記，所以每個 keys.add 分開寫（同一個運算式裡的呼叫順序不保證）
     std::string icons = keys.add(opener(Feature::Filter)) + " 🎯   ";
     icons += keys.add(opener(Feature::Favorites)) + " 💖   ";
@@ -184,7 +195,7 @@ Block topBar(Hotkeys& keys) {
     }
     Block result = beside({leftPadded, search}, 1);
     for (std::size_t i = 0; i < result.size(); ++i) {
-        result[i] = padRight(result[i], SCREEN_WIDTH - rightWidth) + right[i];
+        result[i] = padRight(result[i], screenWidth() - rightWidth) + right[i];
     }
     return result;
 }
@@ -223,7 +234,7 @@ Block recommended(Hotkeys& keys) {
                                  keys.add(opener(Feature::Recommend)) + t(" 看全部 →", " See all →"))};
     std::vector<Block> cards;
     for (std::size_t i = 0; i < home().recommended.size() && i < 3; ++i) {
-        cards.push_back(storeCard(keys, home().recommended[i], 30));
+        cards.push_back(storeCard(keys, home().recommended[i], cardWidth(3, 1, i)));
     }
     return append(result, beside(cards, 1));
 }
@@ -249,7 +260,8 @@ Block history(Hotkeys& keys) {
     for (std::size_t i = 0; i < home().history.size() && i < 4; ++i) {
         const PastOrder& o = home().history[i];
         cards.push_back(card(keys, opener(Feature::Menu, o.store),
-                             {fit(o.store, 14), paint(fit(o.item, 11) + " " + money(o.price), color::GRAY)}, 22,
+                             {fit(o.store, 14), paint(fit(o.item, 11) + " " + money(o.price), color::GRAY)},
+                             cardWidth(4, 1, i),
                              color::LINE));
     }
     return append(result, beside(cards, 1));
@@ -259,13 +271,14 @@ Block adAndRanking(Hotkeys& keys) {
     const HomeData& d = home();
     Block ad;
     if (d.adTitle.empty()) {
-        ad = box({"", paint(t("廣告版位招租中", "Ad space available"), color::GRAY), ""}, 58, color::GREEN, "AD");
+        ad = box({"", paint(t("廣告版位招租中", "Ad space available"), color::GRAY), ""}, leftPanelWidth(), color::GREEN,
+                 "AD");
     } else {
         // 廣告的 title 是「AD」、號碼在第一行，所以號碼另外放，按下時一樣整張變色
         const bool pressed = keys.isPressed(keys.nextNumber());
         ad = box({keys.add(opener(Feature::Menu, d.adTitle)) + " " + paint(d.adTitle, color::BOLD),
                   paint(d.adDetail, color::GREEN), paint(t("立即搶優惠 →", "Grab the deal →"), color::GRAY)},
-                 58, pressed ? color::KEY : color::GREEN, "AD");
+                 leftPanelWidth(), pressed ? color::KEY : color::GREEN, "AD");
         if (pressed) {
             for (auto& line : ad) {
                 line = pressedStyle(line);
@@ -305,23 +318,24 @@ Block bottomBar(Hotkeys& keys) {
                        t(" 件 ", " items ") + paint(money(d.cartTotal), color::BOLD) + "   ";
     cart += keys.add(opener(Feature::PlaceOrder)) + " " + paint(t(" 去結帳 → ", " Checkout → "), color::DARK_BAR);
     const bool cartPressed = keys.isPressed(cartNumber) || keys.isPressed(cartNumber + 1);
-    const std::size_t inner = SCREEN_WIDTH - 4;
+    const std::size_t inner = screenWidth() - 4;
     const std::string left = padRight(delivery, inner - displayWidth(cart));
     return box({(deliveryPressed ? pressedStyle(left) : left) + (cartPressed ? pressedStyle(cart) : cart)},
-               SCREEN_WIDTH, deliveryPressed || cartPressed ? color::KEY : color::LINE);
+               screenWidth(), deliveryPressed || cartPressed ? color::KEY : color::LINE);
 }
 
 // ── 後台各區塊 ──
 
 Block statCard(Hotkeys& keys, Feature feature, const std::string& title, const std::string& value,
-               const std::string& sub) {
-    return card(keys, opener(feature), {paint(value, color::BOLD), paint(sub, color::GRAY)}, 22, color::LINE, title);
+               const std::string& sub, std::size_t index) {
+    return card(keys, opener(feature), {paint(value, color::BOLD), paint(sub, color::GRAY)}, cardWidth(4, 1, index),
+                color::LINE, title);
 }
 
 Block pendingOrders(Hotkeys& keys) {
     // 有註冊 provider 時用真的待接訂單，沒有時用示範資料；最多畫 3 筆，標題顯示總筆數
     const std::vector<PendingOrder> pending = pendingOrdersProvider() ? pendingOrdersProvider()() : dashboard().pending;
-    constexpr std::size_t WIDTH = 58;
+    const std::size_t WIDTH = leftPanelWidth();
     constexpr std::size_t MAX_SHOWN = 3;
     Block rows;
     bool anyPressed = false;
@@ -395,17 +409,31 @@ void setLowStockProvider(std::function<std::vector<std::string>()> provider) {
     lowStockProvider() = std::move(provider);
 }
 
+// 首頁最下面「重新偵測畫面大小」（只有全螢幕時才有；號碼排在最後，原本的號碼都不變），貼齊右邊
+Block redetectRow(Hotkeys& keys) {
+    if (!fullScreenEnabled()) {
+        return {};
+    }
+    const std::string button = keys.add([](Io& io) {
+                                   clearScreen(io.out);
+                                   detectScreenSize(io, t("按 Enter 重新偵測畫面大小 > ", "Press Enter to detect the screen size > "));
+                               }) +
+                               " 📐 " + paint(t("重新偵測畫面大小", "Detect screen size"), color::GRAY);
+    return {padRight("", screenWidth() - displayWidth(button)) + button};
+}
+
 Block renderFrontend(Hotkeys& keys) {
     Block screen = {titleBar("🍱 " + t("台大點餐", "NTU Eats"), t("前台", "Customer"), color::DARK_BAR)};
     screen = append(screen, topBar(keys));
     screen = append(screen, categories(keys));
-    screen.push_back(rule(SCREEN_WIDTH));
+    screen.push_back(rule(screenWidth()));
     screen = append(screen, recommended(keys));
     screen = append(screen, quickActions(keys));
-    screen.push_back(rule(SCREEN_WIDTH));
+    screen.push_back(rule(screenWidth()));
     screen = append(screen, history(keys));
     screen = append(screen, adAndRanking(keys));
-    return append(screen, bottomBar(keys));
+    screen = append(screen, bottomBar(keys));
+    return append(screen, redetectRow(keys));
 }
 
 Block renderBackend(Hotkeys& keys) {
@@ -419,14 +447,14 @@ Block renderBackend(Hotkeys& keys) {
     Block screen = {titleBar("🏪 " + t("台大點餐｜店家後台", "NTU Eats | Store admin"), storeName, color::NAVY_BAR), ""};
     screen = append(screen, beside({
                                 statCard(keys, Feature::FinanceReport, "💵 " + t("今日營收", "Revenue"),
-                                         money(revenue), t("財務報表 →", "Finance →")),
+                                         money(revenue), t("財務報表 →", "Finance →"), 0),
                                 statCard(keys, Feature::StoreOrders, "📦 " + t("今日訂單", "Orders"),
-                                         std::to_string(todayOrders) + t(" 單", ""), t("訂單紀錄 →", "Records →")),
+                                         std::to_string(todayOrders) + t(" 單", ""), t("訂單紀錄 →", "Records →"), 1),
                                 statCard(keys, Feature::ReplyReviews, "⭐ " + t("店家評分", "Rating"),
                                          rating10 > 0 ? rating(rating10) : t("尚無評論", "No reviews"),
-                                         std::to_string(pendingReviews) + t(" 則評論待回覆", " to reply")),
+                                         std::to_string(pendingReviews) + t(" 則評論待回覆", " to reply"), 2),
                                 statCard(keys, Feature::UserLog, "📈 " + t("使用者紀錄", "User logs"),
-                                         t("顧客行為", "Customers"), t("查看分析 →", "Analysis →")),
+                                         t("顧客行為", "Customers"), t("查看分析 →", "Analysis →"), 3),
                             }));
     screen = append(screen, beside({pendingOrders(keys), inbox(keys)}));
     std::string stock;
@@ -439,14 +467,15 @@ Block renderBackend(Hotkeys& keys) {
             keys.add(opener(Feature::MenuEdit)) + " " + paint("🥡 " + t("庫存不足：", "Low stock: ") + stock, color::RED);
         screen.push_back(pressed ? pressedStyle(line) : line);
     }
-    screen.push_back(rule(SCREEN_WIDTH));
-    return append(screen, iconRow(keys, {
+    screen.push_back(rule(screenWidth()));
+    screen = append(screen, iconRow(keys, {
                                             {"⏰", "備餐時間", "Prep time", opener(Feature::PrepTime)},
                                             {"📝", "訂單備註", "Notes", opener(Feature::OrderNotes)},
                                             {"📋", "菜單庫存", "Menu", opener(Feature::MenuEdit)},
                                             {"📣", "廣告投放", "Ads", opener(Feature::Ads)},
                                             {"🚫", "奧客紀錄", "Blacklist", opener(Feature::Blacklist)},
                                         }));
+    return append(screen, redetectRow(keys));
 }
 
 void runFrontend(Io& io) {
@@ -462,7 +491,31 @@ void runBackend(Io& io) {
     runWithBackendAccess(io, [](Io& backendIo) { runScreen(backendIo, renderBackend, {"後台首頁", "Dashboard"}); });
 }
 
+// 開場顯示「按 Enter 開始」之後，等多久才送出視窗大小查詢
+constexpr std::chrono::milliseconds START_DETECT_DELAY{500};
+
 void runApp(Io& io) {
+    if (fullScreenEnabled()) {
+        // 先只顯示「按 Enter 開始」（還不知道視窗多大，用 100×40 估計置中），按 Enter 時同時偵測；
+        // 開場動畫等量到大小再播，才能依視窗置中。偵測時輸入結束就直接離開
+        const std::string prompt = t("按 Enter 開始", "Press Enter to start");
+        const std::size_t width = DEFAULT_SCREEN.cols - 1;
+        const std::size_t left = (width - std::min(width, displayWidth(prompt))) / 2;
+        const auto showPrompt = [&] {
+            clearScreen(io.out);
+            io.out << "\x1b[" << DEFAULT_SCREEN.rows / 2 << ";1H" << std::string(left, ' ') << paint(prompt, color::GRAY)
+                   << std::flush;
+        };
+        showPrompt();
+        // 等一下再送查詢：實測 Windows Terminal 剛開時視窗還沒放大到最大，馬上問會量到 100×40（等 200 毫秒就正確，留一些餘裕）；
+        // 放大後再畫一次，不然放大多出來的列不是白底
+        sleepFor(START_DETECT_DELAY);
+        showPrompt();
+        if (!detectScreenSize(io, "")) {
+            restoreTerminal(io.out);
+            return;
+        }
+    }
     playSplash(io.out);
     runScreen(io, [](Hotkeys& keys) {
         Block screen = {titleBar("🍱 " + t("台大點餐", "NTU Eats"), t("台大專屬的訂餐平台", "Food ordering for NTU"),
@@ -471,11 +524,11 @@ void runApp(Io& io) {
         const Block customer = card(keys, runFrontend,
                                     {"", "🙋 " + paint(t("我是顧客", "I'm a customer"), color::BOLD),
                                      paint(t("    找美食、點餐、追蹤外送", "    Explore, order, track"), color::GRAY), ""},
-                                    45, color::LINE);
+                                    cardWidth(2, 2, 0), color::LINE);
         const Block store = card(keys, runBackend,
                                  {"", "🏪 " + paint(t("我是店家", "I'm a store"), color::BOLD),
                                   paint(t("    接單、管理菜單、看報表", "    Orders, menu, reports"), color::GRAY), ""},
-                                 45, color::LINE);
+                                 cardWidth(2, 2, 1), color::LINE);
         return append(screen, beside({customer, store}, 2));
     });
     restoreTerminal(io.out);

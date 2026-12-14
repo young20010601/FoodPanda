@@ -187,31 +187,40 @@ TEST(SearchScreenTest, TenPerPageWithPagingButtonsOnlyWhenNeeded) {
     EXPECT_EQ(text.find("頁"), std::string::npos);
 }
 
-TEST(SearchScreenTest, EveryLineFitsIn92ColumnsInBothLanguages) {
+TEST(SearchScreenTest, EveryLineFitsScreenWidthInBothLanguages) {
     const std::string longName(30, 'W');  // 很寬的店名和餐點名稱
     std::vector<common::Store> stores = {
         {1, longName + "超級長的店名" + longName, "便當", "很長很長的商圈名稱很長很長的商圈名稱",
          {{101, "雞" + longName + "超級長的餐點名稱" + longName, 100000, 0}}},
         {2, "雞腿店", "便當", "公館", {}},
     };
-    for (const auto lang : {ui::Lang::Zh, ui::Lang::En}) {
-        ui::setLang(lang);
-        search::SearchState state;
-        // 很長的關鍵字也要檢查（搜尋框會截斷）
-        for (const std::string& key : std::vector<std::string>{"雞", "便當", "商圈", "W", "", "披薩", "雞" + longName + longName + longName}) {
-            search::applyKeyword(state, stores, key);
+    // 全螢幕關閉（寬 92）和幾種視窗寬度都檢查：每行不超過畫面寬度，搜尋框剛好拉滿
+    for (const std::size_t cols : {std::size_t{0}, std::size_t{100}, std::size_t{160}, std::size_t{250}}) {
+        ui::setFullScreenEnabled(cols > 0);
+        ui::setScreenSize({cols > 0 ? cols : 100, 40});
+        for (const auto lang : {ui::Lang::Zh, ui::Lang::En}) {
+            ui::setLang(lang);
+            search::SearchState state;
+            // 很長的關鍵字也要檢查（搜尋框會截斷）
+            for (const std::string& key : std::vector<std::string>{"雞", "便當", "商圈", "W", "", "披薩", "雞" + longName + longName + longName}) {
+                search::applyKeyword(state, stores, key);
+                ui::Hotkeys keys;
+                const ui::Block screen = search::renderSearch(keys, state, NO_OPEN);
+                EXPECT_EQ(ui::displayWidth(screen.front()), ui::screenWidth());
+                for (const auto& line : screen) {
+                    EXPECT_LE(ui::displayWidth(line), ui::screenWidth()) << line;
+                }
+            }
+            search::applyKeyword(state, manyStores(25), "雞");
+            state.page = 1;
             ui::Hotkeys keys;
             for (const auto& line : search::renderSearch(keys, state, NO_OPEN)) {
-                EXPECT_LE(ui::displayWidth(line), 92u) << line;
+                EXPECT_LE(ui::displayWidth(line), ui::screenWidth()) << line;
             }
         }
-        search::applyKeyword(state, manyStores(25), "雞");
-        state.page = 1;
-        ui::Hotkeys keys;
-        for (const auto& line : search::renderSearch(keys, state, NO_OPEN)) {
-            EXPECT_LE(ui::displayWidth(line), 92u) << line;
-        }
     }
+    ui::setFullScreenEnabled(false);
+    ui::setScreenSize(ui::DEFAULT_SCREEN);
     ui::setLang(ui::Lang::Zh);
 }
 

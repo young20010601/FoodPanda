@@ -214,7 +214,7 @@ void runOrderDetails(ui::Io& io, OrderStore& store, int orderId, const std::stri
                               }
                           }) +
                           " " + ui::t("一鍵重新訂購", "Reorder"));
-        return ui::box(content, 76, ui::color::LINE, ui::t("訂單明細", "Order details"));
+        return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("訂單明細", "Order details"));
     });
 }
 
@@ -307,7 +307,7 @@ void runCustomerOrders(ui::Io& io, OrderStore& store, const schedule::Clock& clo
             content.insert(content.end(), card.begin(), card.end());
             content.push_back("");
         }
-        return ui::box(content, 80, ui::color::LINE, ui::t("訂單與記帳", "Orders and spending"));
+        return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("訂單與記帳", "Orders and spending"));
     });
 }
 

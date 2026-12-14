@@ -22,10 +22,27 @@ namespace schedule {
 
 namespace {
 
-constexpr std::size_t BOX_WIDTH = 60;
-constexpr std::size_t STORE_NAME_WIDTH = 14;  // 預約列表裡的店名欄
-constexpr std::size_t ITEM_NAME_WIDTH = 30;
 constexpr std::size_t PRICE_WIDTH = 7;
+constexpr std::size_t CATEGORIES_PER_ROW = 4;
+// 預約列表一行除了店名以外的寬度：號碼 3、時間 16（「12/07（一）16:00」）、空白 2、金額 6、空白 2、
+// 狀態（「⏰ 到時間了」11，留 12）
+constexpr std::size_t LIST_OTHER_WIDTH = 3 + 16 + 2 + 6 + 2 + 12;
+
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
+std::size_t innerWidth() { return boxWidth() - 4; }  // 框線和左右各 1 格空白
+
+// 預約列表裡的店名欄：扣掉其他欄位，剩下的都給店名
+std::size_t storeNameWidth() { return innerWidth() - LIST_OTHER_WIDTH; }
+
+// 售完標示，沒售完的餐點也留這一欄，價格才會對齊同一欄
+std::string soldOutLabel() { return ui::t("  售完", "  Sold out"); }
+
+// 選餐點那一步的餐點名稱欄：扣掉號碼 3 格、價格、售完欄，價格靠右
+std::size_t itemNameWidth() { return innerWidth() - 3 - PRICE_WIDTH - ui::displayWidth(soldOutLabel()); }
+
+// 預約內容（已選的餐點、合計）的名稱欄：價格靠框的右邊；indent 是這幾行前面縮排的格數
+std::size_t lineNameWidth(std::size_t indent) { return innerWidth() - indent - PRICE_WIDTH; }
 
 // 讀數字的結果：輸入了號碼、直接按 Enter、或輸入結束（EOF）
 enum class Reply { Number, Empty, End };
@@ -97,11 +114,12 @@ const common::MenuItem* findItem(const common::Store* store, int itemId) {
 }
 
 // 預約內容：每種餐點一行，最後是金額。
-// 已付款的預約用付款時記下的名稱和單價，再列出優惠、運費和實付；沒付款的舊預約查目前菜單，只列合計
-ui::Block orderLines(const Reservation& r, const common::Store* store) {
+// 已付款的預約用付款時記下的名稱和單價，再列出優惠、運費和實付；沒付款的舊預約查目前菜單，只列合計。
+// indent 是這幾行前面縮排的格數（金額靠框的右邊）
+ui::Block orderLines(const Reservation& r, const common::Store* store, std::size_t indent = 0) {
     ui::Block lines;
-    const auto row = [&lines](const std::string& label, const std::string& amount) {
-        lines.push_back(ui::padRight(label, ITEM_NAME_WIDTH) + padLeft(amount, PRICE_WIDTH));
+    const auto row = [&lines, indent](const std::string& label, const std::string& amount) {
+        lines.push_back(ui::padRight(label, lineNameWidth(indent)) + padLeft(amount, PRICE_WIDTH));
     };
     for (const auto& line : r.lines) {
         if (r.paid > 0) {
@@ -169,7 +187,7 @@ void showStep(ui::Io& io, const std::string& title, const ui::Block& content) {
     ui::Block body = content;
     body.push_back("");
     body.push_back(ui::paint(ui::t("（直接按 Enter 取消預約）", "(Press Enter to cancel)"), ui::color::GRAY));
-    printBlock(io, ui::box(body, BOX_WIDTH, ui::color::LINE, "⏰ " + title));
+    printBlock(io, ui::box(body, boxWidth(), ui::color::LINE, "⏰ " + title));
 }
 
 // 新增預約的每一步；任何一步按 Enter 或輸入結束都會取消，不會存任何東西
@@ -183,8 +201,9 @@ void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog,
     ui::Block content = {ui::t("第 1 步：選種類", "Step 1: pick a category"), ""};
     std::string row;
     for (std::size_t i = 0; i < categories.size(); ++i) {
-        row += ui::padRight(ui::paint(std::to_string(i + 1), ui::color::KEY) + " " + categories[i], 12);
-        if (i % 4 == 3) {
+        row += ui::padRight(ui::paint(std::to_string(i + 1), ui::color::KEY) + " " + categories[i],
+                            innerWidth() / CATEGORIES_PER_ROW);
+        if (i % CATEGORIES_PER_ROW == CATEGORIES_PER_ROW - 1) {
             content.push_back(row);
             row.clear();
         }
@@ -229,14 +248,14 @@ void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog,
         content = {ui::t("第 3 步：選餐點（可以選好幾種）", "Step 3: pick items (as many as you like)"), ""};
         for (std::size_t i = 0; i < shop.items.size(); ++i) {
             const auto& item = shop.items[i];
-            const std::string text = ui::padRight(item.name, ITEM_NAME_WIDTH) + padLeft(money(item.price), PRICE_WIDTH);
+            const std::string text = ui::padRight(item.name, itemNameWidth()) + padLeft(money(item.price), PRICE_WIDTH);
             content.push_back(ui::padRight(ui::paint(std::to_string(i + 1), ui::color::KEY), 3) +
-                              (item.stock == 0 ? ui::paint(text + ui::t("  售完", "  Sold out"), ui::color::GRAY) : text));
+                              (item.stock == 0 ? ui::paint(text + soldOutLabel(), ui::color::GRAY) : text));
         }
         if (!draft.lines.empty()) {
             content.push_back("");
             content.push_back(ui::paint(ui::t("已選：", "Selected:"), ui::color::BOLD));
-            for (const auto& line : orderLines(draft, &shop)) {
+            for (const auto& line : orderLines(draft, &shop, 3)) {
                 content.push_back("   " + line);
             }
         }
@@ -417,7 +436,7 @@ void showDetail(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& cata
                                    : ui::t("取消這筆預約", "Cancel this booking")));
     content.push_back(ui::paint(ui::t("直接按 Enter 返回", "Press Enter to go back"), ui::color::GRAY));
     ui::clearScreen(io.out);
-    printBlock(io, ui::box(content, BOX_WIDTH, ui::color::LINE, "⏰ " + ui::t("預約內容", "Booking")));
+    printBlock(io, ui::box(content, boxWidth(), ui::color::LINE, "⏰ " + ui::t("預約內容", "Booking")));
     if (askNumber(io, "> ", 1, 1).kind != Reply::Number) {
         return;
     }
@@ -441,7 +460,7 @@ ui::Block renderSchedule(ui::Hotkeys& keys, ScheduleStore& store, const menu::St
         content.push_back(ui::t("預約訂餐要先登入，才知道是誰的預約。", "Please log in first to book a meal."));
         content.push_back("");
         content.push_back(keys.add(ui::opener(ui::Feature::Register)) + " 👤 " + ui::t("登入／註冊", "Log in / Sign up"));
-        return ui::box(content, BOX_WIDTH, ui::color::LINE, "⏰ " + ui::t("預約訂餐", "Schedule"));
+        return ui::box(content, boxWidth(), ui::color::LINE, "⏰ " + ui::t("預約訂餐", "Schedule"));
     }
     if (!notice.empty()) {
         // notice 可能有好幾行（用 '\n' 分開），一行一行放，才不會超出框線
@@ -475,14 +494,14 @@ ui::Block renderSchedule(ui::Hotkeys& keys, ScheduleStore& store, const menu::St
         const std::string status = r->time <= now ? ui::paint(ui::t("⏰ 到時間了", "⏰ Due"), ui::color::RED)
                                                   : ui::paint(ui::t("等待中", "Waiting"), ui::color::GRAY);
         content.push_back(ui::padRight(key, 3) + shortTime(r->time) + "  " +
-                          ui::padRight(ui::fit(shop ? shop->name : ui::t("（已下架）", "(Removed)"), STORE_NAME_WIDTH),
-                                       STORE_NAME_WIDTH) +
+                          ui::padRight(ui::fit(shop ? shop->name : ui::t("（已下架）", "(Removed)"), storeNameWidth()),
+                                       storeNameWidth()) +
                           padLeft(money(r->paid > 0 ? r->paid : totalPrice(*r, shop)), 6) + "  " + status);
     }
     content.push_back("");
     content.push_back(ui::paint(ui::t("時間到了會自動送出訂單，到「訂單與記帳」查看。", "At the booked time the order is sent; see Orders."),
                                 ui::color::GRAY));
-    return ui::box(content, BOX_WIDTH, ui::color::LINE, "⏰ " + ui::t("預約訂餐", "Schedule"));
+    return ui::box(content, boxWidth(), ui::color::LINE, "⏰ " + ui::t("預約訂餐", "Schedule"));
 }
 
 }  // namespace

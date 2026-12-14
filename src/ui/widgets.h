@@ -59,6 +59,8 @@ std::string padRight(const std::string& text, std::size_t width);
 std::string center(const std::string& text, std::size_t width);
 // 截斷到指定顯示寬度，超過時結尾改成「…」（只用在沒有顏色碼的文字）
 std::string fit(const std::string& text, std::size_t width);
+// 跟 fit 一樣截斷加「…」，但可以有顏色碼：顏色碼不算寬度、照樣保留，結尾補 color::BASE 回到白底
+std::string fitColored(const std::string& text, std::size_t width);
 
 // 畫面標題列
 void printHeader(std::ostream& out, const std::string& title);
@@ -77,7 +79,9 @@ Block beside(const std::vector<Block>& blocks, std::size_t gap = 1);
 std::string rule(std::size_t width);
 
 // ── 輸入 ──
-// 顯示提示文字，再用 common::readLine 讀一行；輸入結束（EOF）回傳 nullopt
+// 顯示提示文字，再用 common::readLine 讀一行；輸入結束（EOF）回傳 nullopt。
+// 讀到的文字會先去掉終端機的游標位置回報（見 detectScreenSize）；
+// 偵測畫面大小時使用者多打的文字會留給下一次 readLine
 // 讀數字請用 common::readInt / common::parseInt（AGENTS.md 規定）
 std::optional<std::string> readLine(Io& io, const std::string& prompt);
 // 「按 Enter 繼續」
@@ -178,6 +182,43 @@ using Sleeper = std::function<void(std::chrono::microseconds)>;
 void setSleeper(Sleeper sleeper);
 // 動畫等待：呼叫 setSleeper 設定的函式（預設 std::this_thread::sleep_for）
 void sleepFor(std::chrono::microseconds duration);
+
+// ── 全螢幕：每一頁填滿偵測到的視窗大小 ──
+// 視窗大小（欄 × 列）
+struct ScreenSize {
+    std::size_t cols = 0;
+    std::size_t rows = 0;
+    bool operator==(const ScreenSize&) const = default;
+};
+constexpr ScreenSize DEFAULT_SCREEN{100, 40};  // 偵測不到或視窗太小時用的大小，也是最小值
+constexpr ScreenSize MAX_SCREEN{250, 80};      // 比這個大就縮到這個大小
+constexpr std::size_t LEGACY_WIDTH = 92;       // 全螢幕關閉時的畫面寬度（以前的固定寬度）
+// 全螢幕總開關，預設開；tests/ui_test.cpp 一啟動就關掉，組員模組的測試輸出跟以前一樣
+void setFullScreenEnabled(bool enabled);
+bool fullScreenEnabled();
+// 目前的視窗大小（偵測結果，或 setScreenSize 設定的）
+ScreenSize screenSize();
+void setScreenSize(ScreenSize size);
+// 排版用的寬度、高度：全螢幕時寬度是視窗寬度減 1（最後一欄不寫字，避免剛好寫滿一列時終端機自動換行而跑版）、
+// 高度是視窗高度；關閉時寬度是 92、高度是 0（不限）
+std::size_t screenWidth();
+std::size_t screenHeight();
+// 解析終端機回報的游標位置「ESC [ 列 ; 欄 R」：一行裡有好幾個時取最後一個；
+// 沒有、格式不完整、數字是 0 或超過 4 位數時回傳 nullopt
+std::optional<ScreenSize> parseCursorReport(std::string_view line);
+// 去掉一行裡所有的游標位置回報（回報晚到、混進下一行輸入時用）
+std::string stripCursorReports(std::string_view line);
+// 依偵測結果決定要用的大小：偵測不到或比 100×40 小用 100×40，比 250×80 大的那一邊縮到 250 或 80
+ScreenSize chooseScreenSize(std::optional<ScreenSize> reported);
+// 偵測視窗大小：在游標所在的位置顯示 prompt（例如「按 Enter 開始」，不清畫面），接著隱藏文字（回顯的回報看不到），送出 \x1b[999;999H\x1b[6n\x1b[?6n
+// 要求終端機回報游標位置（游標會停在右下角，回報的列、欄就是視窗大小），游標再回到 prompt 後面；
+// 讀一行解析後設定 screenSize，最後清畫面（含捲動紀錄），終端機回顯在畫面上的回報不會留下。
+// 那一行除了回報之外的文字會留給下一次 readLine（輸入重導向時第一行仍然是畫面的輸入）。
+// 偵測到的視窗比 100×40 小時，提示放大後到首頁重新偵測。輸入結束（EOF）回傳 false
+bool detectScreenSize(Io& io, const std::string& prompt);
+// 不是選單的一頁（例如「功能還沒開放」）：清畫面印出 content，再顯示 prompt 讀一行；輸入結束回傳 nullopt。
+// 全螢幕時填滿整個視窗，prompt 固定在最後一列
+std::optional<std::string> showPage(Io& io, const Block& content, const std::string& prompt);
 
 }  // namespace ui
 

@@ -12,7 +12,8 @@ namespace account {
 
 namespace {
 
-constexpr std::size_t BOX_WIDTH = 60;
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
 
 // 給畫面最上方顯示一次的訊息（例如「註冊成功」），顯示後清空
 struct Notice {
@@ -51,7 +52,7 @@ std::string cancelHint() {
 
 void showTitle(ui::Io& io, const std::string& title) {
     ui::clearScreen(io.out);
-    printBlock(io, ui::box({cancelHint()}, BOX_WIDTH, ui::color::LINE, title));
+    printBlock(io, ui::box({cancelHint()}, boxWidth(), ui::color::LINE, title));
 }
 
 void doLogin(ui::Io& io, AccountStore& store, Notice& notice) {
@@ -182,7 +183,7 @@ ui::Block renderAccount(ui::Hotkeys& keys, AccountStore& store, Notice& notice) 
         content.push_back(keys.add([&store, &notice](ui::Io& in) { doRegister(in, store, notice); }) + " 📝 " +
                           ui::t("註冊新帳號", "Sign up"));
     }
-    return ui::box(content, BOX_WIDTH, ui::color::LINE, "👤 " + ui::t("帳號", "Account"));
+    return ui::box(content, boxWidth(), ui::color::LINE, "👤 " + ui::t("帳號", "Account"));
 }
 
 }  // namespace
@@ -207,7 +208,7 @@ bool runLoginGate(ui::Io& io, AccountStore& store) {
         content.push_back(ui::paint("1", ui::color::KEY) + " 🔑 " + ui::t("登入", "Log in"));
         content.push_back(ui::paint("2", ui::color::KEY) + " 📝 " + ui::t("註冊新帳號", "Sign up"));
         content.push_back(ui::paint("0", ui::color::KEY) + " " + ui::t("返回", "Back"));
-        printBlock(io, ui::box(content, BOX_WIDTH, ui::color::LINE, "👤 " + ui::t("顧客登入", "Customer login")));
+        printBlock(io, ui::box(content, boxWidth(), ui::color::LINE, "👤 " + ui::t("顧客登入", "Customer login")));
 
         // 輸入結束（EOF）當作返回，避免無限迴圈
         const auto line = ui::readLine(io, ui::t("輸入號碼後按 Enter > ", "Enter a number > "));

@@ -1,5 +1,6 @@
 #include "review/screen.h"
 
+#include <algorithm>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -16,12 +17,21 @@ namespace review {
 
 namespace {
 
-constexpr std::size_t BOX_WIDTH = 60;
-constexpr std::size_t INNER_WIDTH = BOX_WIDTH - 4;  // 框線和左右各 1 格空白
+// 框跟畫面一樣寬（全螢幕時跟著視窗寬度）
+std::size_t boxWidth() { return ui::screenWidth(); }
+std::size_t innerWidth() { return boxWidth() - 4; }  // 框線和左右各 1 格空白
 constexpr std::size_t INDENT = 3;                   // 評論文字往右縮排幾格
-constexpr std::size_t STORE_NAME_WIDTH = 14;        // 列表裡的店名欄
 constexpr std::size_t SHOW_ORDERS = 10;             // 寫評論時最多列出最近幾筆訂單
+constexpr std::size_t CATEGORIES_PER_ROW = 4;
 constexpr std::size_t SHOW_REVIEWS = 20;            // 看店家評論時最多列出幾則
+
+// 列表裡的店名欄：一行扣掉其他欄位（號碼 3、時間 11、空白 4、金額 8、「  已評論」10），剩下的都給店名，金額靠右對齊成一欄
+std::size_t storeNameWidth() { return innerWidth() - 36; }
+
+// 左邊補空白到 width 寬（靠右對齊）
+std::string padLeft(const std::string& text, std::size_t width) {
+    return std::string(width - std::min(width, ui::displayWidth(text)), ' ') + text;
+}
 
 // 讀數字的結果：輸入了號碼、直接按 Enter、或輸入結束（EOF）
 enum class Reply { Number, Empty, End };
@@ -85,7 +95,7 @@ std::string sortName(SortOrder order) {
 }
 
 void addIndented(ui::Block& content, const std::string& text, const char* color = nullptr) {
-    for (const auto& line : complaint::wrapText(text, INNER_WIDTH - INDENT)) {
+    for (const auto& line : complaint::wrapText(text, innerWidth() - INDENT)) {
         content.push_back(std::string(INDENT, ' ') + (color ? ui::paint(line, color) : line));
     }
 }
@@ -106,7 +116,7 @@ void showStep(ui::Io& io, const ui::Block& content) {
     ui::Block body = content;
     body.push_back("");
     body.push_back(ui::paint(ui::t("（直接按 Enter 取消）", "(Press Enter to cancel)"), ui::color::GRAY));
-    printBlock(io, ui::box(body, BOX_WIDTH, ui::color::LINE, "💬 " + ui::t("寫評論", "Write a review")));
+    printBlock(io, ui::box(body, boxWidth(), ui::color::LINE, "💬 " + ui::t("寫評論", "Write a review")));
 }
 
 // 可以評論的店家訂單：已確認收餐，依訂單由新到舊
@@ -143,8 +153,8 @@ void doWrite(ui::Io& io, ReviewStore& store, const customer_orders::OrderStore& 
     for (std::size_t i = 0; i < list.size(); ++i) {
         const auto& shop = *list[i].order;
         std::string text = shortTime(list[i].orderedAt) + "  " +
-                           ui::padRight(ui::fit(shop.storeName, STORE_NAME_WIDTH), STORE_NAME_WIDTH) + "  " +
-                           money(shop.totalPaid);
+                           ui::padRight(ui::fit(shop.storeName, storeNameWidth()), storeNameWidth()) + "  " +
+                           padLeft(money(shop.totalPaid), 8);
         if (store.ofOrder(shop.id)) {
             text = ui::paint(text + ui::t("  已評論", "  Reviewed"), ui::color::GRAY);
         }
@@ -246,7 +256,7 @@ void showStoreReviews(ui::Io& io, const ReviewStore& store, const common::Store&
                                             ui::t(" 則", ""),
                                         ui::color::GRAY));
         }
-        return ui::box(content, BOX_WIDTH, ui::color::LINE, "💬 " + ui::t("店家評論", "Store reviews"));
+        return ui::box(content, boxWidth(), ui::color::LINE, "💬 " + ui::t("店家評論", "Store reviews"));
     });
 }
 
@@ -256,8 +266,9 @@ void doBrowse(ui::Io& io, const ReviewStore& store, const menu::StoreCatalog& ca
     ui::Block content = {ui::t("要看哪一種店？", "Pick a category"), ""};
     std::string row;
     for (std::size_t i = 0; i < categories.size(); ++i) {
-        row += ui::padRight(ui::paint(std::to_string(i + 1), ui::color::KEY) + " " + categories[i], 12);
-        if (i % 4 == 3) {
+        row += ui::padRight(ui::paint(std::to_string(i + 1), ui::color::KEY) + " " + categories[i],
+                            innerWidth() / CATEGORIES_PER_ROW);
+        if (i % CATEGORIES_PER_ROW == CATEGORIES_PER_ROW - 1) {
             content.push_back(row);
             row.clear();
         }
@@ -268,7 +279,7 @@ void doBrowse(ui::Io& io, const ReviewStore& store, const menu::StoreCatalog& ca
     content.push_back("");
     content.push_back(ui::paint(ui::t("（直接按 Enter 返回）", "(Press Enter to go back)"), ui::color::GRAY));
     ui::clearScreen(io.out);
-    printBlock(io, ui::box(content, BOX_WIDTH, ui::color::LINE, "💬 " + ui::t("看店家評論", "Store reviews")));
+    printBlock(io, ui::box(content, boxWidth(), ui::color::LINE, "💬 " + ui::t("看店家評論", "Store reviews")));
     const auto category = askNumber(io, ui::t("種類號碼 > ", "Category > "), 1, static_cast<int>(categories.size()));
     if (category.kind != Reply::Number) {
         return;
@@ -277,7 +288,7 @@ void doBrowse(ui::Io& io, const ReviewStore& store, const menu::StoreCatalog& ca
     content = {};
     for (std::size_t i = 0; i < stores.size(); ++i) {
         content.push_back(ui::padRight(ui::paint(std::to_string(i + 1), ui::color::KEY), INDENT) +
-                          ui::padRight(stores[i]->name, STORE_NAME_WIDTH + 4) +
+                          ui::padRight(stores[i]->name, storeNameWidth()) +
                           ui::paint(summaryText(store.summary(stores[i]->id)), ui::color::GRAY));
     }
     if (stores.empty()) {
@@ -286,7 +297,7 @@ void doBrowse(ui::Io& io, const ReviewStore& store, const menu::StoreCatalog& ca
     content.push_back("");
     content.push_back(ui::paint(ui::t("（直接按 Enter 返回）", "(Press Enter to go back)"), ui::color::GRAY));
     ui::clearScreen(io.out);
-    printBlock(io, ui::box(content, BOX_WIDTH, ui::color::LINE, "💬 " + ui::t("選店家", "Pick a store")));
+    printBlock(io, ui::box(content, boxWidth(), ui::color::LINE, "💬 " + ui::t("選店家", "Pick a store")));
     if (stores.empty()) {
         ui::readLine(io, ui::t("按 Enter 返回 > ", "Press Enter to go back > "));
         return;
@@ -306,7 +317,7 @@ ui::Block renderReviews(ui::Hotkeys& keys, ReviewStore& store, const customer_or
         content.push_back(ui::t("評論要先登入。", "Please log in first."));
         content.push_back("");
         content.push_back(keys.add(ui::opener(ui::Feature::Register)) + " 👤 " + ui::t("登入／註冊", "Log in / Sign up"));
-        return ui::box(content, BOX_WIDTH, ui::color::LINE, "💬 " + ui::t("評論", "Reviews"));
+        return ui::box(content, boxWidth(), ui::color::LINE, "💬 " + ui::t("評論", "Reviews"));
     }
     if (!notice.empty()) {
         content.push_back(ui::paint(notice, ui::color::GREEN));
@@ -330,7 +341,7 @@ ui::Block renderReviews(ui::Hotkeys& keys, ReviewStore& store, const customer_or
         content.push_back(ui::paint(storeName(catalog, r->storeId), ui::color::BOLD));
         addReview(content, *r, "   ");
     }
-    return ui::box(content, BOX_WIDTH, ui::color::LINE, "💬 " + ui::t("評論", "Reviews"));
+    return ui::box(content, boxWidth(), ui::color::LINE, "💬 " + ui::t("評論", "Reviews"));
 }
 
 }  // namespace
