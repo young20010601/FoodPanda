@@ -6,6 +6,7 @@
 #include <string>
 
 #include "account/account.h"
+#include "common/safe_file.h"
 #include "menu/screen.h"
 #include "ui/app.h"
 #include "ui/features.h"
@@ -107,13 +108,18 @@ void runPickup(ui::Io& io, NoticeStore& store, const schedule::ScheduleStore& re
 }
 
 void registerPickupFeature(const std::filesystem::path& path) {
-    notices().load(path);
+    {
+        const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
+        notices().load(path);
+    }
     ui::registerFeature(ui::Feature::PickupReminder, [](ui::Io& io) {
+        notices().refresh();  // 進入時重新讀檔：店家視窗剛送的通知看得到
         runPickup(io, notices(), schedule::reservations(), menu::catalog(), schedule::nowTaipei);
     });
     ui::setReminderCounter([] {
         // 每次畫前台首頁時：先把到時間的預約送出成訂單（送出後會變成 🔔 通知），再算提醒數
         schedule::submitDueReservations();
+        notices().refresh();  // 店家視窗剛接單送出的通知，首頁 🔔 按 Enter 就算進去
         const common::User* user = account::currentUser();
         return user ? bellCount(user->studentId, notices(), schedule::reservations(), schedule::nowTaipei()) : 0;
     });

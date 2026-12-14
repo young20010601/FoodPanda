@@ -1,8 +1,11 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -90,6 +93,55 @@ TEST_F(PickupFileTest, NotifySavesAndReloads) {
     EXPECT_EQ(mine[1]->message, "餐點好了，請到櫃台取餐");
     EXPECT_EQ(again.unreadCount(ME.studentId), 2);
     EXPECT_EQ(again.unreadCount(OTHER.studentId), 1);
+}
+
+// 店家視窗送出通知後，顧客視窗 refresh() 就看得到；兩邊各自通知，編號不重複也不互相蓋掉
+TEST_F(PickupFileTest, TwoWindowsSeeEachOthersNoticesWithDistinctIds) {
+    pickup::NoticeStore customer;
+    pickup::NoticeStore shop;
+    customer.load(path_);
+    shop.load(path_);
+    const int fromShop = shop.notify(ME.studentId, "笑嘻嘻", "店家已接單，外送中", at("2026-12-07 09:00"));
+    EXPECT_EQ(customer.unreadCount(ME.studentId), 0);
+    customer.refresh();
+    EXPECT_EQ(customer.unreadCount(ME.studentId), 1);
+
+    const int fromCustomer = customer.notify(ME.studentId, "麥當勞", "預約的訂單已送出", at("2026-12-07 09:10"));
+    EXPECT_NE(fromShop, fromCustomer);
+    customer.markAllRead(ME.studentId);
+    pickup::NoticeStore reloaded;
+    reloaded.load(path_);
+    EXPECT_EQ(reloaded.of(ME.studentId).size(), 2u);
+    EXPECT_EQ(reloaded.unreadCount(ME.studentId), 0);
+}
+
+// 4 個視窗同時各送 10 則通知（給不同的人）：40 則都在、編號不重複
+TEST_F(PickupFileTest, ConcurrentWindowsKeepEveryNoticeWithDistinctIds) {
+    std::vector<std::thread> windows;
+    for (int w = 0; w < 4; ++w) {
+        windows.emplace_back([this, w] {
+            pickup::NoticeStore window;
+            window.load(path_);
+            for (int i = 0; i < 10; ++i) {
+                window.notify("B1290200" + std::to_string(w), "笑嘻嘻", "第 " + std::to_string(i) + " 則",
+                              at("2026-12-07 09:00"));
+            }
+        });
+    }
+    for (auto& window : windows) {
+        window.join();
+    }
+    pickup::NoticeStore reloaded;
+    reloaded.load(path_);
+    std::set<int> ids;
+    for (int w = 0; w < 4; ++w) {
+        const auto list = reloaded.of("B1290200" + std::to_string(w));
+        EXPECT_EQ(list.size(), 10u);
+        for (const auto* n : list) {
+            ids.insert(n->id);
+        }
+    }
+    EXPECT_EQ(ids.size(), 40u);
 }
 
 TEST_F(PickupFileTest, InvalidNotifyChangesNothing) {

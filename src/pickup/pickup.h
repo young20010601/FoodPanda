@@ -34,8 +34,10 @@ class NoticeStore {
 public:
     // 讀入通知；檔案不存在時當作沒有通知（第一次存檔時才建立）。格式錯誤的行會略過，回傳略過的行數
     int load(const std::filesystem::path& path);
-    // 寫回 load 時的檔案；寫不進去回傳 false
+    // 寫回 load 時的檔案（原子寫入）；寫不進去回傳 false
     bool save() const;
+    // 在鎖內重新讀檔（另一個視窗剛寫的通知）；搶不到鎖或讀不到時沿用手上的資料。顯示前呼叫
+    void refresh();
 
     // 新增一則通知並存檔，回傳新的編號；學號、店名或訊息格式不對回傳 0，什麼都不改
     int notify(const std::string& studentId, const std::string& storeName, const std::string& message,
@@ -48,7 +50,11 @@ public:
     void markAllRead(const std::string& studentId);
 
 private:
+    // 呼叫前要先拿到鎖：檔案內容跟上次讀到／寫出的不一樣才重新讀（一樣就不動，原本的指標不會失效）
+    void reloadLocked();
+
     std::filesystem::path path_;
+    mutable std::string snapshot_;
     std::vector<Notice> notices_;
     int nextId_ = 1;
 };

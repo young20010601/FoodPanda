@@ -7,6 +7,7 @@
 #include <system_error>
 
 #include "common/input.h"
+#include "common/safe_file.h"
 
 namespace pickup {
 
@@ -42,6 +43,7 @@ int NoticeStore::load(const std::filesystem::path& path) {
     path_ = path;
     notices_.clear();
     nextId_ = 1;
+    snapshot_ = common::readFile(path).value_or("");
 
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
@@ -79,21 +81,46 @@ bool NoticeStore::save() const {
     if (path_.has_parent_path()) {
         std::filesystem::create_directories(path_.parent_path(), ec);
     }
-    std::ofstream file(path_);
-    if (!file) {
-        return false;
-    }
+    std::ostringstream file;
     for (const auto& n : notices_) {
         file << 'N' << SEPARATOR << n.id << SEPARATOR << n.studentId << SEPARATOR << schedule::formatTime(n.time)
              << SEPARATOR << (n.read ? '1' : '0') << SEPARATOR << n.storeName << SEPARATOR << n.message << '\n';
     }
-    return static_cast<bool>(file);
+    // 先寫暫存檔再整個換掉，另一個視窗不會讀到寫一半的檔
+    if (!common::writeFileAtomically(path_, file.str())) {
+        return false;
+    }
+    snapshot_ = file.str();
+    return true;
+}
+
+void NoticeStore::reloadLocked() {
+    const std::optional<std::string> current = common::readFile(path_);
+    if (current.value_or("") == snapshot_) {
+        return;
+    }
+    load(path_);
+}
+
+void NoticeStore::refresh() {
+    if (path_.empty()) {
+        return;
+    }
+    if (const auto lock = common::FileLock::acquire(path_)) {
+        reloadLocked();
+    }
 }
 
 int NoticeStore::notify(const std::string& studentId, const std::string& storeName, const std::string& message,
                         schedule::Minutes time) {
     if (!isValidText(studentId) || !isValidText(storeName) || !isValidText(message)) {
         return 0;
+    }
+    // 上鎖後重新讀檔：另一個視窗剛寫的通知不會被蓋掉，編號也在這之後才決定。
+    // 搶不到鎖時只留在這次執行的記憶體裡（跟存不進去一樣）
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (lock) {
+        reloadLocked();
     }
     const int id = nextId_++;
     notices_.push_back({id, studentId, time, storeName, message, false});
@@ -109,7 +136,9 @@ int NoticeStore::notify(const std::string& studentId, const std::string& storeNa
             return std::find(oldIds.begin(), oldIds.end(), n.id) != oldIds.end();
         });
     }
-    save();  // 存不進去也沒關係，這次執行期間通知仍在記憶體裡
+    if (lock) {
+        save();  // 存不進去也沒關係，這次執行期間通知仍在記憶體裡
+    }
     return id;
 }
 
@@ -134,6 +163,10 @@ int NoticeStore::unreadCount(const std::string& studentId) const {
 }
 
 void NoticeStore::markAllRead(const std::string& studentId) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (lock) {
+        reloadLocked();
+    }
     bool changed = false;
     for (auto& n : notices_) {
         if (n.studentId == studentId && !n.read) {
@@ -141,7 +174,7 @@ void NoticeStore::markAllRead(const std::string& studentId) {
             changed = true;
         }
     }
-    if (changed) {
+    if (changed && lock) {
         save();
     }
 }
