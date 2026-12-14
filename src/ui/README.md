@@ -44,6 +44,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `app.h` | `setHomeData(data)`、`setDashboard(data)` | 換掉首頁／後台的示範資料 |
 | `app.h` | `setHomeAdvertisement(title, detail)` | 只更新首頁廣告版位；標題為店名，兩欄皆空表示沒有廣告 |
 | `app.h` | `setRanking(ranking)` | 只更新首頁的系所排行榜，其他資料不變（ranking 模組使用） |
+| `app.h` | `addHomeRefresher(refresher)` | 每次畫前台或後台首頁之前呼叫 `refresher()`（依加入順序）。給各模組重新讀資料檔：這時沒有功能畫面開著，重新讀檔不會讓別的畫面手上的指標失效（menu 模組使用） |
 | `app.h` | `setRecommended(stores)` | 只更新首頁的「為你推薦」店家卡，其他資料不變（menu 模組使用）；`reviews` 為 0 時卡片顯示「尚無評論」 |
 | `app.h` | `setReminderCounter(counter)` | 首頁 🔔 旁的數字改由 `counter()` 提供，每次畫首頁時呼叫；沒設定時顯示 `HomeData::reminders`（schedule 模組用來顯示已經到時間的預約數） |
 | `app.h` | `setRevenueCounter(counter)` | 後台「今日營收」卡片的數字改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::todayRevenue`（finance_report 模組使用） |

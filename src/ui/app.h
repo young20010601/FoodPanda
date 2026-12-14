@@ -71,6 +71,9 @@ void setHomeAdvertisement(const std::string& title, const std::string& detail);
 void setBackendStoreName(const std::string& name);
 // 只更新首頁的系所排行榜（前三名），其他首頁資料不變；ranking 模組在排行變動時呼叫
 void setRanking(const std::vector<RankEntry>& ranking);
+// 每次畫前台首頁或後台首頁之前呼叫 refresher（依加入順序）。給各模組重新讀資料檔用：
+// 這時沒有任何功能畫面開著，重新讀檔不會讓別的畫面手上的指標失效
+void addHomeRefresher(std::function<void()> refresher);
 // 只更新首頁的「為你推薦」店家卡（最多顯示 3 張），其他首頁資料不變；menu 模組啟動時呼叫
 void setRecommended(const std::vector<StoreCard>& stores);
 // 首頁 🔔 旁的提醒數改由 counter 提供（每次畫首頁時呼叫）；沒設定時顯示 HomeData::reminders。schedule 模組用它顯示已經到時間的預約數

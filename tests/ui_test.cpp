@@ -232,6 +232,19 @@ TEST(BackendTest, EveryBackFeatureIsOnTheDashboard) {
     ui::setBackendAccessHandlers({}, {});
 }
 
+// 前台、後台首頁每次畫之前都會先呼叫 addHomeRefresher 加入的函式（各模組在這裡重新讀資料檔）
+TEST(HomeTest, RefreshersRunBeforeEachHomeRender) {
+    static int calls = 0;  // static：refresher 會一直留在清單裡，之後的測試呼叫到也不會碰到已經結束的變數
+    calls = 0;
+    ui::addHomeRefresher([] { ++calls; });
+    ui::Hotkeys front;
+    ui::renderFrontend(front);
+    EXPECT_EQ(calls, 1);
+    ui::Hotkeys back;
+    ui::renderBackend(back);
+    EXPECT_EQ(calls, 2);
+}
+
 TEST(BackendTest, RatingCardUsesCounters) {
     ui::setLang(ui::Lang::Zh);
     const auto screenText = [] {
