@@ -45,8 +45,7 @@ bool AdsStore::load(const std::filesystem::path& path, const menu::StoreCatalog&
                 return false;
             }
         }
-        std::ofstream created(path);
-        if (!created) {
+        if (!common::writeFileAtomically(path, "")) {
             error = "無法建立廣告資料檔：" + path.string();
             return false;
         }
