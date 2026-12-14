@@ -2,6 +2,9 @@
 
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
 
 #include "distance/distance.h"
 
@@ -46,5 +49,27 @@ TEST(DistanceTest, SavesAndLoadsPreferenceByStudentId) {
     EXPECT_EQ(distance::loadPreference(path, "B12902002"), "118巷");
     EXPECT_EQ(distance::loadPreference(path, "UNKNOWN"), "台大總圖");
 
+    std::filesystem::remove(path);
+}
+
+// 8 個視窗同時各存自己的位置：每個人的設定都在，沒有被別人蓋掉
+TEST(DistanceTest, ConcurrentWindowsKeepEveryPreference) {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "foodpanda_distance_concurrent_test.txt";
+    std::filesystem::remove(path);
+    std::vector<std::thread> windows;
+    for (int w = 0; w < 8; ++w) {
+        windows.emplace_back([&path, w] {
+            for (int round = 0; round < 5; ++round) {
+                distance::savePreference(path, "B1290200" + std::to_string(w), w % 2 == 0 ? "公館" : "118巷");
+            }
+        });
+    }
+    for (auto& window : windows) {
+        window.join();
+    }
+    for (int w = 0; w < 8; ++w) {
+        EXPECT_EQ(distance::loadPreference(path, "B1290200" + std::to_string(w)), w % 2 == 0 ? "公館" : "118巷");
+    }
     std::filesystem::remove(path);
 }

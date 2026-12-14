@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "common/safe_file.h"
 #include "prep_time/prep_time.h"
 
 namespace distance {
@@ -24,15 +25,12 @@ int minutesFor(double meters, double speedKmh, int prepMinutes) {
 }
 
 void createLocationsFile(const std::filesystem::path& path) {
+    // 兩個視窗可能同時啟動、同時建立預設檔：原子寫入，另一個視窗不會讀到寫一半的檔
     std::filesystem::create_directories(path.parent_path());
-    std::ofstream out(path);
-    if (!out) {
-        return;
-    }
-    out << "L|台大總圖|25.017622|121.539510\n";
-    out << "A|公館|25.013200|121.534500\n";
-    out << "A|溫州街|25.020500|121.533800\n";
-    out << "A|118巷|25.020100|121.535800\n";
+    common::writeFileAtomically(path, "L|台大總圖|25.017622|121.539510\n"
+                                      "A|公館|25.013200|121.534500\n"
+                                      "A|溫州街|25.020500|121.533800\n"
+                                      "A|118巷|25.020100|121.535800\n");
 }
 
 Location parseLocation(const std::string& line) {
@@ -62,10 +60,7 @@ void createRulesFile(const std::filesystem::path& path) {
         return;
     }
     std::filesystem::create_directories(path.parent_path());
-    std::ofstream out(path);
-    if (out) {
-        out << "R|4|15|25|700|1500|15|25|35|15\n";
-    }
+    common::writeFileAtomically(path, "R|4|15|25|700|1500|15|25|35|15\n");
 }
 
 }  // namespace
@@ -216,8 +211,14 @@ void savePreference(const std::filesystem::path& path, const std::string& studen
     if (studentId.empty()) {
         return;
     }
+    // 上鎖後才讀檔再寫回：兩個視窗同時存各自的位置時，不會把對方的設定蓋掉。
+    // 搶不到鎖時這次不存（跟原本寫不進去一樣，下次選位置時再存）
+    const auto lock = common::FileLock::acquire(path);
+    if (!lock) {
+        return;
+    }
     std::vector<std::pair<std::string, std::string>> values;
-    std::ifstream input(path);
+    std::istringstream input(common::readFile(path).value_or(""));
     std::string line;
     while (std::getline(input, line)) {
         const std::size_t separator = line.find('|');
@@ -232,18 +233,18 @@ void savePreference(const std::filesystem::path& path, const std::string& studen
     }
     values.push_back({studentId, locationName});
 
-    std::filesystem::create_directories(path.parent_path());
-    std::ofstream out(path);
+    std::ostringstream out;
     for (const auto& value : values) {
         out << value.first << '|' << value.second << '\n';
     }
+    common::writeFileAtomically(path, out.str());
 }
 
 std::string loadPreference(const std::filesystem::path& path, const std::string& studentId) {
     if (studentId.empty()) {
         return "台大總圖";
     }
-    std::ifstream input(path);
+    std::istringstream input(common::readFile(path).value_or(""));  // 整個檔一次讀進來
     std::string line;
     while (std::getline(input, line)) {
         const std::size_t separator = line.find('|');
