@@ -85,6 +85,21 @@ std::function<int()>& pendingRefundCounter() {
     return counter;
 }
 
+std::function<int()>& orderCountCounter() {
+    static std::function<int()> counter;
+    return counter;
+}
+
+std::function<std::vector<PendingOrder>()>& pendingOrdersProvider() {
+    static std::function<std::vector<PendingOrder>()> provider;
+    return provider;
+}
+
+std::function<std::vector<std::string>()>& lowStockProvider() {
+    static std::function<std::vector<std::string>()> provider;
+    return provider;
+}
+
 StoreDashboard& dashboard() {
     static StoreDashboard data = demoDashboard();
     return data;
@@ -304,11 +319,14 @@ Block statCard(Hotkeys& keys, Feature feature, const std::string& title, const s
 }
 
 Block pendingOrders(Hotkeys& keys) {
-    const StoreDashboard& d = dashboard();
+    // 有註冊 provider 時用真的待接訂單，沒有時用示範資料；最多畫 3 筆，標題顯示總筆數
+    const std::vector<PendingOrder> pending = pendingOrdersProvider() ? pendingOrdersProvider()() : dashboard().pending;
     constexpr std::size_t WIDTH = 58;
+    constexpr std::size_t MAX_SHOWN = 3;
     Block rows;
     bool anyPressed = false;
-    for (const auto& o : d.pending) {
+    for (std::size_t i = 0; i < pending.size() && i < MAX_SHOWN; ++i) {
+        const PendingOrder& o = pending[i];
         // 每筆訂單（號碼那行＋備註那行）是一個按鈕，按下時這兩行變淡橘底
         const bool pressed = keys.isPressed(keys.nextNumber());
         anyPressed = anyPressed || pressed;
@@ -321,11 +339,11 @@ Block pendingOrders(Hotkeys& keys) {
             rows.push_back(pressed ? pressedStyle(padRight(line, WIDTH - 4)) : line);
         }
     }
-    if (d.pending.empty()) {
+    if (pending.empty()) {
         rows.push_back(paint(t("目前沒有待接訂單", "No pending orders"), color::GRAY));
     }
     return box(rows, WIDTH, anyPressed ? color::KEY : color::LINE,
-               "📥 " + t("待接訂單", "New orders") + " (" + std::to_string(d.pending.size()) + ")");
+               "📥 " + t("待接訂單", "New orders") + " (" + std::to_string(pending.size()) + ")");
 }
 
 Block inbox(Hotkeys& keys) {
@@ -367,6 +385,16 @@ void setPendingReviewCounter(std::function<int()> counter) { pendingReviewCounte
 
 void setPendingRefundCounter(std::function<int()> counter) { pendingRefundCounter() = std::move(counter); }
 
+void setOrderCountCounter(std::function<int()> counter) { orderCountCounter() = std::move(counter); }
+
+void setPendingOrdersProvider(std::function<std::vector<PendingOrder>()> provider) {
+    pendingOrdersProvider() = std::move(provider);
+}
+
+void setLowStockProvider(std::function<std::vector<std::string>()> provider) {
+    lowStockProvider() = std::move(provider);
+}
+
 Block renderFrontend(Hotkeys& keys) {
     Block screen = {titleBar("🍱 " + t("台大點餐", "NTU Eats"), t("前台", "Customer"), color::DARK_BAR)};
     screen = append(screen, topBar(keys));
@@ -386,12 +414,14 @@ Block renderBackend(Hotkeys& keys) {
     const int revenue = revenueCounter() ? revenueCounter()() : d.todayRevenue;
     const int rating10 = ratingCounter() ? ratingCounter()() : d.rating10;
     const int pendingReviews = pendingReviewCounter() ? pendingReviewCounter()() : d.newReviews;
+    const int todayOrders = orderCountCounter() ? orderCountCounter()() : d.todayOrders;
+    const std::vector<std::string> lowStock = lowStockProvider() ? lowStockProvider()() : d.lowStock;
     Block screen = {titleBar("🏪 " + t("台大點餐｜店家後台", "NTU Eats | Store admin"), storeName, color::NAVY_BAR), ""};
     screen = append(screen, beside({
                                 statCard(keys, Feature::FinanceReport, "💵 " + t("今日營收", "Revenue"),
                                          money(revenue), t("財務報表 →", "Finance →")),
                                 statCard(keys, Feature::StoreOrders, "📦 " + t("今日訂單", "Orders"),
-                                         std::to_string(d.todayOrders) + t(" 單", ""), t("訂單紀錄 →", "Records →")),
+                                         std::to_string(todayOrders) + t(" 單", ""), t("訂單紀錄 →", "Records →")),
                                 statCard(keys, Feature::ReplyReviews, "⭐ " + t("店家評分", "Rating"),
                                          rating10 > 0 ? rating(rating10) : t("尚無評論", "No reviews"),
                                          std::to_string(pendingReviews) + t(" 則評論待回覆", " to reply")),
@@ -400,7 +430,7 @@ Block renderBackend(Hotkeys& keys) {
                             }));
     screen = append(screen, beside({pendingOrders(keys), inbox(keys)}));
     std::string stock;
-    for (const auto& item : d.lowStock) {
+    for (const auto& item : lowStock) {
         stock += (stock.empty() ? "" : "、") + item;
     }
     if (!stock.empty()) {
