@@ -83,6 +83,14 @@ void setRatingCounter(std::function<int()> counter);
 void setPendingReviewCounter(std::function<int()> counter);
 // 後台「💵 客訴退款」卡片的「N 件待審核」由 counter 即時提供；沒設定時沿用 StoreDashboard::pendingRefunds
 void setPendingRefundCounter(std::function<int()> counter);
+// 後台「📦 今日訂單」的單數由 counter 即時提供；沒設定時沿用 StoreDashboard::todayOrders（accept_orders 模組使用）
+void setOrderCountCounter(std::function<int()> counter);
+// 後台「📥 待接訂單」由 provider 即時提供（每次畫後台時呼叫，最多畫前 3 筆、標題顯示總筆數）；
+// 沒設定時沿用 StoreDashboard::pending（accept_orders 模組使用）
+void setPendingOrdersProvider(std::function<std::vector<PendingOrder>()> provider);
+// 後台「庫存不足」那一行的項目由 provider 即時提供，例如 "滷蛋 剩 3"；回傳空的就不顯示那一行。
+// 沒設定時沿用 StoreDashboard::lowStock（menu 模組使用）
+void setLowStockProvider(std::function<std::vector<std::string>()> provider);
 
 // 畫出畫面並登記每個號碼的動作（測試和預覽也用這兩個）
 Block renderFrontend(Hotkeys& keys);

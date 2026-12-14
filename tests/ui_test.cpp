@@ -269,6 +269,49 @@ TEST(BackendTest, RefundCardUsesCounter) {
     EXPECT_NE(screenText().find("1 件待審核"), std::string::npos);
 }
 
+TEST(BackendTest, PendingOrdersOrderCountAndLowStockUseProviders) {
+    ui::setLang(ui::Lang::Zh);
+    const auto screenText = [] {
+        ui::Hotkeys keys;
+        std::string text;
+        for (const auto& line : ui::renderBackend(keys)) {
+            text += line + '\n';
+        }
+        return text;
+    };
+    ui::setPendingOrdersProvider([] {
+        std::vector<ui::PendingOrder> rows;
+        for (int id = 1; id <= 5; ++id) {
+            rows.push_back({"#" + std::to_string(id), "測試餐點", 100, true, ""});
+        }
+        return rows;
+    });
+    ui::setOrderCountCounter([] { return 9; });
+    ui::setLowStockProvider([] { return std::vector<std::string>{"白飯 剩 2"}; });
+    std::string text = screenText();
+    EXPECT_NE(text.find("待接訂單 (5)"), std::string::npos);  // 標題是總筆數
+    EXPECT_NE(text.find("#3"), std::string::npos);
+    EXPECT_EQ(text.find("#4"), std::string::npos);  // 最多畫 3 筆
+    EXPECT_EQ(text.find("#1024"), std::string::npos);
+    EXPECT_NE(text.find("9 單"), std::string::npos);
+    EXPECT_NE(text.find("白飯 剩 2"), std::string::npos);
+
+    ui::setPendingOrdersProvider([] { return std::vector<ui::PendingOrder>{}; });
+    ui::setLowStockProvider([] { return std::vector<std::string>{}; });
+    text = screenText();
+    EXPECT_NE(text.find("目前沒有待接訂單"), std::string::npos);
+    EXPECT_EQ(text.find("庫存不足"), std::string::npos);  // 沒有庫存不足就不顯示那一行
+
+    // 取消後回到示範資料
+    ui::setPendingOrdersProvider({});
+    ui::setOrderCountCounter({});
+    ui::setLowStockProvider({});
+    text = screenText();
+    EXPECT_NE(text.find("#1024"), std::string::npos);
+    EXPECT_NE(text.find("58 單"), std::string::npos);
+    EXPECT_NE(text.find("滷蛋 剩 3"), std::string::npos);
+}
+
 TEST(BackendAccessTest, MainBackendEntryAuthenticatesAndLogsOut) {
     int authenticationCalls = 0;
     int logoutCalls = 0;

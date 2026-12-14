@@ -879,3 +879,27 @@ TEST_F(MenuFileTest, MenuEditSetsSalePriceForStorefront) {
     EXPECT_TRUE(contains(storefront, "$70"));
     EXPECT_TRUE(contains(storefront, "原價$110"));
 }
+
+TEST(LowStockTest, ListsZeroToFiveInMenuOrderUpToThree) {
+    ui::setLang(ui::Lang::Zh);
+    common::Store store;
+    store.items = {
+        {1, "白飯", 10, -1},   // 不限量不算
+        {2, "滷蛋", 15, 3},
+        {3, "雞腿", 60, 6},    // 超過門檻
+        {4, "排骨", 55, 0},
+        {5, "豆干", 10, 5},
+        {6, "海帶", 10, 1},
+        {7, "貢丸", 10, 2},
+    };
+    EXPECT_EQ(menu::lowStockLabels(store),
+              (std::vector<std::string>{"滷蛋 剩 3", "排骨 售完", "豆干 剩 5", "…等 2 項"}));
+
+    store.items = {{1, "白飯", 10, -1}, {2, "雞腿", 60, 20}};
+    EXPECT_TRUE(menu::lowStockLabels(store).empty());
+
+    ui::setLang(ui::Lang::En);
+    store.items = {{2, "Egg", 15, 3}, {4, "Pork", 55, 0}};
+    EXPECT_EQ(menu::lowStockLabels(store), (std::vector<std::string>{"Egg 3 left", "Pork sold out"}));
+    ui::setLang(ui::Lang::Zh);
+}

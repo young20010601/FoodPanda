@@ -3,6 +3,7 @@
 ## 用途
 
 - 顯示目前登入顧客的已付款訂單與逐店明細。
+- 記錄逐店訂單的「已付款／外送中／已完成」狀態，並提供外送 ETA 查詢。
 - 成功付款後保存訂單、實付金額、折扣、運費與小費。
 - 計算今日、本週、本月支出並保存每位顧客的月餐費上限。
 - 顯示月上限 80% 提醒及達到或超過上限提醒。
@@ -18,7 +19,9 @@
 - `customer_orders::orders()`：取得顧客訂單與月上限的全域資料儲存。
 - `customer_orders::registerCustomerOrdersFeature()`：載入資料並註冊首頁「訂單與記帳」畫面及客訴訂單來源。
 - `customer_orders::OrderStore::add()`：保存一筆成功付款訂單。
+- `customer_orders::OrderStore::markDelivering()`：店家開始外送時，將自己的已付款訂單改成外送中並保存。
 - `customer_orders::OrderStore::markCompleted()`：確認某筆店家訂單已收餐。
+- `customer_orders::deliveryEstimates()`：依傳入的使用者訂單和各店備餐／外送分鐘，回傳每筆外送中店家訂單的 ETA；無法估算時回傳明確原因。
 - `customer_orders::OrderStore::spendingSummary()`：取得日、週、月支出。
 - `customer_orders::OrderStore::setMonthlyBudget()`／`monthlyBudgetOf()`：設定或查詢顧客月上限。
 - `customer_orders::budgetAlert()`：取得結帳後是否需要顯示月上限提醒。
@@ -29,3 +32,4 @@
 - 記帳只處理程式內模擬付款成功後保存的訂單，不處理未付款或失敗付款。
 - 重訂使用目前菜單價格與庫存，不沿用歷史價格或庫存。
 - 退款申請仍由 `complaint` 模組保存與審核；本模組不直接改變退款金額。
+- 店家在後台接單時，由 `accept_orders` 呼叫 `markDelivering()`，訂單才會進入外送倒數；還沒接的訂單維持已付款、不顯示倒數。

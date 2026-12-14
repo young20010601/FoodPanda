@@ -45,22 +45,37 @@ std::optional<int> readInt(ui::Io& io, const std::string& prompt, int minimum, i
 std::string orderStatusName(const OrderRecord& order) {
     bool allCompleted = true;
     bool anyCompleted = false;
+    bool anyDelivering = false;
     for (const StoreOrder& store : order.stores) {
         allCompleted = allCompleted && store.status == OrderStatus::Completed;
         anyCompleted = anyCompleted || store.status == OrderStatus::Completed;
+        anyDelivering = anyDelivering || store.status == OrderStatus::Delivering;
     }
     if (allCompleted) {
         return ui::t("已完成", "Completed");
     }
+    if (anyCompleted && anyDelivering) {
+        return ui::t("部分完成，仍有外送中訂單", "Partially completed; delivery in progress");
+    }
     if (anyCompleted) {
         return ui::t("部分完成", "Partially completed");
+    }
+    if (anyDelivering) {
+        return ui::t("外送中", "Delivery in progress");
     }
     return ui::t("已付款，待確認收餐", "Paid; awaiting receipt confirmation");
 }
 
 std::string storeOrderStatusName(OrderStatus status) {
-    return status == OrderStatus::Completed ? ui::t("已完成", "Completed")
-                                            : ui::t("已付款，待確認收餐", "Paid; awaiting receipt confirmation");
+    switch (status) {
+        case OrderStatus::Paid:
+            return ui::t("已付款，待確認收餐", "Paid; awaiting receipt confirmation");
+        case OrderStatus::Delivering:
+            return ui::t("外送中", "Delivery in progress");
+        case OrderStatus::Completed:
+            return ui::t("已完成", "Completed");
+    }
+    return ui::t("狀態無法辨識", "Status unavailable");
 }
 
 std::string itemSummary(const StoreOrder& store) {
@@ -152,7 +167,7 @@ void runOrderDetails(ui::Io& io, OrderStore& store, int orderId, const std::stri
                 if (!existingComplaint->reply.empty()) {
                     content.push_back("  " + ui::t("店家回覆：", "Reply: ") + existingComplaint->reply);
                 }
-            } else if (storeOrder.status == OrderStatus::Paid) {
+            } else if (storeOrder.status != OrderStatus::Completed) {
                 const int storeOrderId = storeOrder.id;
                 content.push_back(keys.add([&store, &notice, storeOrderId, studentId](ui::Io&) {
                                       std::string error;

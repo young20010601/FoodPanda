@@ -46,6 +46,12 @@ enum class EditResult {
 // 給畫面顯示的說明（中英文跟著介面語言）
 std::string editMessage(EditResult result);
 
+// 後台「庫存不足」：庫存 0～LOW_STOCK_LIMIT 份（不限量 -1 不算）的餐點，依菜單順序最多列 MAX_LOW_STOCK_SHOWN 項，
+// 例如 {"滷蛋 剩 3", "雞腿 售完", "白飯 剩 1", "…等 2 項"}；沒有就回傳空的。文字跟著介面語言
+constexpr int LOW_STOCK_LIMIT = 5;
+constexpr std::size_t MAX_LOW_STOCK_SHOWN = 3;
+std::vector<std::string> lowStockLabels(const common::Store& store);
+
 constexpr int MAX_ITEMS_PER_STORE = 99;  // 餐點編號是店家編號 × 100 + 序號，序號最多到 99
 
 class StoreCatalog {

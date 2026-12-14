@@ -46,6 +46,7 @@ const auto hotpot = menu::catalog().storesIn("火鍋");  // 某個種類的店�
 | `menu.h` | `defaultsFingerprint()` | 預設店家表的指紋；資料檔記錄的指紋不同時，`load` 會自動同步預設店家 |
 | `menu.h` | `addItem`、`renameItem`、`setPrice`、`setStock`、`removeItem`、`findItem`、`isEdited`、`editMessage` | 後台修改菜單（見下方「後台修改菜單」） |
 | `menu.h` | `setSalePrice`、`clearSale`、`originalPrice` | 餐點特價（見下方「特價」） |
+| `menu.h` | `lowStockLabels(store)` | 後台「庫存不足」那一行的項目：庫存 0～5 份（`LOW_STOCK_LIMIT`）的餐點依菜單順序最多列 3 項，例如「滷蛋 剩 3」「排骨 售完」，多的寫「…等 N 項」；不限量不算。`registerMenuFeature` 會用 `ui::setLowStockProvider` 接上，只看目前登入的店家 |
 
 ## 新增或修改預設店家
 

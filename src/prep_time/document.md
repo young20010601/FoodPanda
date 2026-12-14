@@ -28,16 +28,16 @@
 1. **distance**：`DistanceStore::estimate` 的備餐分鐘改成 `prep_time::minutesOf(storeId)`，沒設定時沿用規則檔的備餐分鐘（預設 15）。
 2. **menu 推薦卡**：`店家備餐時間 + 每 100 公尺 1 分鐘`。
 3. **🛵 外送倒數**（`arrivalOf`）：
-   - 取顧客編號最大、還有店家訂單是「已付款、未確認收餐」的那筆訂單。
-   - 每家沒收餐的店算「備餐＋摩托車外送」分鐘（distance 的 `motorcycleMinutes`，起點是顧客在 📍 存的地點，沒存過用台大總圖），取最大值（等最慢的那家送到）。
-   - 送達時刻 = 下單時間 + 最大值。下單時間是台灣時間（UTC+8），換成 `system_clock` 時減 8 小時。
+   - 由 `customer_orders::deliveryEstimates` 取得狀態為 `Delivering` 的逐店訂單 ETA；UI 一次顯示編號最新的交易，同一筆交易有多家外送中的店時取最晚 ETA。
+   - 每家外送中的店算「備餐＋摩托車外送」分鐘（distance 的 `motorcycleMinutes`，起點是顧客在 📍 存的地點，沒存過用台大總圖），取最大值（等最慢的那家送到）。
+   - 送達時刻 = 下單時間 + 估算分鐘。下單時間是台灣時間（UTC+8），換成 `system_clock` 時減 8 小時。
    - 顧客按「確認收餐」後這筆就不算了；送達時間過了 ui 會顯示一次「已送達」。
 
 ## 為什麼這樣設計
 
 - **一家店一個平均值**：後台一家店一個帳號，distance 的 `estimate` 本來就帶 `storeId`，改動最小。
-- **送達時間每次重算、不存進訂單**：不用改 customer_orders 的資料結構和檔案格式，也不用改 cart 結帳流程。
-- **provider 由本模組註冊**：ui 的外送倒數只需要一個回呼，放在這裡就不用改 customer_orders。
+- **送達時間每次重算、不存進訂單**：外送狀態存於 customer_orders；ETA 依下單時間和目前估算計算，不改 cart 結帳流程。
+- **provider 由本模組註冊**：ui 的外送倒數只需要一個回呼；本模組透過 `customer_orders::deliveryEstimates` 取得 ETA。
 - **`prep_time.h` 不依賴 ui**：distance 只 include `prep_time.h`，不會把畫面程式拉進計算邏輯。
 
 ## 尚未完成
@@ -45,4 +45,5 @@
 - 店家在顧客下單後才改備餐時間，外送倒數會跟著變（不是下單當下固定）。
 - 首頁推薦卡在程式啟動時算一次，改備餐時間後要重開程式才更新；📍 頁和外送倒數是即時的。
 - 只有整家店一個平均值，不能每道餐點分開設定，也沒有尖峰／離峰兩組時間。
-- 店家還沒有「接單」「備餐完成」狀態，送達時間只是估計。
+- 店家配送流程尚未呼叫 `customer_orders::OrderStore::markDelivering()`；接上前不會有外送中倒數。
+- ETA 仍是估算；資料不足時查詢會標記 ETA 不可用，UI provider 不顯示倒數。

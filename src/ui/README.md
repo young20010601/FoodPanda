@@ -49,6 +49,9 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `app.h` | `setRevenueCounter(counter)` | 後台「今日營收」卡片的數字改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::todayRevenue`（finance_report 模組使用） |
 | `app.h` | `setRatingCounter(counter)`、`setPendingReviewCounter(counter)` | 後台「⭐ 店家評分」卡片的評分（×10，0 顯示「尚無評論」）和「N 則評論待回覆」改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::rating10`、`newReviews`（review_reply 模組使用） |
 | `app.h` | `setPendingRefundCounter(counter)` | 後台「💵 客訴退款」卡片的「N 件待審核」改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::pendingRefunds`（complaint_review 模組使用） |
+| `app.h` | `setPendingOrdersProvider(provider)` | 後台「📥 待接訂單」改由 `provider()` 即時提供，每次畫後台時呼叫；最多畫前 3 筆，標題括號顯示總筆數；沒設定時沿用 `StoreDashboard::pending`（accept_orders 模組使用） |
+| `app.h` | `setOrderCountCounter(counter)` | 後台「📦 今日訂單」的單數改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::todayOrders`（accept_orders 模組使用） |
+| `app.h` | `setLowStockProvider(provider)` | 後台「庫存不足」那一行的項目改由 `provider()` 即時提供（例如 `"滷蛋 剩 3"`），回傳空的就不顯示那一行；沒設定時沿用 `StoreDashboard::lowStock`（menu 模組使用） |
 | `features.h` | `registerFeature(feature, handler)` | 把功能接到介面上 |
 | `features.h` | `openFeature(io, feature, item)`、`selectedItem()` | 從程式跳到某功能／讀使用者點的對象 |
 | `features.h` | `setFrontendAccessHandlers(authenticate, logout)`、`runWithFrontendAccess(io, handler)` | 前台（顧客）登入：進前台前呼叫 authenticate，回傳 false 就不進；離開前台呼叫 logout。account 模組會設定；沒設定時不用登入 |
@@ -99,7 +102,7 @@ ui::runScreen(io, render, {"訂單明細", "Order details"});
 
 ## 外送倒數
 
-前台每一頁導覽列那一行的右邊會顯示「🛵 外送中・約 12 分鐘送達」。**ui 不知道訂單**，要由其他模組註冊 provider。目前由 `prep_time::registerPrepTimeFeature()` 註冊：取顧客最新一筆未確認收餐的訂單，送達時間 = 下單時間 + 各店「備餐＋外送」最大值（見 `src/prep_time/document.md`）。註冊方式：
+前台每一頁導覽列那一行的右邊會顯示「🛵 外送中・約 12 分鐘送達」。**ui 不知道訂單**，要由其他模組註冊 provider。目前由 `prep_time::registerPrepTimeFeature()` 註冊：從顧客最新一筆交易取出外送中的逐店訂單，送達時間 = 下單時間 + 各店「備餐＋外送」最大值（見 `src/prep_time/document.md`）。外送狀態由 `customer_orders` 管理；目前尚未接上店家實際出餐流程。註冊方式：
 
 ```cpp
 #include "ui/widgets.h"

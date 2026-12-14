@@ -60,12 +60,14 @@ TEST(OrderHistoryTest, LoadsOnlySelectedStoreAndMapsRealStatuses) {
               "L|3|201|排骨便當|100|1\n"
               "O|2|B12902002|2026-12-10 10:00|CARD|50|10|0|0|0|60|1\n"
               "S|2|4|10|椰林雞腿便當|50|10|10|0|0|60|COMPLETED\n"
-              "L|4|102|控肉便當|50|1\n");
+              "L|4|102|控肉便當|50|1\n"
+              "S|2|5|10|椰林雞腿便當|50|10|10|0|0|60|DELIVERING\n"
+              "L|5|103|招牌便當|50|1\n");
     std::vector<order_history::OrderRecord> orders;
     std::string error;
 
     ASSERT_TRUE(order_history::loadOrders(file.path(), 10, orders, error)) << error;
-    ASSERT_EQ(orders.size(), 2u);
+    ASSERT_EQ(orders.size(), 3u);
     EXPECT_EQ(orders.front().id, "#2");
     EXPECT_EQ(orders.front().studentId, "B12902001");
     EXPECT_FALSE(orders.front().nickname.empty());
@@ -74,6 +76,8 @@ TEST(OrderHistoryTest, LoadsOnlySelectedStoreAndMapsRealStatuses) {
     EXPECT_EQ(orders.front().orderedAt, "2026-12-11 12:30");
     EXPECT_EQ(orders.front().status, order_history::OrderStatus::Pending);
     EXPECT_EQ(orders.front().totalPrice, 115);
+    EXPECT_EQ(orders[1].id, "#5");
+    EXPECT_EQ(orders[1].status, order_history::OrderStatus::Delivering);
     EXPECT_EQ(orders.back().id, "#4");
     EXPECT_EQ(orders.back().status, order_history::OrderStatus::Completed);
 }
