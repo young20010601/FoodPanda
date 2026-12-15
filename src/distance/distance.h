@@ -57,6 +57,9 @@ void savePreference(const std::filesystem::path& path, const std::string& studen
                     const std::string& locationName);
 std::string loadPreference(const std::filesystem::path& path, const std::string& studentId);
 int haversineMeters(double fromLat, double fromLon, double toLat, double toLon);
+std::string formatRoute(const std::string& originName,
+                        const std::string& storeArea,
+                        const std::string& storeName);
 
 }  // namespace distance
 

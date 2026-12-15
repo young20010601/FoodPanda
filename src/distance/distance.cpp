@@ -211,6 +211,13 @@ Estimate DistanceStore::estimate(const Location& origin, const std::string& stor
     return result;
 }
 
+std::string formatRoute(const std::string& originName,
+                        const std::string& storeArea,
+                        const std::string& storeName) {
+    const std::string area = storeArea.empty() ? "未知商圈" : storeArea;
+    return originName + " → " + area + " → " + storeName;
+}
+
 void savePreference(const std::filesystem::path& path, const std::string& studentId,
                     const std::string& locationName) {
     if (studentId.empty()) {

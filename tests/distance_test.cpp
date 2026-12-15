@@ -48,3 +48,10 @@ TEST(DistanceTest, SavesAndLoadsPreferenceByStudentId) {
 
     std::filesystem::remove(path);
 }
+
+TEST(DistanceTest, FormatsTextDeliveryRoute) {
+    EXPECT_EQ(distance::formatRoute("台大總圖", "公館", "笑嘻嘻"),
+              "台大總圖 → 公館 → 笑嘻嘻");
+    EXPECT_EQ(distance::formatRoute("台大總圖", "", "笑嘻嘻"),
+              "台大總圖 → 未知商圈 → 笑嘻嘻");
+}
