@@ -601,6 +601,8 @@ void registerScheduleFeature(const std::filesystem::path& path) {
         const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
         reservations().load(path);
     }
+    // 畫首頁前、直接按 Enter 重新整理時重新讀預約（另一個視窗剛新增或取消的也看得到）
+    ui::addDataRefresher([] { reservations().refresh(); });
     ui::registerFeature(ui::Feature::ScheduledOrder, [](ui::Io& io) {
         submitDueReservations();  // 打開預約畫面前，先把到時間的送出（裡面會重新讀檔）
         runSchedule(io, reservations(), menu::catalog(), nowTaipei);
