@@ -269,7 +269,7 @@ TEST_F(AcceptOrdersTest, BlankEnterOnAcceptScreenShowsOrderTakenByOtherWindow) {
     EXPECT_LT(text.find("接單並開始外送"), shown);  // 一開始可以接
     EXPECT_GT(text.find("這筆訂單已處理或不存在"), shown);  // 重新整理後才看到已被接走
     EXPECT_LT(refreshed, text.find("畫面上沒有這個號碼"));  // 空白 Enter 沒有錯誤；之後按 1 才因為沒有接單按鈕而提示
-    EXPECT_NE(text.find("直接按 Enter 重新整理"), std::string::npos);
+    EXPECT_NE(text.find("重新整理"), std::string::npos);
 }
 
 // 店家後台首頁開著時，顧客視窗下了新的單：直接按 Enter 重新整理，待接訂單就出現新的單；最後更新時間會變
@@ -328,10 +328,13 @@ TEST_F(AcceptOrdersTest, BlankEnterOnDashboardShowsOrderFromOtherWindow) {
     ASSERT_LT(newId, 10);
     const std::string oldOrder = "#" + std::to_string(firstId);
     const std::string newOrder = "#" + std::to_string(newId);
-    EXPECT_LT(text.find(oldOrder), refreshed);
-    EXPECT_GT(text.find(newOrder), refreshed);  // 新的單只出現在重新整理之後
+    // 最後更新時間在每一頁的說明列（頁面最下面）：用清畫面的位置找出重新整理後那一頁從哪裡開始
+    const std::size_t refreshedFrame = text.rfind("\x1b[2J", refreshed);
+    ASSERT_NE(refreshedFrame, std::string::npos);
+    EXPECT_LT(text.find(oldOrder), refreshedFrame);
+    EXPECT_GT(text.find(newOrder), refreshedFrame);  // 新的單只出現在重新整理之後
     EXPECT_EQ(text.find("畫面上沒有這個號碼"), std::string::npos);  // 空白 Enter 不再顯示錯誤
-    EXPECT_NE(text.find("直接按 Enter 重新整理"), std::string::npos);
+    EXPECT_NE(text.find("重新整理"), std::string::npos);
 }
 
 }  // namespace

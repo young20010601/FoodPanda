@@ -78,10 +78,8 @@ std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderSto
                     }) + " " + ui::t("接單並開始外送", "Accept and start delivery"));
                 }
             }
-            content.push_back(ui::paint(ui::lastUpdatedText(), ui::color::GRAY));
             return ui::box(content, boxWidth(), ui::color::LINE, "📥 " + ui::t("接單", "Accept order"));
-        },
-        {}, {}, ui::BlankInput::Refresh);
+        });
     if (!accepted) {
         return std::nullopt;
     }
