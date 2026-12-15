@@ -193,7 +193,7 @@ AI 寫 C++ 終端機程式時有一些固定習慣，剛好都踩在評分規則
 | `<windows.h>` 的 `Sleep()`、`SetConsoleMode()`、`SetConsoleOutputCP()` | Windows API | 延遲用 `std::this_thread::sleep_for`；ANSI 和中文顯示交給終端機設定 |
 | `#include <bits/stdc++.h>` | GCC 專用，不是標準標頭 | 用到什麼就 include 什麼 |
 | 可變長度陣列 `int a[n];`、`__int128`、`__builtin_popcount` | 編譯器擴充 | `std::vector`，或標準函式庫的對應功能（例如 `std::popcount`） |
-| nlohmann/json、SQLite、fmt 這類函式庫 | 第三方函式庫，header-only 也不行 | 自己定義文字檔格式，用 `std::fstream` 讀寫 |
+| nlohmann/json、SQLite、fmt 這類函式庫 | 第三方函式庫，header-only 也不行 | 自己定義文字檔格式；寫入 `data/` 的檔案請照 AGENTS.md 用 `src/common/safe_file.h` |
 | 呼叫網路 API、連資料庫（包含本機的 MySQL、SQLite） | 不能使用外部服務，程式必須能在斷網環境下完整執行 | 資料存成文字檔，放在 `data/` |
 | 產品的編譯設定把 gtest 連進去 | gtest 只能用在測試 | 產品和測試分成兩個編譯目標 |
 | 用 Python 產生測試資料、用 shell script 跑流程 | 只能用 C++ | 改用 C++ 寫，有疑慮先問助教 |
