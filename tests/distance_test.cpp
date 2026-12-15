@@ -2,8 +2,12 @@
 
 #include <filesystem>
 #include <fstream>
+#include <sstream>
+#include <utility>
 
 #include "distance/distance.h"
+#include "distance/screen.h"
+#include "ui/widgets.h"
 
 TEST(DistanceTest, HaversineReturnsZeroForSamePoint) {
     EXPECT_EQ(distance::haversineMeters(25.017622, 121.539510,
@@ -35,6 +39,36 @@ TEST(DistanceTest, LoadsDefaultsAndEstimatesFallbackArea) {
     std::filesystem::remove(rulePath);
 }
 
+TEST(DistanceTest, FindsPreciseStoreThenAreaThenDefaultMapPoint) {
+    const std::filesystem::path locationPath =
+        std::filesystem::temp_directory_path() / "foodpanda_distance_store_locations_test.txt";
+    const std::filesystem::path rulePath =
+        std::filesystem::temp_directory_path() / "foodpanda_distance_store_rules_test.txt";
+    {
+        std::ofstream output(locationPath);
+        output << "L|台大總圖|25.017622|121.539510\n";
+        output << "A|公館|25.013200|121.534500\n";
+        output << "S|7|25.014000|121.535000\n";
+    }
+    std::filesystem::remove(rulePath);
+
+    distance::DistanceStore store(locationPath, rulePath);
+    EXPECT_EQ(store.load(), 0);
+    const distance::Location* precise = store.findStoreLocation("公館", 7);
+    ASSERT_NE(precise, nullptr);
+    EXPECT_DOUBLE_EQ(precise->latitude, 25.014000);
+    EXPECT_EQ(precise->name, "7");
+    const distance::Location* area = store.findStoreLocation("公館", 8);
+    ASSERT_NE(area, nullptr);
+    EXPECT_EQ(area->name, "公館");
+    const distance::Location* fallback = store.findStoreLocation("未知", 8);
+    ASSERT_NE(fallback, nullptr);
+    EXPECT_EQ(fallback->name, "台大總圖");
+
+    std::filesystem::remove(locationPath);
+    std::filesystem::remove(rulePath);
+}
+
 TEST(DistanceTest, SavesAndLoadsPreferenceByStudentId) {
     const std::filesystem::path path =
         std::filesystem::temp_directory_path() / "foodpanda_distance_preferences_test.txt";
@@ -47,4 +81,66 @@ TEST(DistanceTest, SavesAndLoadsPreferenceByStudentId) {
     EXPECT_EQ(distance::loadPreference(path, "UNKNOWN"), "台大總圖");
 
     std::filesystem::remove(path);
+}
+
+TEST(DistanceTest, FormatsTextDeliveryRoute) {
+    EXPECT_EQ(distance::formatRoute("台大總圖", "公館", "笑嘻嘻"),
+              "台大總圖 → 公館 → 笑嘻嘻");
+    EXPECT_EQ(distance::formatRoute("台大總圖", "", "笑嘻嘻"),
+              "台大總圖 → 未知商圈 → 笑嘻嘻");
+}
+
+TEST(DistanceTest, PlotsCoordinatesWithNorthUpAndEastRight) {
+    const distance::Location start{"start", 25.0, 121.0};
+    const auto checkDirection = [&start](const distance::Location& destination, bool north, bool east) {
+        const std::vector<std::string> map = distance::formatMapDiagram(start, destination);
+        std::pair<int, int> startPosition{-1, -1};
+        std::pair<int, int> destinationPosition{-1, -1};
+        for (std::size_t row = 0; row < map.size(); ++row) {
+            const std::size_t startColumn = map[row].find('S');
+            if (startColumn != std::string::npos) {
+                startPosition = {static_cast<int>(row), static_cast<int>(startColumn)};
+            }
+            const std::size_t destinationColumn = map[row].find('D');
+            if (destinationColumn != std::string::npos) {
+                destinationPosition = {static_cast<int>(row), static_cast<int>(destinationColumn)};
+            }
+        }
+        ASSERT_GE(startPosition.first, 0);
+        ASSERT_GE(destinationPosition.first, 0);
+        EXPECT_EQ(destinationPosition.first < startPosition.first, north);
+        EXPECT_EQ(destinationPosition.second > startPosition.second, east);
+        EXPECT_NE(map.front().find('N'), std::string::npos);
+        EXPECT_NE(map[1].find('^'), std::string::npos);
+        EXPECT_NE(map[2].find('+'), std::string::npos);
+    };
+
+    checkDirection({"northeast", 25.01, 121.01}, true, true);
+    checkDirection({"northwest", 25.01, 120.99}, true, false);
+    checkDirection({"southwest", 24.99, 120.99}, false, false);
+    checkDirection({"southeast", 24.99, 121.01}, false, true);
+}
+
+TEST(DistanceTest, MarksOverlappingCoordinatesAsSharedPoint) {
+    const distance::Location samePoint{"same", 25.0, 121.0};
+    const std::vector<std::string> map = distance::formatMapDiagram(samePoint, samePoint);
+    bool sharedMarkerFound = false;
+    for (const std::string& row : map) {
+        sharedMarkerFound = sharedMarkerFound || row.find('X') != std::string::npos;
+    }
+    EXPECT_TRUE(sharedMarkerFound);
+}
+
+TEST(DistanceTest, DistanceScreenRendersVisibleMapNodes) {
+    ui::setAnimationsEnabled(false);
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+
+    distance::runDistanceScreen(io);
+
+    EXPECT_NE(out.str().find("S 起點："), std::string::npos);
+    EXPECT_NE(out.str().find("D 店家："), std::string::npos);
+    EXPECT_NE(out.str().find("座標示意直線，非實際道路"), std::string::npos);
+    EXPECT_NE(out.str().find("北方朝上"), std::string::npos);
 }
