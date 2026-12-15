@@ -1,10 +1,10 @@
 #include "prep_time/prep_time.h"
 
-#include <fstream>
 #include <map>
-#include <system_error>
+#include <sstream>
 
 #include "common/input.h"
+#include "common/safe_file.h"
 
 namespace prep_time {
 
@@ -18,7 +18,8 @@ std::filesystem::path& pathStorage() {
 // 讀出所有合法的「店家編號|分鐘」；格式不對或超出範圍的行直接略過
 std::map<int, int> readAll() {
     std::map<int, int> result;
-    std::ifstream input(pathStorage());
+    // 整個檔案一次讀進來（讀不到就當作沒有設定）；另一個視窗用原子寫入，不會讀到寫一半的檔
+    std::istringstream input(common::readFile(pathStorage()).value_or(""));
     while (const std::optional<std::string> line = common::readLine(input)) {
         const std::size_t bar = line->find('|');
         if (bar == std::string::npos) {
@@ -61,19 +62,21 @@ bool setMinutes(int storeId, int minutes, std::string& error) {
         error = "備餐時間要在 " + std::to_string(MIN_MINUTES) + "～" + std::to_string(MAX_MINUTES) + " 分鐘";
         return false;
     }
+    const std::filesystem::path& path = pathStorage();
+    // 上鎖後才讀檔再改：兩家店同時設定時，不會把對方剛存的設定蓋掉
+    const auto lock = common::FileLock::acquire(path);
+    if (!lock) {
+        error = "備餐時間資料正在被另一個視窗使用，存檔失敗，請再試一次。";
+        return false;
+    }
     std::map<int, int> all = readAll();
     all[storeId] = minutes;
 
-    const std::filesystem::path& path = pathStorage();
-    if (path.has_parent_path()) {
-        std::error_code ignored;
-        std::filesystem::create_directories(path.parent_path(), ignored);
-    }
-    std::ofstream output(path);
+    std::ostringstream output;
     for (const auto& [id, value] : all) {
         output << id << '|' << value << '\n';
     }
-    if (!output) {
+    if (!common::writeFileAtomically(path, output.str())) {
         error = "無法寫入 " + path.string();
         return false;
     }

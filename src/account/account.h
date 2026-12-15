@@ -73,10 +73,13 @@ public:
     // 從檔案讀入所有帳號。檔案不存在時建立含示範帳號的預設檔案。
     // 格式錯誤的行會略過；回傳略過的行數。
     int load(const std::filesystem::path& path);
-    // 寫回 load 時的檔案；寫不進去回傳 false
+    // 寫回 load 時的檔案（原子寫入）；寫不進去回傳 false
     bool save() const;
+    // 在鎖內重新讀檔（另一個視窗剛註冊的帳號）；搶不到鎖或讀不到時沿用手上的資料。登入前呼叫
+    void refresh();
 
-    // 註冊新帳號，studentId 會先 normalizeStudentId；成功時立刻寫入檔案。
+    // 註冊新帳號，studentId 會先 normalizeStudentId；先上鎖、重新讀檔再檢查學號有沒有重複，成功時立刻寫入檔案。
+    // 搶不到鎖時回傳 SaveFailed，帳號不會建立。
     // 系所一律用 departmentOf(學號) 查出來的，user.department 傳什麼都不會用到。
     RegisterResult registerUser(const common::User& user, const std::string& password);
     // 學號和密碼都對才回傳使用者資料
@@ -94,6 +97,8 @@ private:
     };
 
     void addDefaults();
+    // 呼叫前要先拿到鎖：讀得到檔案才重新讀，讀不到就保留記憶體資料（否則接著存檔會把其他帳號洗掉）
+    void reloadLocked();
 
     std::filesystem::path path_;
     std::vector<Account> accounts_;

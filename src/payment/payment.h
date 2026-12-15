@@ -67,7 +67,11 @@ std::optional<int> totalWithTip(int amountDue, int tipAmount);
 class PaymentCardStore {
 public:
     bool load(const std::filesystem::path& path, std::string& error);
+    // 原子寫入（先寫 .tmp 再換掉），另一個視窗不會讀到寫一半的檔
     bool save() const;
+    // 在鎖內重新讀檔（另一個視窗剛綁的卡）；搶不到鎖、讀不到或格式錯誤時沿用手上的資料。顯示前呼叫
+    void refresh();
+    // 新增、刪除、設定預設卡都先上鎖、重新讀檔再改；搶不到鎖回傳 StorageUnavailable，什麼都沒改
 
     CardOperationResult addCard(const std::string& studentId, const std::string& cardNumber,
                                 const std::string& expiry, const std::string& cvv);
@@ -87,6 +91,10 @@ private:
     int nextCardId_ = 1;
     std::vector<CreditCard> cards_;
     bool storageReady_ = false;
+    mutable std::string snapshot_;
+
+    // 呼叫前要先拿到鎖：檔案內容跟上次讀到／寫出的不一樣才重新讀；讀進另一份，成功才換掉
+    void reloadLocked();
 };
 
 PaymentResult completePayment(const PaymentCardStore& cards, const std::string& studentId,

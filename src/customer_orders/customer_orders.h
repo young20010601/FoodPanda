@@ -84,6 +84,8 @@ class OrderStore {
 public:
     bool load(const std::filesystem::path& path, std::string& error);
     bool save(std::string& error) const;
+    // 在鎖內重新讀檔（另一個視窗剛存的資料）；讀失敗時保留原本的資料。顯示前呼叫
+    bool refresh(std::string& error);
 
     std::optional<int> add(OrderRecord order, std::string& error);
     bool markDelivering(int storeOrderId, int storeId, std::string& error);
@@ -101,7 +103,12 @@ public:
     bool ready() const { return ready_; }
 
 private:
+    // 呼叫前要先拿到鎖：重新讀檔，成功才換掉目前的資料
+    bool reloadLocked(std::string& error);
+
     std::filesystem::path path_;
+    // 上次讀到或寫出的檔案內容：重新讀檔時內容一樣就不動資料，呼叫端手上的指標不會失效
+    mutable std::string snapshot_;
     std::vector<OrderRecord> orders_;
     std::map<std::string, int> monthlyBudgets_;
     int nextId_ = 1;

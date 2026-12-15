@@ -1,0 +1,139 @@
+#include "common/safe_file.h"
+
+#include <fstream>
+#include <iterator>
+#include <system_error>
+#include <thread>
+#include <utility>
+
+namespace common {
+
+namespace {
+
+constexpr int RENAME_RETRIES = 100;
+constexpr std::chrono::milliseconds RENAME_RETRY_DELAY{20};
+
+// 目錄存在而且超過 staleAfter 沒更新：是當掉的程式留下的
+bool isStale(const std::filesystem::path& directory, std::chrono::milliseconds staleAfter) {
+    std::error_code ec;
+    const auto modified = std::filesystem::last_write_time(directory, ec);
+    return !ec && std::filesystem::file_time_type::clock::now() - modified > staleAfter;
+}
+
+// 清掉殘留的鎖。先搶「.lock.clean」這把小鎖再檢查一次，避免兩個程式同時清：
+// 不然 A 清掉舊鎖、建好新鎖後，B 可能把 A 的新鎖當成舊鎖刪掉
+void removeStaleLock(const std::filesystem::path& directory, std::chrono::milliseconds staleAfter) {
+    std::filesystem::path cleaner = directory;
+    cleaner += ".clean";
+    std::error_code ec;
+    if (!std::filesystem::create_directory(cleaner, ec)) {
+        // 清的人自己也當掉了（只會發生在清除那一瞬間）：小鎖也一樣過期就清掉，下次再試
+        if (isStale(cleaner, staleAfter)) {
+            std::filesystem::remove(cleaner, ec);
+        }
+        return;
+    }
+    if (isStale(directory, staleAfter)) {
+        std::filesystem::remove(directory, ec);
+    }
+    std::filesystem::remove(cleaner, ec);
+}
+
+}  // namespace
+
+std::filesystem::path lockPathOf(const std::filesystem::path& file) {
+    std::filesystem::path directory = file;
+    directory += ".lock";
+    return directory;
+}
+
+std::optional<FileLock> FileLock::acquire(const std::filesystem::path& file, const LockOptions& options) {
+    const std::filesystem::path directory = lockPathOf(file);
+    std::error_code ec;
+    if (directory.has_parent_path()) {
+        std::filesystem::create_directories(directory.parent_path(), ec);  // data/ 不存在時先建立
+    }
+    // 逾時用「累計等了多久」算，不看時鐘：測試換掉 sleep 就能檢查等待，不用真的等
+    for (std::chrono::milliseconds waited{0};; waited += options.retryEvery) {
+        if (std::filesystem::create_directory(directory, ec)) {
+            return FileLock(directory);
+        }
+        if (isStale(directory, options.staleAfter)) {
+            removeStaleLock(directory, options.staleAfter);
+            continue;
+        }
+        if (waited >= options.timeout) {
+            return std::nullopt;
+        }
+        if (options.sleep) {
+            options.sleep(options.retryEvery);
+        } else {
+            std::this_thread::sleep_for(options.retryEvery);
+        }
+    }
+}
+
+FileLock::FileLock(std::filesystem::path directory) : directory_(std::move(directory)) {}
+
+FileLock::FileLock(FileLock&& other) noexcept : directory_(std::exchange(other.directory_, {})) {}
+
+FileLock& FileLock::operator=(FileLock&& other) noexcept {
+    if (this != &other) {
+        release();
+        directory_ = std::exchange(other.directory_, {});
+    }
+    return *this;
+}
+
+FileLock::~FileLock() { release(); }
+
+void FileLock::release() noexcept {
+    if (!directory_.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(directory_, ec);
+        directory_.clear();
+    }
+}
+
+bool writeFileAtomically(const std::filesystem::path& file, const std::string& content) {
+    std::filesystem::path temporary = file;
+    temporary += ".tmp";
+    std::error_code ec;
+    {
+        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+        output << content;
+        output.close();  // 關檔時才真正寫進磁碟，關完再檢查
+        if (!output) {
+            std::filesystem::remove(temporary, ec);
+            return false;
+        }
+    }
+    for (int attempt = 0; attempt < RENAME_RETRIES; ++attempt) {
+        std::filesystem::rename(temporary, file, ec);
+        if (!ec) {
+            return true;
+        }
+        std::this_thread::sleep_for(RENAME_RETRY_DELAY);
+    }
+    std::filesystem::remove(temporary, ec);
+    return false;
+}
+
+std::optional<std::string> readFile(const std::filesystem::path& file) {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(file, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    std::ifstream input(file, std::ios::binary);
+    if (!input) {
+        return std::nullopt;
+    }
+    std::string content(std::istreambuf_iterator<char>(input), {});
+    if (input.bad() || content.size() != size) {
+        return std::nullopt;
+    }
+    return content;
+}
+
+}  // namespace common

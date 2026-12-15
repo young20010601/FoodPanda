@@ -9,6 +9,7 @@
 #include <system_error>
 
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "ui/widgets.h"
 
 namespace account {
@@ -306,15 +307,28 @@ bool AccountStore::save() const {
     if (path_.has_parent_path()) {
         std::filesystem::create_directories(path_.parent_path(), ec);
     }
-    std::ofstream file(path_);
-    if (!file) {
-        return false;
-    }
+    std::ostringstream file;
     for (const auto& a : accounts_) {
         file << a.user.studentId << SEPARATOR << a.user.nickname << SEPARATOR << a.user.department << SEPARATOR
              << a.salt << SEPARATOR << a.passwordHash << '\n';
     }
-    return static_cast<bool>(file);
+    // 先寫暫存檔再整個換掉，另一個視窗不會讀到寫一半的檔
+    return common::writeFileAtomically(path_, file.str());
+}
+
+void AccountStore::reloadLocked() {
+    if (!path_.empty() && common::readFile(path_)) {
+        load(path_);
+    }
+}
+
+void AccountStore::refresh() {
+    if (path_.empty()) {
+        return;
+    }
+    if (const auto lock = common::FileLock::acquire(path_)) {
+        reloadLocked();
+    }
 }
 
 RegisterResult AccountStore::registerUser(const common::User& user, const std::string& password) {
@@ -323,6 +337,12 @@ RegisterResult AccountStore::registerUser(const common::User& user, const std::s
     if (!isValidStudentId(u.studentId)) {
         return RegisterResult::InvalidStudentId;
     }
+    // 兩個視窗同時註冊時：上鎖後重新讀檔，另一個視窗剛註冊的帳號不會被蓋掉，同一個學號也不會註冊兩次
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return RegisterResult::SaveFailed;
+    }
+    reloadLocked();
     if (contains(u.studentId)) {
         return RegisterResult::DuplicateStudentId;
     }

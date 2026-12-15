@@ -12,6 +12,7 @@
 
 #include "account/account.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "menu/menu.h"
 
 namespace customer_orders {
@@ -20,6 +21,8 @@ namespace {
 
 constexpr char SEPARATOR = '|';
 constexpr const char* FILE_HEADER = "CUSTOMER_ORDERS";
+// 另一個視窗拿著鎖太久（8 秒）時的訊息
+constexpr const char* BUSY_MESSAGE = "訂單資料正在被另一個視窗使用，存檔失敗，請再試一次。";
 constexpr std::size_t ORDER_FIELDS = 12;
 constexpr std::size_t STORE_ORDER_FIELDS = 12;
 constexpr std::size_t ITEM_FIELDS = 6;
@@ -270,6 +273,8 @@ bool OrderStore::load(const std::filesystem::path& path, std::string& error) {
         return true;
     }
 
+    // 快照要在解析之前讀：檔案剛好被另一個視窗換掉時，快照只會比解析的資料舊（下次多重新讀一次），不會比較新而漏讀
+    const std::string snapshot = common::readFile(path_).value_or("");
     std::ifstream input(path_, std::ios::binary);
     if (!input) {
         error = "無法讀取顧客訂單資料檔。";
@@ -381,6 +386,7 @@ bool OrderStore::load(const std::filesystem::path& path, std::string& error) {
     monthlyBudgets_ = std::move(parsedBudgets);
     nextId_ = nextId;
     ready_ = true;
+    snapshot_ = snapshot;
     return true;
 }
 
@@ -399,41 +405,49 @@ bool OrderStore::save(std::string& error) const {
         }
     }
 
-    std::filesystem::path temporaryPath = path_;
-    temporaryPath += ".tmp";
-    {
-        std::ofstream output(temporaryPath, std::ios::binary | std::ios::trunc);
-        if (!output) {
-            error = "無法建立顧客訂單暫存檔。";
-            return false;
-        }
-        output << FILE_HEADER << "|1|" << nextId_ << '\n';
-        for (const OrderRecord& order : orders_) {
-            if (!writeOrder(output, order)) {
-                error = "寫入顧客訂單資料失敗。";
-                output.close();
-                std::filesystem::remove(temporaryPath, filesystemError);
-                return false;
-            }
-        }
-        for (const auto& [studentId, amount] : monthlyBudgets_) {
-            output << "B|" << studentId << '|' << amount << '\n';
-        }
-        output.flush();
-        if (!output) {
+    std::ostringstream output;
+    output << FILE_HEADER << "|1|" << nextId_ << '\n';
+    for (const OrderRecord& order : orders_) {
+        if (!writeOrder(output, order)) {
             error = "寫入顧客訂單資料失敗。";
-            output.close();
-            std::filesystem::remove(temporaryPath, filesystemError);
             return false;
         }
     }
-
-    std::filesystem::rename(temporaryPath, path_, filesystemError);
-    if (filesystemError) {
-        error = "無法完成顧客訂單資料保存：" + filesystemError.message();
-        std::filesystem::remove(temporaryPath, filesystemError);
+    for (const auto& [studentId, amount] : monthlyBudgets_) {
+        output << "B|" << studentId << '|' << amount << '\n';
+    }
+    // 先寫暫存檔再整個換掉，另一個視窗不會讀到寫一半的檔
+    if (!common::writeFileAtomically(path_, output.str())) {
+        error = "無法完成顧客訂單資料保存，存檔失敗，請再試一次。";
         return false;
     }
+    snapshot_ = output.str();
+    return true;
+}
+
+bool OrderStore::refresh(std::string& error) {
+    error.clear();
+    if (path_.empty()) {
+        return ready_;
+    }
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) {
+        error = BUSY_MESSAGE;
+        return false;
+    }
+    return reloadLocked(error);
+}
+
+bool OrderStore::reloadLocked(std::string& error) {
+    const std::optional<std::string> current = common::readFile(path_);
+    if (current && *current == snapshot_) {
+        return true;  // 沒有別的視窗改過
+    }
+    OrderStore fresh;
+    if (!fresh.load(path_, error)) {
+        return false;
+    }
+    *this = std::move(fresh);
     return true;
 }
 
@@ -441,6 +455,15 @@ std::optional<int> OrderStore::add(OrderRecord order, std::string& error) {
     error.clear();
     if (!ready_) {
         error = "顧客訂單資料尚未成功載入。";
+        return std::nullopt;
+    }
+    // 上鎖後重新讀檔，改的是另一個視窗存完的最新資料，編號也在這之後才決定
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) {
+        error = BUSY_MESSAGE;
+        return std::nullopt;
+    }
+    if (!reloadLocked(error)) {
         return std::nullopt;
     }
     const std::size_t idsNeeded = order.stores.size() + 1;
@@ -478,6 +501,15 @@ bool OrderStore::markCompleted(int storeOrderId, const std::string& studentId, s
         error = "顧客訂單資料尚未成功載入。";
         return false;
     }
+    // 上鎖後重新讀檔，改的是另一個視窗存完的最新資料，編號也在這之後才決定
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) {
+        error = BUSY_MESSAGE;
+        return false;
+    }
+    if (!reloadLocked(error)) {
+        return false;
+    }
     for (OrderRecord& order : orders_) {
         if (order.studentId != studentId) {
             continue;
@@ -507,6 +539,15 @@ bool OrderStore::markDelivering(int storeOrderId, int storeId, std::string& erro
     error.clear();
     if (!ready_) {
         error = "顧客訂單資料尚未成功載入。";
+        return false;
+    }
+    // 上鎖後重新讀檔，改的是另一個視窗存完的最新資料，編號也在這之後才決定
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) {
+        error = BUSY_MESSAGE;
+        return false;
+    }
+    if (!reloadLocked(error)) {
         return false;
     }
     for (OrderRecord& order : orders_) {
@@ -540,6 +581,15 @@ bool OrderStore::setMonthlyBudget(const std::string& studentId, int amount, std:
     error.clear();
     if (!ready_) {
         error = "顧客訂單資料尚未成功載入。";
+        return false;
+    }
+    // 上鎖後重新讀檔，改的是另一個視窗存完的最新資料，編號也在這之後才決定
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) {
+        error = BUSY_MESSAGE;
+        return false;
+    }
+    if (!reloadLocked(error)) {
         return false;
     }
     if (!account::isValidStudentId(studentId) || amount <= 0) {

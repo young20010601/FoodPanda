@@ -54,8 +54,10 @@ class ReviewStore {
 public:
     // 讀入評論；檔案不存在時建立空檔。格式錯誤的行會略過，回傳略過的行數
     int load(const std::filesystem::path& path);
-    // 寫回 load 時的檔案；寫不進去回傳 false
+    // 寫回 load 時的檔案（原子寫入）；寫不進去回傳 false
     bool save() const;
+    // 在鎖內重新讀檔（另一個視窗剛寫的評論、回覆）；搶不到鎖或讀不到時沿用手上的資料。顯示前呼叫
+    void refresh();
 
     // 新增一則評論（id、reply 會被忽略）並存檔，回傳新的編號。
     // 學號、暱稱、訂單或店家編號、星等、文字不對、這筆店家訂單已經評過，或寫不進資料檔，回傳 0，什麼都不改
@@ -75,10 +77,12 @@ public:
     bool reply(int id, const std::string& text);
 
 private:
-    // 已經 load 過、檔案也讀得到時重新讀檔（add、reply 修改前呼叫）
+    // 已經 load 過、檔案也讀得到時重新讀檔（add、reply 修改前呼叫，呼叫前要先拿到鎖）。
+    // 內容跟上次讀到／寫出的一樣就不動，原本拿到的指標不會失效
     void reloadIfLoaded();
 
     std::filesystem::path path_;
+    mutable std::string snapshot_;
     std::vector<Review> reviews_;
     int nextId_ = 1;
 };

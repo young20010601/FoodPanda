@@ -1,4 +1,7 @@
 #include <filesystem>
+#include <algorithm>
+#include <thread>
+#include <mutex>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -490,6 +493,53 @@ TEST_F(ScheduleFileTest, ToOrderPassesCustomerOrdersChecks) {
 
     // 沒付款的舊預約轉不出訂單
     EXPECT_FALSE(schedule::toOrder({0, ME.studentId, at(NOW), 7, {{701, 1}}}).has_value());
+}
+
+// 兩個視窗各自讀進預約後各新增一筆：兩筆都在、編號不同
+TEST_F(ScheduleFileTest, TwoWindowsAddingBookingsKeepBothWithDistinctIds) {
+    schedule::ScheduleStore a;
+    schedule::ScheduleStore b;
+    a.load(path_);
+    b.load(path_);
+    const int first = a.add(paidReservation(ME.studentId, "2026-12-07 12:00"));
+    const int second = b.add(paidReservation(OTHER.studentId, "2026-12-07 12:30"));
+    EXPECT_NE(first, second);
+    schedule::ScheduleStore reloaded;
+    reloaded.load(path_);
+    EXPECT_NE(reloaded.find(first), nullptr);
+    EXPECT_NE(reloaded.find(second), nullptr);
+}
+
+// 顧客視窗和店家視窗同時啟動，都去送出到期的預約：每一筆只會送出一次
+TEST_F(ScheduleFileTest, TwoProgramsSubmittingDueBookingsSendEachOnce) {
+    {
+        schedule::ScheduleStore setup;
+        setup.load(path_);
+        for (int i = 0; i < 20; ++i) {
+            setup.add(paidReservation(ME.studentId, "2026-12-07 09:30"));
+        }
+    }
+    std::mutex mutex;
+    std::vector<int> sent;
+    const auto program = [&] {
+        schedule::ScheduleStore store;
+        store.load(path_);
+        schedule::submitDue(store, at(NOW), [&](const schedule::Reservation& r, std::string&) {
+            const std::lock_guard<std::mutex> guard(mutex);
+            sent.push_back(r.id);
+            return true;
+        });
+    };
+    std::thread customer(program);
+    std::thread shop(program);
+    customer.join();
+    shop.join();
+    std::sort(sent.begin(), sent.end());
+    EXPECT_EQ(sent.size(), 20u);
+    EXPECT_EQ(std::adjacent_find(sent.begin(), sent.end()), sent.end());
+    schedule::ScheduleStore reloaded;
+    reloaded.load(path_);
+    EXPECT_TRUE(reloaded.duePaid(at(NOW)).empty());
 }
 
 TEST_F(ScheduleFileTest, SubmitDueSendsOnlyDuePaidBookings) {

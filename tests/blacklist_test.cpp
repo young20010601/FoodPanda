@@ -1,7 +1,10 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -65,6 +68,64 @@ TEST(BlacklistTest, SavesRecordAndReloadsIt) {
     EXPECT_EQ(records.front().aliasId, aliases.front().id);
     EXPECT_EQ(records.front().storeId, 1);
     EXPECT_EQ(records.front().behavior, "店內大聲吵架");
+}
+
+// 兩家店的後台視窗各自讀進紀錄後各加一筆：兩筆都在、編號不重複；另一邊 refresh() 後看得到
+TEST(BlacklistTest, TwoStoreWindowsKeepBothRecords) {
+    TemporaryBlacklist file;
+    blacklist::BlacklistStore shopA;
+    blacklist::BlacklistStore shopB;
+    std::string error;
+    ASSERT_TRUE(shopA.load(file.path(), error)) << error;
+    ASSERT_TRUE(shopB.load(file.path(), error)) << error;
+
+    ASSERT_EQ(shopA.addAlias("B12902001", "暴怒哥"), blacklist::AddResult::Ok);
+    const int alias = shopA.aliasesOf("B12902001").front().id;
+    ASSERT_EQ(shopA.addRecord("B12902001", alias, 1, "店內大聲吵架", "2026-12-08 18:30"), blacklist::AddResult::Ok);
+    // shopB 手上還是舊資料，但新增前會重新讀檔，所以找得到 A 店剛建的奧客名
+    ASSERT_EQ(shopB.addRecord("B12902001", alias, 2, "訂了不取", "2026-12-09 12:00"), blacklist::AddResult::Ok);
+
+    EXPECT_EQ(shopA.recordCount("B12902001"), 1u);
+    shopA.refresh();
+    const auto records = shopA.recordsOf("B12902001");
+    ASSERT_EQ(records.size(), 2u);
+    EXPECT_NE(records[0].id, records[1].id);
+}
+
+// 4 個後台視窗同時各加 5 筆紀錄：20 筆都在、編號不重複
+TEST(BlacklistTest, ConcurrentWindowsKeepEveryRecord) {
+    TemporaryBlacklist file;
+    int alias = 0;
+    {
+        blacklist::BlacklistStore setup;
+        std::string error;
+        ASSERT_TRUE(setup.load(file.path(), error)) << error;
+        ASSERT_EQ(setup.addAlias("B12902001", "暴怒哥"), blacklist::AddResult::Ok);
+        alias = setup.aliasesOf("B12902001").front().id;
+    }
+    std::vector<std::thread> windows;
+    for (int w = 1; w <= 4; ++w) {
+        windows.emplace_back([&file, alias, w] {
+            blacklist::BlacklistStore window;
+            std::string error;
+            EXPECT_TRUE(window.load(file.path(), error)) << error;
+            for (int i = 0; i < 5; ++i) {
+                EXPECT_EQ(window.addRecord("B12902001", alias, w, "第" + std::to_string(i) + "次", "2026-12-08 18:30"),
+                          blacklist::AddResult::Ok);
+            }
+        });
+    }
+    for (auto& window : windows) {
+        window.join();
+    }
+    blacklist::BlacklistStore reloaded;
+    std::string error;
+    ASSERT_TRUE(reloaded.load(file.path(), error)) << error;
+    std::set<int> ids;
+    for (const auto& record : reloaded.recordsOf("B12902001")) {
+        ids.insert(record.id);
+    }
+    EXPECT_EQ(ids.size(), 20u);
 }
 
 TEST(BlacklistTest, CreatedAtIsTaipeiTime) {

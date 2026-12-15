@@ -6,6 +6,7 @@
 
 #include "account/account.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "menu/screen.h"
 #include "ui/app.h"
 #include "ui/features.h"
@@ -91,6 +92,7 @@ bool doLogin(ui::Io& io, StoreAccountStore& store) {
             if (*password == "0") {
                 break;
             }
+            store.refresh();  // 另一個後台視窗剛建立的帳號也能登入
             const auto storeId = store.login(*username, *password);
             if (!storeId) {
                 const std::string error =
@@ -189,6 +191,7 @@ bool runStoreAccountScreen(ui::Io& io, StoreAccountStore& store, const std::stri
     loggedInStoreId().reset();
     std::string notice = initialNotice;
     while (true) {
+        store.refresh();  // 每次回到這個選單都重新讀檔，尚未認領的店家數跟著另一個視窗更新
         const auto unclaimed = store.unclaimedStores();
         ui::Block lines = {
             ui::t("請先登入店家帳號，或建立尚未認領店家的帳號。", "Log in or create an account for an unclaimed store."),
@@ -223,7 +226,12 @@ void registerStoreAccountFeature(const std::filesystem::path& path) {
         [runtime, path](ui::Io& io) {
             if (!runtime->loaded) {
                 int skippedRows = 0;
-                if (!runtime->store.load(path, skippedRows, runtime->loadError)) {
+                bool loaded = false;
+                {
+                    const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
+                    loaded = runtime->store.load(path, skippedRows, runtime->loadError);
+                }
+                if (!loaded) {
                     showLoadFailure(io, runtime->loadError);
                     return false;
                 }

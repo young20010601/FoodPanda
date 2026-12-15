@@ -57,10 +57,11 @@ class ComplaintStore {
 public:
     // 讀入客訴；檔案不存在時建立空檔。格式錯誤的行會略過，回傳略過的行數
     int load(const std::filesystem::path& path);
-    // 寫回 load 時的檔案；寫不進去回傳 false
+    // 寫回 load 時的檔案（原子寫入）；寫不進去回傳 false
     bool save() const;
-    // 重新讀 load 時的檔案，看得到另一個同時開著的程式（前台／後台）剛寫的客訴；
-    // 還沒 load、檔案不存在或打不開時保留記憶體裡的資料。之前拿到的 Complaint 指標會失效
+    // 在鎖內重新讀 load 時的檔案，看得到另一個同時開著的程式（前台／後台）剛寫的客訴；
+    // 還沒 load、檔案不存在、打不開或搶不到鎖時保留記憶體裡的資料。
+    // 檔案有被改過時，之前拿到的 Complaint 指標會失效（沒改過就不動）
     void reload();
 
     // 新增一筆客訴（id、status、reply 會被忽略，一律是新編號、待處理、沒有回覆）並存檔，回傳新的編號。
@@ -82,7 +83,11 @@ public:
     bool resolve(int id, Status status, const std::string& reply);
 
 private:
+    // 呼叫前要先拿到鎖：檔案內容跟上次讀到／寫出的不一樣才重新讀
+    void reloadLocked();
+
     std::filesystem::path path_;
+    mutable std::string snapshot_;
     std::vector<Complaint> complaints_;
     int nextId_ = 1;
 };

@@ -100,6 +100,32 @@ TEST_F(AdsTest, PublishesPersistsAndRestrictsUnpublishingToOwner) {
     EXPECT_FALSE(reloaded.advertisement().has_value());
 }
 
+// 前台和兩個後台視窗各自讀進廣告：前台 refresh() 看得到新廣告；
+// 舊畫面的店家撤下廣告前會重新讀檔，不會把別家店剛發布的廣告撤掉
+TEST_F(AdsTest, WindowsSeeEachOthersAdsAndDoNotUndoThem) {
+    std::string error;
+    ads::AdsStore front;
+    ads::AdsStore shopA;
+    ads::AdsStore shopB;
+    ASSERT_TRUE(front.load(adsPath_, menu::catalog(), error)) << error;
+    ASSERT_TRUE(shopA.load(adsPath_, menu::catalog(), error)) << error;
+    ASSERT_TRUE(shopB.load(adsPath_, menu::catalog(), error)) << error;
+
+    ASSERT_EQ(shopA.publish(2, "A 店廣告", menu::catalog()), ads::Result::Ok);
+    EXPECT_FALSE(front.advertisement().has_value());
+    EXPECT_TRUE(front.refresh());
+    ASSERT_TRUE(front.advertisement());
+    EXPECT_EQ(front.advertisement()->message, "A 店廣告");
+    EXPECT_FALSE(front.refresh());  // 沒有再改過：不用重新讀
+
+    ASSERT_EQ(shopB.publish(3, "B 店廣告", menu::catalog()), ads::Result::Ok);  // 單一版位，最新發布的取代
+    EXPECT_EQ(shopA.unpublish(2), ads::Result::NotOwner);  // A 的畫面還以為是自己的廣告，重新讀檔後發現已被取代
+    ads::AdsStore reloaded;
+    ASSERT_TRUE(reloaded.load(adsPath_, menu::catalog(), error)) << error;
+    ASSERT_TRUE(reloaded.advertisement());
+    EXPECT_EQ(reloaded.advertisement()->storeId, 3);
+}
+
 TEST_F(AdsTest, CancellingReplacementKeepsCurrentAdvertisement) {
     ads::AdsStore store;
     std::string error;

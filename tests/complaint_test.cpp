@@ -1,12 +1,16 @@
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <set>
+#include <thread>
 #include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include "account/account.h"
+#include "common/safe_file.h"
 #include "complaint/complaint.h"
 #include "complaint/screen.h"
 #include "menu/menu.h"
@@ -191,6 +195,50 @@ TEST_F(ComplaintFileTest, TwoProgramsDoNotOverwriteEachOther) {
     std::filesystem::create_directory(path_);
     EXPECT_EQ(store_.add(draft(1, 13)), 0);
     EXPECT_EQ(store_.ofStore(1).size(), 2u);
+}
+
+// 顧客視窗打開客訴前 reload()，就看得到店家視窗剛處理的結果和回覆
+TEST_F(ComplaintFileTest, CustomerSeesStoreDecisionAfterReload) {
+    complaint::ComplaintStore backend;
+    backend.load(path_);
+    const int id = store_.add(draft(1, 10));
+    ASSERT_GT(id, 0);
+    ASSERT_TRUE(backend.resolve(id, complaint::Status::Accepted, "已退款"));
+    EXPECT_EQ(store_.find(id)->status, complaint::Status::Pending);
+    store_.reload();
+    EXPECT_EQ(store_.find(id)->status, complaint::Status::Accepted);
+    EXPECT_EQ(store_.find(id)->reply, "已退款");
+}
+
+// 4 個視窗同時各送 10 筆客訴：40 筆都在、編號不重複、沒有留下鎖
+TEST_F(ComplaintFileTest, ConcurrentWindowsKeepEveryComplaintWithDistinctIds) {
+    std::vector<std::thread> windows;
+    std::atomic<int> failures{0};
+    for (int w = 0; w < 4; ++w) {
+        windows.emplace_back([this, w, &failures] {
+            complaint::ComplaintStore window;
+            window.load(path_);
+            for (int i = 0; i < 10; ++i) {
+                if (window.add(draft(1, w * 100 + i + 1)) == 0) {
+                    ++failures;
+                }
+            }
+        });
+    }
+    for (auto& window : windows) {
+        window.join();
+    }
+    EXPECT_EQ(failures, 0);
+    complaint::ComplaintStore reloaded;
+    reloaded.load(path_);
+    const auto all = reloaded.ofStore(1);
+    ASSERT_EQ(all.size(), 40u);
+    std::set<int> ids;
+    for (const auto* c : all) {
+        ids.insert(c->id);
+    }
+    EXPECT_EQ(ids.size(), 40u);
+    EXPECT_FALSE(std::filesystem::exists(common::lockPathOf(path_)));
 }
 
 TEST_F(ComplaintFileTest, SkipsBrokenLines) {

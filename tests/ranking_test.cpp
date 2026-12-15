@@ -2,6 +2,8 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -74,6 +76,31 @@ TEST_F(RankingTest, RecordOrderAddsOneAndSaves) {
     EXPECT_EQ(reloaded.load(path_), 0);
     EXPECT_EQ(reloaded.ordersOf("森林系"), 6);
     EXPECT_EQ(reloaded.ordersOf("生機系"), 1);
+}
+
+// 顧客視窗和店家視窗（自動送出預約）同時記訂單：4 個執行緒各記 10 筆，一筆都不少；另一個視窗 refresh() 看得到
+TEST_F(RankingTest, ConcurrentWindowsNeverLoseOrders) {
+    writeFile("森林系|4\n");
+    ranking::RankingStore other;
+    other.load(path_);
+    std::vector<std::thread> windows;
+    for (int w = 0; w < 4; ++w) {
+        windows.emplace_back([this] {
+            ranking::RankingStore window;
+            window.load(path_);
+            for (int i = 0; i < 10; ++i) {
+                EXPECT_TRUE(window.recordOrder(userOf("森林系")));
+            }
+        });
+    }
+    for (auto& window : windows) {
+        window.join();
+    }
+    ranking::RankingStore reloaded;
+    reloaded.load(path_);
+    EXPECT_EQ(reloaded.ordersOf("森林系"), 44);
+    EXPECT_TRUE(other.refresh());
+    EXPECT_EQ(other.ordersOf("森林系"), 44);
 }
 
 TEST_F(RankingTest, RecordOrderRejectsUnknownDepartment) {

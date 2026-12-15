@@ -152,7 +152,11 @@ enum class AbandonedMealResult {
 class AbandonedMealStore {
 public:
     bool load(const std::filesystem::path& path, std::string& error);
+    // 原子寫入（先寫 .tmp 再換掉），另一個視窗不會讀到寫一半的檔
     bool save() const;
+    // 呼叫前要先拿到資料檔的鎖：檔案內容跟上次讀到／寫出的不一樣才重新讀；讀不到或格式錯誤時沿用手上的資料。
+    // 有重新讀回傳 true（之前拿到的 AbandonedMealOffer 指標會失效）
+    bool reload();
 
     std::optional<int> publish(const std::string& sellerStudentId, int storeId, const std::string& storeName,
                                int itemId, const std::string& itemName, int originalPrice);
@@ -169,6 +173,7 @@ private:
     int nextOfferId_ = 1;
     std::vector<AbandonedMealOffer> offers_;
     bool storageReady_ = false;
+    mutable std::string snapshot_;
 };
 
 int abandonedMealPrice(int originalPrice);
@@ -205,7 +210,11 @@ enum class GroupOrderResult {
 class GroupOrderStore {
 public:
     bool load(const std::filesystem::path& path, std::string& error);
+    // 原子寫入（先寫 .tmp 再換掉），另一個視窗不會讀到寫一半的檔
     bool save() const;
+    // 呼叫前要先拿到資料檔的鎖：檔案內容跟上次讀到／寫出的不一樣才重新讀；讀不到或格式錯誤時沿用手上的資料。
+    // 有重新讀回傳 true（之前拿到的 GroupOrder 指標會失效）
+    bool reload();
 
     std::optional<std::string> create(const std::string& studentId, int storeId);
     GroupOrderResult join(const std::string& code, const std::string& studentId);
@@ -227,6 +236,7 @@ private:
     int nextCode_ = 1;
     std::vector<GroupOrder> groups_;
     bool storageReady_ = false;
+    mutable std::string snapshot_;
 };
 
 // 運費必須為購物車內每家店各提供一筆；只會套用一種優惠。

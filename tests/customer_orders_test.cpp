@@ -1,11 +1,15 @@
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include "account/account.h"
+#include "common/safe_file.h"
 #include "customer_orders/customer_orders.h"
 #include "menu/menu.h"
 #include "payment/payment.h"
@@ -83,6 +87,93 @@ TEST_F(CustomerOrdersFileTest, CreatesFileAddsPaidOrderAndReloads) {
     customer_orders::OrderStore reloaded;
     ASSERT_TRUE(reloaded.load(path_, error)) << error;
     EXPECT_NE(reloaded.find(*id), nullptr);
+}
+
+// 兩個視窗（兩個 OrderStore 各自讀檔）：A、B 都在對方存檔前讀進記憶體，再各自新增訂單
+TEST_F(CustomerOrdersFileTest, TwoWindowsAddingOrdersKeepBothWithDistinctIds) {
+    customer_orders::OrderStore a;
+    customer_orders::OrderStore b;
+    std::string error;
+    ASSERT_TRUE(a.load(path_, error)) << error;
+    ASSERT_TRUE(b.load(path_, error)) << error;
+    const std::optional<int> first = a.add(draftOrder("2026-12-10 12:00", 100), error);
+    ASSERT_TRUE(first) << error;
+    const std::optional<int> second = b.add(draftOrder("2026-12-10 12:01", 200), error);
+    ASSERT_TRUE(second) << error;
+    EXPECT_NE(*first, *second);
+    EXPECT_NE(b.find(*first), nullptr);  // B 存檔前先重新讀檔，沒有用舊資料蓋掉 A 的訂單
+    customer_orders::OrderStore reloaded;
+    ASSERT_TRUE(reloaded.load(path_, error)) << error;
+    EXPECT_EQ(reloaded.of(ME).size(), 2U);
+}
+
+// 店家視窗接單後，顧客視窗重新讀檔就看到外送中；顧客之後確認收餐也不會把狀態蓋回已付款
+TEST_F(CustomerOrdersFileTest, StoreAcceptsInOtherWindowAndCustomerSeesIt) {
+    customer_orders::OrderStore customer;
+    customer_orders::OrderStore shop;
+    std::string error;
+    ASSERT_TRUE(customer.load(path_, error)) << error;
+    ASSERT_TRUE(shop.load(path_, error)) << error;
+    const std::optional<int> orderId = customer.add(draftOrder("2026-12-10 12:00", 100, 1), error);
+    ASSERT_TRUE(orderId) << error;
+    const int storeOrderId = customer.find(*orderId)->stores.front().id;
+    ASSERT_TRUE(shop.markDelivering(storeOrderId, 1, error)) << error;  // 店家視窗啟動後才有這筆訂單
+    EXPECT_EQ(customer.find(*orderId)->stores.front().status, customer_orders::OrderStatus::Paid);
+    ASSERT_TRUE(customer.refresh(error)) << error;
+    EXPECT_EQ(customer.find(*orderId)->stores.front().status, customer_orders::OrderStatus::Delivering);
+    ASSERT_TRUE(customer.setMonthlyBudget(ME, 500, error)) << error;
+    customer_orders::OrderStore reloaded;
+    ASSERT_TRUE(reloaded.load(path_, error)) << error;
+    EXPECT_EQ(reloaded.find(*orderId)->stores.front().status, customer_orders::OrderStatus::Delivering);
+    EXPECT_EQ(reloaded.monthlyBudgetOf(ME), 500);
+}
+
+// 4 個視窗同時各下 10 筆訂單：40 筆都在，交易編號和店家訂單編號都不重複
+TEST_F(CustomerOrdersFileTest, ConcurrentWindowsNeverLoseOrDuplicateOrders) {
+    {
+        customer_orders::OrderStore init;
+        std::string error;
+        ASSERT_TRUE(init.load(path_, error)) << error;
+    }
+    std::vector<std::thread> windows;
+    std::vector<int> failures(4, 0);
+    for (int w = 0; w < 4; ++w) {
+        windows.emplace_back([this, w, &failures] {
+            customer_orders::OrderStore store;
+            std::string error;
+            if (!store.load(path_, error)) {
+                failures[static_cast<std::size_t>(w)] = 10;
+                return;
+            }
+            for (int i = 0; i < 10; ++i) {
+                if (!store.add(draftOrder("2026-12-10 12:00", 100 + i), error)) {
+                    ++failures[static_cast<std::size_t>(w)];
+                }
+            }
+        });
+    }
+    for (auto& window : windows) {
+        window.join();
+    }
+    for (int failed : failures) {
+        EXPECT_EQ(failed, 0);
+    }
+    customer_orders::OrderStore reloaded;
+    std::string error;
+    ASSERT_TRUE(reloaded.load(path_, error)) << error;
+    const auto all = reloaded.of(ME);
+    ASSERT_EQ(all.size(), 40U);
+    std::vector<int> ids;
+    for (const auto* order : all) {
+        ids.push_back(order->id);
+        for (const auto& store : order->stores) {
+            ids.push_back(store.id);
+        }
+    }
+    std::sort(ids.begin(), ids.end());
+    EXPECT_EQ(std::adjacent_find(ids.begin(), ids.end()), ids.end());
+    EXPECT_FALSE(std::filesystem::exists(common::lockPathOf(path_)));
+    EXPECT_FALSE(std::filesystem::exists(dir_ / "customer_orders.txt.tmp"));
 }
 
 TEST_F(CustomerOrdersFileTest, RejectsInvalidOrderWithoutChangingStore) {

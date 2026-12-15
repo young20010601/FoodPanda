@@ -6,6 +6,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -401,6 +402,54 @@ TEST_F(MenuFileTest, EditPriceStockNameAndRemove) {
     reloaded.load(path_);
     EXPECT_EQ(reloaded.findItem(first)->name, "招牌飯包");
     EXPECT_EQ(reloaded.findItem(second), nullptr);
+}
+
+// 兩個後台視窗各自讀進菜單後，各改不同店家的餐點：兩邊的修改都在；前台 refresh() 後看得到
+TEST_F(MenuFileTest, TwoWindowsEditingKeepBothChangesAndFrontendSeesThem) {
+    menu::StoreCatalog front;
+    menu::StoreCatalog shopA;
+    menu::StoreCatalog shopB;
+    front.load(path_);
+    shopA.load(path_);
+    shopB.load(path_);
+    const int itemA = shopA.findStore(1)->items[0].id;
+    const int itemB = shopB.findStore(2)->items[0].id;
+
+    EXPECT_EQ(shopA.setPrice(itemA, 123), menu::EditResult::Ok);
+    EXPECT_EQ(shopB.setStock(itemB, 0), menu::EditResult::Ok);  // shopB 改之前先重新讀，不會把 A 改的價格蓋回去
+    EXPECT_EQ(shopB.findItem(itemA)->price, 123);
+
+    EXPECT_NE(front.findItem(itemA)->price, 123);
+    front.refresh();
+    EXPECT_EQ(front.findItem(itemA)->price, 123);
+    EXPECT_EQ(front.findItem(itemB)->stock, 0);
+
+    // 4 個執行緒同時在同一家店新增餐點：每道都在、編號不重複
+    std::vector<std::thread> windows;
+    for (int w = 0; w < 4; ++w) {
+        windows.emplace_back([this, w] {
+            menu::StoreCatalog window;
+            window.load(path_);
+            for (int i = 0; i < 3; ++i) {
+                EXPECT_EQ(window.addItem(3, "新品" + std::to_string(w) + std::to_string(i), 50),
+                          menu::EditResult::Ok);
+            }
+        });
+    }
+    for (auto& window : windows) {
+        window.join();
+    }
+    menu::StoreCatalog reloaded;
+    reloaded.load(path_);
+    std::set<int> ids;
+    int added = 0;
+    for (const auto& item : reloaded.findStore(3)->items) {
+        ids.insert(item.id);
+        added += item.name.rfind("新品", 0) == 0 ? 1 : 0;
+    }
+    EXPECT_EQ(added, 12);
+    EXPECT_EQ(ids.size(), reloaded.findStore(3)->items.size());
+    EXPECT_EQ(reloaded.findItem(itemA)->price, 123);
 }
 
 TEST_F(MenuFileTest, MenuEditFeatureAddsItemForStorefront) {

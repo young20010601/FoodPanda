@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "menu/screen.h"
 #include "store_account/screen.h"
 #include "ui/app.h"
@@ -176,12 +177,27 @@ void runAdsScreen(ui::Io& io, AdsStore& store, const menu::StoreCatalog& catalog
 
 void registerAdsFeature(const std::filesystem::path& path) {
     const auto runtime = std::make_shared<Runtime>();
-    if (!runtime->store.load(path, menu::catalog(), runtime->loadError)) {
+    bool loaded = false;
+    {
+        const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
+        loaded = runtime->store.load(path, menu::catalog(), runtime->loadError);
+    }
+    if (!loaded) {
         ui::setHomeAdvertisement("", "");
     } else {
         updateHomeAdvertisement(runtime->store, menu::catalog());
+        // 每次畫首頁前重新讀廣告：後台視窗剛發布的廣告，前台按 Enter 就出現
+        ui::addHomeRefresher([runtime] {
+            if (runtime->store.refresh()) {
+                updateHomeAdvertisement(runtime->store, menu::catalog());
+            }
+        });
     }
     ui::registerFeature(ui::Feature::Ads, [runtime](ui::Io& io) {
+        // 進入時重新讀檔：看得到別家店剛發布的廣告；首頁的廣告也跟著換
+        if (runtime->loadError.empty() && runtime->store.refresh()) {
+            updateHomeAdvertisement(runtime->store, menu::catalog());
+        }
         runAdsScreen(io, runtime->store, menu::catalog(), runtime->loadError);
     });
 }

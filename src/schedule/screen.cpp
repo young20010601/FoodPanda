@@ -11,6 +11,7 @@
 #include "cart/cart.h"
 #include "cart/screen.h"
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "menu/screen.h"
 #include "payment/payment.h"
 #include "payment/screen.h"
@@ -584,21 +585,11 @@ bool submitAsOrder(const Reservation& r, std::string& error) {
 }
 
 int submitDue(ScheduleStore& store, Minutes now, const Submitter& submit) {
-    // 先記下編號：送出後會從 store 移除，指標會失效
-    std::vector<int> ids;
-    for (const Reservation* r : store.duePaid(now)) {
-        ids.push_back(r->id);
-    }
-    int sent = 0;
-    for (const int id : ids) {
-        const Reservation* r = store.find(id);
+    // 整段在預約檔的鎖內做：另一個程式同時啟動時，等這邊送完才讀到「已經沒有這筆預約」，不會重複下單
+    return store.takeDuePaid(now, [&submit](const Reservation& r) {
         std::string error;
-        if (r != nullptr && submit(*r, error)) {
-            store.remove(id);
-            ++sent;
-        }
-    }
-    return sent;
+        return submit(r, error);
+    });
 }
 
 int submitDueReservations() {
@@ -606,9 +597,12 @@ int submitDueReservations() {
 }
 
 void registerScheduleFeature(const std::filesystem::path& path) {
-    reservations().load(path);
+    {
+        const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
+        reservations().load(path);
+    }
     ui::registerFeature(ui::Feature::ScheduledOrder, [](ui::Io& io) {
-        submitDueReservations();  // 打開預約畫面前，先把到時間的送出
+        submitDueReservations();  // 打開預約畫面前，先把到時間的送出（裡面會重新讀檔）
         runSchedule(io, reservations(), menu::catalog(), nowTaipei);
     });
 }

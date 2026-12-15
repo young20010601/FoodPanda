@@ -96,6 +96,28 @@ TEST_F(StoreAccountFileTest, RejectsInvalidAndDuplicateAccounts) {
     EXPECT_EQ(store_->size(), 1u);
 }
 
+// 兩個後台視窗：各認領不同店家，兩個帳號都在；同一家店不能被兩個視窗各認領一次；
+// 另一個視窗 refresh() 後就能用剛建立的帳號登入
+TEST_F(StoreAccountFileTest, TwoWindowsClaimingKeepBothAndRejectDoubleClaim) {
+    store_account::StoreAccountStore other(menu::catalog());
+    int skippedRows = 0;
+    std::string error;
+    ASSERT_TRUE(other.load(path_, skippedRows, error)) << error;
+
+    EXPECT_EQ(store_->createAccount(1, "shop.one", "secret1"), store_account::Result::Ok);
+    EXPECT_EQ(other.createAccount(1, "shop.again", "secret2"), store_account::Result::StoreAlreadyClaimed);
+    EXPECT_EQ(other.createAccount(2, "shop.one", "secret2"), store_account::Result::DuplicateUsername);
+    EXPECT_EQ(other.createAccount(2, "shop.two", "secret2"), store_account::Result::Ok);
+
+    EXPECT_FALSE(store_->login("shop.two", "secret2").has_value());
+    store_->refresh();
+    EXPECT_EQ(store_->login("shop.two", "secret2"), 2);
+
+    store_account::StoreAccountStore reloaded(menu::catalog());
+    ASSERT_TRUE(reloaded.load(path_, skippedRows, error)) << error;
+    EXPECT_EQ(reloaded.size(), 2u);
+}
+
 TEST_F(StoreAccountFileTest, SkipsMalformedDuplicateAndUnknownStoreRows) {
     const std::string salt = "0123456789abcdef";
     const std::string hash = account::hashPassword("secret1", salt);

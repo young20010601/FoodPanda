@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -66,13 +67,18 @@ class ScheduleStore {
 public:
     // 讀入預約；檔案不存在時當作沒有預約（第一次存檔時才建立）。格式錯誤的行會略過，回傳略過的行數
     int load(const std::filesystem::path& path);
-    // 寫回 load 時的檔案；寫不進去回傳 false
+    // 寫回 load 時的檔案（原子寫入）；寫不進去回傳 false
     bool save() const;
+    // 在鎖內重新讀檔（另一個視窗剛存的預約）；搶不到鎖時沿用手上的資料。顯示前呼叫
+    void refresh();
 
-    // 新增一筆預約（編號由這裡給），並存檔；回傳新的編號
+    // 新增一筆預約（上鎖、重新讀檔後才給編號），並存檔；回傳新的編號
     int add(Reservation reservation);
     // 刪除一筆預約並存檔；找不到回傳 false
     bool remove(int id);
+    // 上鎖、重新讀檔後，把所有人已到時間、已付款的預約依時間由早到晚交給 submit，送出成功的刪掉並存檔，
+    // 回傳送出幾筆。整段都在鎖內：兩個程式同時啟動也不會把同一筆預約送出兩次。搶不到鎖時這次不送，回傳 0
+    int takeDuePaid(Minutes now, const std::function<bool(const Reservation&)>& submit);
 
     // 某位使用者的預約，依時間由早到晚
     std::vector<const Reservation*> of(const std::string& studentId) const;
@@ -84,7 +90,11 @@ public:
     std::vector<const Reservation*> duePaid(Minutes now) const;
 
 private:
+    // 呼叫前要先拿到鎖：檔案內容跟上次讀到／寫出的不一樣才重新讀（一樣就不動，原本的指標不會失效）
+    void reloadLocked();
+
     std::filesystem::path path_;
+    mutable std::string snapshot_;
     std::vector<Reservation> reservations_;
     int nextId_ = 1;
 };

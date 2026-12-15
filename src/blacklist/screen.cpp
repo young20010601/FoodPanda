@@ -135,6 +135,7 @@ void editRecord(ui::Io& io, BlacklistStore& records,
 
 void runCustomerRecordScreen(ui::Io& io, const std::string& studentId,
                              const std::string&, const std::string& orderedAt) {
+    store().refresh();  // 進入時重新讀檔：別家店剛加的紀錄也看得到
     std::string notice;
     ui::runScreen(io, [&](ui::Hotkeys& keys) {
         const std::optional<common::User> customer =
@@ -176,6 +177,7 @@ void runCustomerRecordScreen(ui::Io& io, const std::string& studentId,
 }
 
 void runBlacklistScreen(ui::Io& io) {
+    store().refresh();
     const auto storeId = store_account::currentStoreId();
     ui::runScreen(io, [&](ui::Hotkeys& keys) {
         if (!storeId) {

@@ -142,6 +142,29 @@ TEST_F(AcceptOrdersTest, ScreenAcceptsOrderAndItLeavesPendingList) {
     EXPECT_EQ(reloaded.findStoreOrder(id)->status, customer_orders::OrderStatus::Delivering);
 }
 
+// 店家打開接單畫面後，顧客視窗又下了一筆單（檔案被改過）：接單時重新讀檔，
+// 回傳的訂單用編號重新找過，學號和店名正確，顧客新下的單也還在
+TEST_F(AcceptOrdersTest, AcceptAfterOtherWindowAddedOrderReturnsFreshEntry) {
+    const int id = addOrder("2026-12-14 12:00", 1, 200, 2);
+    customer_orders::OrderStore customer;
+    std::string error;
+    ASSERT_TRUE(customer.load(dir_ / "customer_orders.txt", error)) << error;
+    std::istringstream in("1\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    const auto accepted = accept_orders::runAcceptOrder(io, orders_, 1, "#" + std::to_string(id),
+                                                        [&](const std::string&) {
+                                                            // 畫接單畫面時（還沒按接單）顧客視窗下了一筆
+                                                            customer.add(draftOrder("2026-12-14 12:05", 1), error);
+                                                            return std::string("小明");
+                                                        });
+    ASSERT_TRUE(accepted.has_value());
+    EXPECT_EQ(accepted->order->studentId, ME);
+    EXPECT_EQ(accepted->store->id, id);
+    EXPECT_EQ(accepted->store->status, customer_orders::OrderStatus::Delivering);
+    EXPECT_EQ(accept_orders::pendingOrders(orders_, 1).size(), 1U);  // 顧客新下的單沒有被蓋掉
+}
+
 TEST_F(AcceptOrdersTest, ScreenBackWithoutAcceptingKeepsOrderPending) {
     const int id = addOrder("2026-12-14 12:00", 1);
     std::istringstream in("abc\n9\n0\n");  // 打錯字、超出範圍都要能重新輸入

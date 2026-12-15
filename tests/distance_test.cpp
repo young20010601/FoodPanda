@@ -2,11 +2,18 @@
 
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
+#include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 
+#include "account/account.h"
+#include "customer_orders/customer_orders.h"
 #include "distance/distance.h"
 #include "distance/screen.h"
+#include "payment/payment.h"
 #include "ui/widgets.h"
 
 TEST(DistanceTest, HaversineReturnsZeroForSamePoint) {
@@ -83,6 +90,28 @@ TEST(DistanceTest, SavesAndLoadsPreferenceByStudentId) {
     std::filesystem::remove(path);
 }
 
+// 8 個視窗同時各存自己的位置：每個人的設定都在，沒有被別人蓋掉
+TEST(DistanceTest, ConcurrentWindowsKeepEveryPreference) {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "foodpanda_distance_concurrent_test.txt";
+    std::filesystem::remove(path);
+    std::vector<std::thread> windows;
+    for (int w = 0; w < 8; ++w) {
+        windows.emplace_back([&path, w] {
+            for (int round = 0; round < 5; ++round) {
+                distance::savePreference(path, "B1290200" + std::to_string(w), w % 2 == 0 ? "公館" : "118巷");
+            }
+        });
+    }
+    for (auto& window : windows) {
+        window.join();
+    }
+    for (int w = 0; w < 8; ++w) {
+        EXPECT_EQ(distance::loadPreference(path, "B1290200" + std::to_string(w)), w % 2 == 0 ? "公館" : "118巷");
+    }
+    std::filesystem::remove(path);
+}
+
 TEST(DistanceTest, FormatsTextDeliveryRoute) {
     EXPECT_EQ(distance::formatRoute("台大總圖", "公館", "笑嘻嘻"),
               "台大總圖 → 公館 → 笑嘻嘻");
@@ -143,4 +172,45 @@ TEST(DistanceTest, DistanceScreenRendersVisibleMapNodes) {
     EXPECT_NE(out.str().find("D 店家："), std::string::npos);
     EXPECT_NE(out.str().find("座標示意直線，非實際道路"), std::string::npos);
     EXPECT_NE(out.str().find("北方朝上"), std::string::npos);
+}
+
+// 店家在另一個視窗接單後，顧客打開外送地圖就看得到這家店外送中
+TEST(DistanceTest, MapSeesOrderAcceptedInOtherWindow) {
+    ui::setAnimationsEnabled(false);
+    ui::setLang(ui::Lang::Zh);
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "foodpanda_distance_map_refresh";
+    std::filesystem::remove_all(dir);
+    std::string error;
+    ASSERT_TRUE(customer_orders::orders().load(dir / "customer_orders.txt", error)) << error;
+    customer_orders::OrderRecord order;
+    order.studentId = "B12902001";
+    order.orderedAt = "2026-12-15 12:00";
+    order.paymentMethod = payment::PaymentMethod::Cash;
+    order.itemSubtotal = 100;
+    order.totalPaid = 100;
+    customer_orders::StoreOrder storeOrder;
+    storeOrder.storeId = 1;
+    storeOrder.storeName = "地圖測試便當店";
+    storeOrder.itemSubtotal = 100;
+    storeOrder.totalPaid = 100;
+    storeOrder.items.push_back({101, "雞腿便當", 100, 1});
+    order.stores.push_back(storeOrder);
+    const std::optional<int> id = customer_orders::orders().add(order, error);
+    ASSERT_TRUE(id.has_value()) << error;
+    const int storeOrderId = customer_orders::orders().find(*id)->stores.front().id;
+
+    customer_orders::OrderStore storeWindow;  // 店家的視窗
+    ASSERT_TRUE(storeWindow.load(dir / "customer_orders.txt", error)) << error;
+    ASSERT_TRUE(storeWindow.markDelivering(storeOrderId, 1, error)) << error;
+
+    account::setCurrentUser({"B12902001", "示範同學", "資工系"});
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    distance::runDistanceScreen(io);
+    account::logout();
+
+    EXPECT_NE(out.str().find("外送中的店家"), std::string::npos);
+    EXPECT_NE(out.str().find("地圖測試便當店"), std::string::npos);
+    std::filesystem::remove_all(dir);
 }

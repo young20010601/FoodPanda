@@ -7,6 +7,7 @@
 #include <system_error>
 
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "menu/menu.h"
 #include "ui/widgets.h"
 
@@ -154,6 +155,7 @@ int ScheduleStore::load(const std::filesystem::path& path) {
     path_ = path;
     reservations_.clear();
     nextId_ = 1;
+    snapshot_ = common::readFile(path).value_or("");  // 記住讀到的內容，重新讀檔時用來判斷有沒有被改過
 
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
@@ -248,10 +250,7 @@ bool ScheduleStore::save() const {
     if (path_.has_parent_path()) {
         std::filesystem::create_directories(path_.parent_path(), ec);
     }
-    std::ofstream file(path_);
-    if (!file) {
-        return false;
-    }
+    std::ostringstream file;
     for (const auto& r : reservations_) {
         file << 'R' << SEPARATOR << r.id << SEPARATOR << r.studentId << SEPARATOR << formatTime(r.time) << SEPARATOR
              << r.storeId;
@@ -269,23 +268,84 @@ bool ScheduleStore::save() const {
             file << '\n';
         }
     }
-    return static_cast<bool>(file);
+    // 先寫暫存檔再整個換掉，另一個視窗不會讀到寫一半的檔
+    if (!common::writeFileAtomically(path_, file.str())) {
+        return false;
+    }
+    snapshot_ = file.str();
+    return true;
+}
+
+void ScheduleStore::reloadLocked() {
+    const std::optional<std::string> current = common::readFile(path_);
+    if (current.value_or("") == snapshot_) {
+        return;  // 沒有別的視窗改過
+    }
+    load(path_);
+}
+
+void ScheduleStore::refresh() {
+    if (path_.empty()) {
+        return;
+    }
+    if (const auto lock = common::FileLock::acquire(path_)) {
+        reloadLocked();
+    }
 }
 
 int ScheduleStore::add(Reservation reservation) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (lock) {
+        reloadLocked();  // 編號在讀完另一個視窗的預約之後才決定，不會重複
+    }
     reservation.id = nextId_++;
     reservations_.push_back(std::move(reservation));
-    save();  // 存不進去也沒關係，這次執行期間預約仍在記憶體裡
+    if (lock) {
+        save();  // 存不進去也沒關係，這次執行期間預約仍在記憶體裡
+    }
     return reservations_.back().id;
 }
 
 bool ScheduleStore::remove(int id) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (lock) {
+        reloadLocked();
+    }
     const auto removed = std::erase_if(reservations_, [id](const Reservation& r) { return r.id == id; });
     if (removed == 0) {
         return false;
     }
-    save();
+    if (lock) {
+        save();
+    }
     return true;
+}
+
+int ScheduleStore::takeDuePaid(Minutes now, const std::function<bool(const Reservation&)>& submit) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return 0;  // 另一個視窗正在送出；下次畫首頁或打開預約時再試
+    }
+    if (lock) {
+        reloadLocked();
+    }
+    // 先記下編號：送出後會從清單移除，指標會失效
+    std::vector<int> ids;
+    for (const Reservation* r : duePaid(now)) {
+        ids.push_back(r->id);
+    }
+    int sent = 0;
+    for (const int id : ids) {
+        const Reservation* r = find(id);
+        if (r != nullptr && submit(*r)) {
+            std::erase_if(reservations_, [id](const Reservation& x) { return x.id == id; });
+            ++sent;
+        }
+    }
+    if (sent > 0 && lock) {
+        save();
+    }
+    return sent;
 }
 
 std::vector<const Reservation*> ScheduleStore::of(const std::string& studentId) const {

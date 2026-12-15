@@ -11,6 +11,7 @@
 
 #include "account/account.h"
 #include "cart/screen.h"
+#include "common/safe_file.h"
 #include "customer_orders/customer_orders.h"
 #include "customer_orders/screen.h"
 #include "menu/screen.h"
@@ -932,3 +933,99 @@ TEST(CartScreenTest, GroupOrderSharesOneDeliveryFeeAndKeepsPersonalCartsSeparate
 }
 
 }  // namespace
+
+// 顧客甲、顧客乙各開一個前台視窗：乙的視窗（這裡直接改資料檔模擬另一個程式）存了自己的購物車、
+// 建了拼單、刊登了棄單餐點之後，甲的視窗再存檔不會把乙的資料蓋掉，而且看得到乙的拼單和棄單餐點
+TEST(CartScreenTest, OtherWindowsCartGroupAndMealsAreKeptAndVisible) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "foodpanda_cart_two_windows_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            account::logout();
+            std::filesystem::remove_all(path);
+            ui::setLang(ui::Lang::Zh);
+        }
+    } cleanup{dir};
+    ui::setLang(ui::Lang::Zh);
+    menu::registerMenuFeature(dir / "stores.txt");
+    const std::filesystem::path cartPath = dir / "cart_data.txt";
+    const std::filesystem::path groupPath = dir / "group_orders.txt";
+    const std::filesystem::path mealsPath = dir / "abandoned_meals.txt";
+    cart::registerCartFeatures(cartPath, groupPath, mealsPath);
+
+    const common::Store* store = nullptr;
+    std::vector<const common::MenuItem*> items;
+    for (const common::Store& candidate : menu::catalog().stores()) {
+        items.clear();
+        for (const common::MenuItem& item : candidate.items) {
+            if (item.stock != 0) {
+                items.push_back(&item);
+            }
+        }
+        if (items.size() >= 2) {
+            store = &candidate;
+            break;
+        }
+    }
+    ASSERT_NE(store, nullptr);
+    const auto openCart = [&](const std::string& selection) {
+        std::istringstream input("0\n");
+        std::ostringstream output;
+        ui::Io io{input, output};
+        ui::openFeature(io, ui::Feature::Cart, selection);
+        return output.str();
+    };
+
+    account::setCurrentUser({"B12902001", "顧客甲", "資工系"});
+    EXPECT_NE(openCart(store->name + "｜" + items[0]->name).find("已加入購物車"), std::string::npos);
+
+    // 乙的視窗：存了自己的購物車、建立拼單、刊登棄單餐點
+    std::ofstream(cartPath, std::ios::app)
+        << "I|B12902002|" << store->id << '|' << items[1]->id << "|3\n";
+    std::string error;
+    cart::GroupOrderStore otherGroups;
+    ASSERT_TRUE(otherGroups.load(groupPath, error)) << error;
+    const auto code = otherGroups.create("B12902002", store->id);
+    ASSERT_TRUE(code.has_value());
+    ASSERT_TRUE(otherGroups.save());
+    cart::AbandonedMealStore otherMeals;
+    ASSERT_TRUE(otherMeals.load(mealsPath, error)) << error;
+    ASSERT_TRUE(otherMeals.publish("B12902002", store->id, store->name, items[1]->id, "乙的棄單餐點", 100));
+    ASSERT_TRUE(otherMeals.save());
+
+    // 甲再加一道：存檔前先重新讀檔，乙的購物車還在
+    EXPECT_NE(openCart(store->name + "｜" + items[1]->name).find("已加入購物車"), std::string::npos);
+    const std::string carts = common::readFile(cartPath).value_or("");
+    EXPECT_NE(carts.find("I|B12902002|" + std::to_string(store->id) + "|" + std::to_string(items[1]->id) + "|3"),
+              std::string::npos);
+    EXPECT_NE(carts.find("I|B12902001|" + std::to_string(store->id) + "|" + std::to_string(items[0]->id) + "|1"),
+              std::string::npos);
+
+    // 甲看得到乙剛刊登的棄單餐點
+    {
+        std::istringstream input("0\n");
+        std::ostringstream output;
+        ui::Io io{input, output};
+        ui::openFeature(io, ui::Feature::AbandonedDeals);
+        EXPECT_NE(output.str().find("乙的棄單餐點"), std::string::npos);
+    }
+    // 甲用乙的代碼加入拼單：兩個人都在檔案裡
+    {
+        std::istringstream input("2\n" + *code + "\n0\n");
+        std::ostringstream output;
+        ui::Io io{input, output};
+        ui::openFeature(io, ui::Feature::MergeOrder);
+        EXPECT_NE(output.str().find("已加入拼單"), std::string::npos);
+    }
+    cart::GroupOrderStore reloaded;
+    ASSERT_TRUE(reloaded.load(groupPath, error)) << error;
+    const cart::GroupOrder* group = reloaded.find(*code);
+    ASSERT_NE(group, nullptr);
+    EXPECT_EQ(group->participants, (std::vector<std::string>{"B12902002", "B12902001"}));
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        const std::string name = entry.path().filename().string();
+        EXPECT_EQ(name.find(".lock"), std::string::npos) << name;
+        EXPECT_EQ(name.find(".tmp"), std::string::npos) << name;
+    }
+}

@@ -6,6 +6,7 @@
 #include <string>
 
 #include "common/input.h"
+#include "common/safe_file.h"
 #include "ui/features.h"
 
 namespace account {
@@ -66,6 +67,7 @@ void doLogin(ui::Io& io, AccountStore& store, Notice& notice) {
     if (!password) {
         return;
     }
+    store.refresh();  // 另一個視窗剛註冊的帳號也要能登入
     if (const auto user = store.login(*id, *password)) {
         setCurrentUser(*user);
         notice = {ui::t("登入成功，歡迎回來！", "Logged in. Welcome back!"), ui::color::GREEN};
@@ -236,6 +238,7 @@ void registerAccountFeature(const std::filesystem::path& path) {
         static AccountStore store;
         static bool loaded = false;
         if (!loaded) {
+            const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
             store.load(path);
             loaded = true;
         }

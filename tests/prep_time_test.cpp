@@ -3,6 +3,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -71,6 +72,28 @@ TEST_F(PrepTimeTest, SavesAndOverwritesPerStore) {
     EXPECT_EQ(prep_time::minutesOf(1), 25);
     EXPECT_EQ(prep_time::minutesOf(2), 35);
     EXPECT_FALSE(prep_time::minutesOf(3).has_value());
+}
+
+// 8 家店同時各自設定備餐時間：每家的設定都在，沒有被別家蓋掉，也沒有留下鎖或暫存檔
+TEST_F(PrepTimeTest, ConcurrentStoresKeepEverySetting) {
+    std::vector<std::thread> stores;
+    for (int id = 1; id <= 8; ++id) {
+        stores.emplace_back([id] {
+            for (int round = 0; round < 5; ++round) {
+                std::string error;
+                EXPECT_TRUE(prep_time::setMinutes(id, 10 + id, error)) << error;
+            }
+        });
+    }
+    for (auto& store : stores) {
+        store.join();
+    }
+    for (int id = 1; id <= 8; ++id) {
+        EXPECT_EQ(prep_time::minutesOf(id), 10 + id);
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(prep_time::dataPath().parent_path())) {
+        EXPECT_EQ(entry.path().filename(), "prep_times.txt");
+    }
 }
 
 TEST_F(PrepTimeTest, RejectsOutOfRange) {

@@ -60,6 +60,17 @@ HomeData& home() {
     return data;
 }
 
+std::vector<std::function<void()>>& homeRefreshers() {
+    static std::vector<std::function<void()>> refreshers;
+    return refreshers;
+}
+
+void refreshHomeData() {
+    for (const auto& refresh : homeRefreshers()) {
+        refresh();
+    }
+}
+
 std::function<int()>& reminderCounter() {
     static std::function<int()> counter;
     return counter;
@@ -388,6 +399,8 @@ void setBackendStoreName(const std::string& name) { backendStoreName() = name; }
 
 void setRanking(const std::vector<RankEntry>& ranking) { home().ranking = ranking; }
 
+void addHomeRefresher(std::function<void()> refresher) { homeRefreshers().push_back(std::move(refresher)); }
+
 void setRecommended(const std::vector<StoreCard>& stores) { home().recommended = stores; }
 
 void setReminderCounter(std::function<int()> counter) { reminderCounter() = std::move(counter); }
@@ -424,6 +437,7 @@ Block redetectRow(Hotkeys& keys) {
 }
 
 Block renderFrontend(Hotkeys& keys) {
+    refreshHomeData();
     Block screen = {titleBar("🍱 " + t("台大點餐", "NTU Eats"), t("前台", "Customer"), color::DARK_BAR)};
     screen = append(screen, topBar(keys));
     screen = append(screen, categories(keys));
@@ -438,6 +452,7 @@ Block renderFrontend(Hotkeys& keys) {
 }
 
 Block renderBackend(Hotkeys& keys) {
+    refreshHomeData();
     const StoreDashboard& d = dashboard();
     const std::string storeName = backendStoreName().empty() ? d.storeName : backendStoreName();
     const int revenue = revenueCounter() ? revenueCounter()() : d.todayRevenue;
