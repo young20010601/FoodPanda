@@ -28,6 +28,17 @@
 - 專案內的 `#include` 一律從 `src/` 開始寫路徑，例如 `#include "cart/cart.h"`
 - `tests/`：gtest 測試，一個模組一個檔案，例如 `tests/cart_test.cpp`
 - `data/`：程式讀寫的資料檔，用相對路徑存取；檔案或資料夾不存在時，程式要自動建立預設資料（可用 `std::filesystem`），不能直接當掉。`data/` 已列在 `.gitignore`，不進版控，預設資料要寫在程式裡
+- 讀寫 `data/` 的檔案一律用 `src/common/safe_file.h`（前台、後台兩個視窗會同時開）：修改時「`common::FileLock::acquire` 上鎖 → `common::readFile` 重讀 → 修改 → `common::writeFileAtomically` 寫入 → 鎖離開範圍自動解鎖」，新編號在鎖內決定；畫面顯示前要重讀；不要在等使用者輸入時拿著鎖；要同時鎖兩個檔時固定先鎖預約、再鎖訂單。細節見 `src/common/README.md`。範例（`reloadLocked`、`serialize` 是各模組自己的函式）：
+  ```cpp
+  bool ReviewStore::add(const Review& review, std::string& error) {
+      const auto lock = common::FileLock::acquire(path_);  // 上鎖；搶不到回傳 std::nullopt
+      if (!lock) { error = "存檔失敗，請再試一次。"; return false; }
+      if (!reloadLocked(error)) { return false; }          // 用 common::readFile 重讀另一個視窗剛存的資料
+      reviews_.push_back(review);                          // 修改；編號用重讀後的資料決定
+      reviews_.back().id = nextId_++;
+      return common::writeFileAtomically(path_, serialize());  // 先寫 .tmp 再改名，不會被讀到寫一半
+  }
+  ```
 
 ## 編譯與測試
 - 編譯器版本和編譯指令由助教另行公告；公告後以公告為準，並更新這一節
