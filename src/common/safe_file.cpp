@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -47,11 +48,26 @@ std::vector<std::shared_ptr<void>>& retired() {
     static std::vector<std::shared_ptr<void>> data;
     return data;
 }
+// 測試會用多個執行緒模擬好幾個視窗同時重新讀檔，暫存清單要上鎖才不會同時被改壞
+std::mutex& retiredMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
 }  // namespace
 
-void keepRetired(std::shared_ptr<void> old) { retired().push_back(std::move(old)); }
+void keepRetired(std::shared_ptr<void> old) {
+    const std::lock_guard<std::mutex> guard(retiredMutex());
+    retired().push_back(std::move(old));
+}
 
-void releaseRetired() { retired().clear(); }
+void releaseRetired() {
+    std::vector<std::shared_ptr<void>> old;
+    {
+        const std::lock_guard<std::mutex> guard(retiredMutex());
+        old.swap(retired());
+    }
+    // 舊資料在鎖外面才真的釋放
+}
 
 std::filesystem::path lockPathOf(const std::filesystem::path& file) {
     std::filesystem::path directory = file;
