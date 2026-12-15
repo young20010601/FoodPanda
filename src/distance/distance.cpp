@@ -1,8 +1,10 @@
 #include "distance/distance.h"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -169,22 +171,21 @@ const Location* DistanceStore::findLocation(const std::string& name) const {
     return nullptr;
 }
 
-Estimate DistanceStore::estimate(const Location& origin, const std::string& storeArea,
-                                 int storeId) const {
-    const Location* destination = nullptr;
+const Location* DistanceStore::findStoreLocation(const std::string& storeArea, int storeId) const {
     for (const Location& location : storeLocations_) {
         if (location.name == std::to_string(storeId)) {
-            destination = &location;
-            break;
+            return &location;
         }
     }
-    if (destination == nullptr) {
-        destination = findLocation(storeArea);
+    if (const Location* area = findLocation(storeArea)) {
+        return area;
     }
-    if (destination == nullptr) {
-        destination = findLocation("台大總圖");
-    }
+    return findLocation("台大總圖");
+}
 
+Estimate DistanceStore::estimate(const Location& origin, const std::string& storeArea,
+                                 int storeId) const {
+    const Location* destination = findStoreLocation(storeArea, storeId);
     Estimate result;
     if (destination == nullptr) {
         return result;
@@ -203,6 +204,126 @@ Estimate DistanceStore::estimate(const Location& origin, const std::string& stor
     } else {
         result.deliveryFee = feeFar_;
     }
+    return result;
+}
+
+std::string formatRoute(const std::string& originName,
+                        const std::string& storeArea,
+                        const std::string& storeName) {
+    const std::string area = storeArea.empty() ? "未知商圈" : storeArea;
+    return originName + " → " + area + " → " + storeName;
+}
+
+std::vector<std::string> formatMapDiagram(const Location& origin, const Location& destination) {
+    constexpr int MAP_WIDTH = 43;
+    constexpr int MAP_HEIGHT = 11;
+    constexpr int HORIZONTAL_PADDING = 4;
+    constexpr int VERTICAL_PADDING = 2;
+    constexpr double METERS_PER_DEGREE = 111320.0;
+    constexpr double TERMINAL_CELL_WIDTH_TO_HEIGHT = 2.0;
+    // 終端機字元格通常約是高的兩倍，水平距離折半以免座標比例失真。
+    const double meanLatitude = (origin.latitude + destination.latitude) / 2.0;
+    const double deltaEast =
+        (destination.longitude - origin.longitude) * std::cos(meanLatitude * 3.14159265358979323846 / 180.0) *
+        METERS_PER_DEGREE / TERMINAL_CELL_WIDTH_TO_HEIGHT;
+    const double deltaSouth = (origin.latitude - destination.latitude) * METERS_PER_DEGREE;
+
+    const double scaleX = std::abs(deltaEast) > 0.001
+                              ? static_cast<double>(MAP_WIDTH - 1 - 2 * HORIZONTAL_PADDING) /
+                                    std::abs(deltaEast)
+                              : std::numeric_limits<double>::infinity();
+    const double scaleY = std::abs(deltaSouth) > 0.001
+                              ? static_cast<double>(MAP_HEIGHT - 1 - 2 * VERTICAL_PADDING) /
+                                    std::abs(deltaSouth)
+                              : std::numeric_limits<double>::infinity();
+    const double scale = std::min(scaleX, scaleY);
+    int startX = MAP_WIDTH / 2;
+    int startY = MAP_HEIGHT / 2;
+    int destinationX = startX;
+    int destinationY = startY;
+    if (std::isfinite(scale)) {
+        const int offsetX = static_cast<int>(std::lround(deltaEast * scale));
+        const int offsetY = static_cast<int>(std::lround(deltaSouth * scale));
+        const int minX = std::min(0, offsetX);
+        const int maxX = std::max(0, offsetX);
+        const int minY = std::min(0, offsetY);
+        const int maxY = std::max(0, offsetY);
+        const int rangeX = maxX - minX;
+        const int rangeY = maxY - minY;
+        startX = (MAP_WIDTH - 1 - rangeX) / 2 - minX;
+        startY = (MAP_HEIGHT - 1 - rangeY) / 2 - minY;
+        destinationX = startX + offsetX;
+        destinationY = startY + offsetY;
+    }
+
+    std::vector<std::string> grid(MAP_HEIGHT, std::string(MAP_WIDTH, ' '));
+    for (int y = 0; y < MAP_HEIGHT; y += 2) {
+        for (int x = 0; x < MAP_WIDTH; x += 4) {
+            grid[static_cast<std::size_t>(y)][static_cast<std::size_t>(x)] = '.';
+        }
+    }
+
+    int x = startX;
+    int y = startY;
+    const int dx = std::abs(destinationX - startX);
+    const int sx = startX < destinationX ? 1 : -1;
+    const int dy = -std::abs(destinationY - startY);
+    const int sy = startY < destinationY ? 1 : -1;
+    int error = dx + dy;
+    std::vector<std::pair<int, int>> route;
+    while (true) {
+        route.push_back({x, y});
+        if (x == destinationX && y == destinationY) {
+            break;
+        }
+        const int twiceError = 2 * error;
+        if (twiceError >= dy) {
+            error += dy;
+            x += sx;
+        }
+        if (twiceError <= dx) {
+            error += dx;
+            y += sy;
+        }
+    }
+    for (std::size_t i = 1; i + 1 < route.size(); ++i) {
+        const int stepX = route[i + 1].first - route[i - 1].first;
+        const int stepY = route[i + 1].second - route[i - 1].second;
+        char glyph = ' ';
+        if (stepX == 0) {
+            glyph = '|';
+        } else if (stepY == 0) {
+            glyph = '-';
+        } else {
+            glyph = stepX * stepY > 0 ? '\\' : '/';
+        }
+        grid[static_cast<std::size_t>(route[i].second)][static_cast<std::size_t>(route[i].first)] = glyph;
+    }
+    if (route.size() > 2) {
+        const auto& beforeEnd = route[route.size() - 2];
+        const int finalX = destinationX - beforeEnd.first;
+        const int finalY = destinationY - beforeEnd.second;
+        const char arrow = finalX > 0 ? (finalY < 0 ? '^' : finalY > 0 ? 'v' : '>')
+                                      : finalX < 0 ? (finalY < 0 ? '^' : finalY > 0 ? 'v' : '<')
+                                                   : (finalY < 0 ? '^' : 'v');
+        grid[static_cast<std::size_t>(beforeEnd.second)][static_cast<std::size_t>(beforeEnd.first)] = arrow;
+    }
+    if (startX == destinationX && startY == destinationY) {
+        grid[static_cast<std::size_t>(startY)][static_cast<std::size_t>(startX)] = 'X';
+    } else {
+        grid[static_cast<std::size_t>(startY)][static_cast<std::size_t>(startX)] = 'S';
+        grid[static_cast<std::size_t>(destinationY)][static_cast<std::size_t>(destinationX)] = 'D';
+    }
+
+    std::vector<std::string> result;
+    const std::string compassIndent(static_cast<std::size_t>(MAP_WIDTH / 2), ' ');
+    result.push_back(compassIndent + "N");
+    result.push_back(compassIndent + "^");
+    result.push_back("+" + std::string(MAP_WIDTH, '-') + "+");
+    for (const std::string& row : grid) {
+        result.push_back("|" + row + "|");
+    }
+    result.push_back("+" + std::string(MAP_WIDTH, '-') + "+");
     return result;
 }
 

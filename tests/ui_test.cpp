@@ -1386,6 +1386,7 @@ TEST(DeliveryCountdownTest, BottomBarWithoutOrderOrDelivered) {
     std::ostringstream out;
     ui::Io io{in, out};
     ui::runFrontend(io);  // 有 provider 但沒有訂單：底列不再顯示示範的 12 分鐘
+    EXPECT_TRUE(contains(out.str(), "外送地圖"));
     EXPECT_TRUE(contains(out.str(), "目前沒有外送中的訂單"));
     EXPECT_FALSE(contains(out.str(), "🛵 外送中"));
 
