@@ -234,10 +234,13 @@ void doWrite(ui::Io& io, ReviewStore& store, const customer_orders::OrderStore& 
 }
 
 // 看某家店的評論，可以切換排序
-void showStoreReviews(ui::Io& io, const ReviewStore& store, const common::Store& shop) {
+void showStoreReviews(ui::Io& io, const ReviewStore& store, int shopId) {
     SortOrder order = SortOrder::Newest;
     ui::runScreen(io, [&](ui::Hotkeys& keys) {
-        ui::Block content = {ui::paint(shop.name, ui::color::BOLD) + "  " + summaryText(store.summary(shop.id)), ""};
+        // 每次重畫都用編號找店名：直接按 Enter 重新讀菜單後，舊的店家資料不能再用
+        ui::Block content = {ui::paint(storeName(menu::catalog(), shopId), ui::color::BOLD) + "  " +
+                                 summaryText(store.summary(shopId)),
+                             ""};
         std::string sortRow = ui::t("排序：", "Sort: ");
         for (const SortOrder option : {SortOrder::Newest, SortOrder::HighestFirst, SortOrder::LowestFirst}) {
             const std::string name = option == order ? ui::paint("[" + sortName(option) + "]", ui::color::BOLD)
@@ -246,7 +249,7 @@ void showStoreReviews(ui::Io& io, const ReviewStore& store, const common::Store&
         }
         content.push_back(sortRow);
         content.push_back("");
-        const auto list = store.ofStore(shop.id, order);
+        const auto list = store.ofStore(shopId, order);
         if (list.empty()) {
             content.push_back(ui::paint(ui::t("還沒有人評論這家店", "No reviews for this store yet"), ui::color::GRAY));
         }
@@ -308,7 +311,7 @@ void doBrowse(ui::Io& io, const ReviewStore& store, const menu::StoreCatalog& ca
     if (choice.kind != Reply::Number) {
         return;
     }
-    showStoreReviews(io, store, *stores[static_cast<std::size_t>(choice.value - 1)]);
+    showStoreReviews(io, store, stores[static_cast<std::size_t>(choice.value - 1)]->id);
 }
 
 ui::Block renderReviews(ui::Hotkeys& keys, ReviewStore& store, const customer_orders::OrderStore& orders,
@@ -359,6 +362,8 @@ void registerReviewFeature(const std::filesystem::path& path) {
         const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
         reviews().load(path);
     }
+    // 畫首頁前、直接按 Enter 重新整理時重新讀評論（店家剛回覆的也看得到）
+    ui::addDataRefresher([] { reviews().refresh(); });
     ui::registerFeature(ui::Feature::Reviews, [](ui::Io& io) {
         // 進入時重新讀檔：店家剛回覆的評論、剛確認完成的訂單都看得到
         reviews().refresh();
