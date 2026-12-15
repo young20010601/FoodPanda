@@ -47,8 +47,9 @@ std::optional<std::string> readMessage(ui::Io& io) {
         if (isValidMessage(*message)) {
             return message;
         }
-        io.out << ui::paint(ui::t("文案不可空白、不可含控制字元，且最多 54 格。",
-                                  "Copy must be visible text no wider than 54 columns."),
+        // 訊息要短：輸入重導向時（沒有回顯）會接在提示後面，100 欄也要放得下
+        io.out << ui::paint(ui::t("文案要 1～54 格，不可含控制字元。",
+                                  "Copy: 1-54 columns, no control characters."),
                             ui::color::RED)
                << '\n';
     }
