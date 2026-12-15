@@ -36,33 +36,52 @@ std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderSto
         return std::nullopt;
     }
 
-    // 畫面要顯示的內容先準備好，render 只負責畫（按下回饋時 render 會被多呼叫一次）
-    ui::Block details = {
-        ui::t("訂單編號：", "Order: ") + ui::paint(selected, ui::color::BOLD),
-        ui::t("下單時間：", "Ordered at: ") + entry->order->orderedAt,
-        ui::t("顧客：", "Customer: ") + nicknameOf(entry->order->studentId),
-        ui::t("餐點：", "Items: ") + itemSummary(*entry->store),
-        ui::t("金額：", "Total: ") + ui::paint(money(entry->store->totalPaid), ui::color::BOLD),
-        "",
+    // 訂單明細：每次重畫都用重新讀檔後的資料算（接單後沿用最後一次的內容）
+    const auto detailsOf = [&nicknameOf, &selected](const PendingEntry& pending) {
+        return ui::Block{
+            ui::t("訂單編號：", "Order: ") + ui::paint(selected, ui::color::BOLD),
+            ui::t("下單時間：", "Ordered at: ") + pending.order->orderedAt,
+            ui::t("顧客：", "Customer: ") + nicknameOf(pending.order->studentId),
+            ui::t("餐點：", "Items: ") + itemSummary(*pending.store),
+            ui::t("金額：", "Total: ") + ui::paint(money(pending.store->totalPaid), ui::color::BOLD),
+            "",
+        };
     };
+    ui::Block details = detailsOf(*entry);
     bool accepted = false;
     std::string error;
-    ui::runScreen(io, [&](ui::Hotkeys& keys) {
-        ui::Block content = details;
-        if (accepted) {
-            content.push_back(ui::paint(ui::t("已接單，訂單改成外送中。", "Accepted. The order is now out for delivery."),
-                                        ui::color::GREEN));
-            content.push_back(ui::paint(ui::t("按 0 回到後台", "Press 0 to go back"), ui::color::GRAY));
-        } else {
-            if (!error.empty()) {
-                content.push_back(ui::paint(error, ui::color::RED));
+    ui::runScreen(
+        io,
+        [&](ui::Hotkeys& keys) {
+            ui::Block content;
+            if (accepted) {
+                content = details;
+                content.push_back(ui::paint(ui::t("已接單，訂單改成外送中。", "Accepted. The order is now out for delivery."),
+                                            ui::color::GREEN));
+                content.push_back(ui::paint(ui::t("按 0 回到後台", "Press 0 to go back"), ui::color::GRAY));
+            } else {
+                // 重新讀檔再用編號找（直接按 Enter 就重新整理）：另一個視窗可能剛接走或改了這筆單；讀失敗時沿用手上的資料
+                std::string refreshError;
+                orders.refresh(refreshError);
+                const std::optional<PendingEntry> fresh = findPending(orders, storeId, *storeOrderId);
+                if (!fresh) {
+                    content.push_back(ui::paint(ui::t("這筆訂單已處理或不存在。", "This order was handled or doesn't exist."),
+                                                ui::color::RED));
+                } else {
+                    details = detailsOf(*fresh);
+                    content = details;
+                    if (!error.empty()) {
+                        content.push_back(ui::paint(error, ui::color::RED));
+                    }
+                    content.push_back(keys.add([&](ui::Io&) {
+                        accepted = orders.markDelivering(*storeOrderId, storeId, error);
+                    }) + " " + ui::t("接單並開始外送", "Accept and start delivery"));
+                }
             }
-            content.push_back(keys.add([&](ui::Io&) {
-                accepted = orders.markDelivering(*storeOrderId, storeId, error);
-            }) + " " + ui::t("接單並開始外送", "Accept and start delivery"));
-        }
-        return ui::box(content, boxWidth(), ui::color::LINE, "📥 " + ui::t("接單", "Accept order"));
-    });
+            content.push_back(ui::paint(ui::lastUpdatedText(), ui::color::GRAY));
+            return ui::box(content, boxWidth(), ui::color::LINE, "📥 " + ui::t("接單", "Accept order"));
+        },
+        {}, {}, ui::BlankInput::Refresh);
     if (!accepted) {
         return std::nullopt;
     }
