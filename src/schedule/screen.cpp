@@ -387,7 +387,13 @@ void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog,
         return;
     }
 
-    // 第 7 步：小費（跟購物車結帳一樣用 payment::chooseTip，輸入 0 表示不給）
+    // 第 7 步：小費（跟購物車結帳一樣用 payment::chooseTip，輸入 0 表示不給）。
+    // 先清畫面、獨立一步顯示，提示和錯誤訊息不會跟上一步的確認提示擠在同一行
+    ui::clearScreen(io.out);
+    printBlock(io, ui::box({ui::t("第 7 步：要給外送員小費嗎？", "Step 7: add a tip?"), "",
+                            ui::t("預約金額 ", "Booking total ") + money(draft.paid) +
+                                ui::t("，加上小費後用信用卡付款", "; the tip is added before paying by card")},
+                           boxWidth(), ui::color::LINE, "⏰ " + title));
     const std::optional<int> tip = payment::chooseTip(io, draft.paid);
     if (!tip) {
         notice = cancelled;
