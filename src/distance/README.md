@@ -17,7 +17,8 @@ distance::registerDistanceFeature();
 顧客有外送中逐店訂單時，地圖會列出店家並允許選一筆查看文字路線、距離、摩托車預估，
 以及沿用既有訂單時間與備餐／外送估算的預計送達時間與剩餘分鐘。
 沒有外送中訂單時，畫面保留離線估算與示範路線，不表示真實配送位置或即時路況。
-畫面會畫出垂直文字節點地圖：現在位置、商圈、店家，以及每段方向箭頭。
+外送地圖以北方朝上的方格示意，按起點與店家／商圈座標放置 S、D 標記，並用方向線連接；
+圖上標示指南針、圖例與「座標示意直線，非實際道路」，仍保留既有距離與送達 ETA。
 
 ## 外部 API
 
@@ -26,6 +27,8 @@ distance::registerDistanceFeature();
 | `distance.h` | `haversineMeters(...)` | 計算兩組座標的直線距離（公尺） |
 | `distance.h` | `DistanceStore::load()` | 建立或讀取座標資料與規則檔 |
 | `distance.h` | `DistanceStore::estimate(...)` | 回傳距離、三種交通時間與建議運費 |
+| `distance.h` | `DistanceStore::findStoreLocation(...)` | 依精確店家座標、商圈座標順序取得地圖目的地 |
+| `distance.h` | `formatMapDiagram(origin, destination)` | 依座標產生北朝上的文字方格圖 |
 | `distance.h` | `savePreference/loadPreference` | 依學號保存已知起點名稱 |
 | `screen.h` | `registerDistanceFeature()` | 接上距離與外送地圖功能 |
 | `screen.h` | `runDistanceScreen(io)` | 顯示文字距離與區域路線畫面 |

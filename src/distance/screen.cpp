@@ -122,10 +122,19 @@ void runDistanceScreen(ui::Io& io) {
                             storePointer != nullptr ? storePointer->area : "";
                         const Estimate estimate =
                             store.estimate(*origin, storeArea, storeOrder->storeId);
+                        const Location* destination =
+                            store.findStoreLocation(storeArea, storeOrder->storeId);
                         content.push_back("");
-                        for (const std::string& mapLine :
-                             formatMapDiagram(selectedName, storeArea, storeOrder->storeName)) {
-                            content.push_back(ui::paint(mapLine, ui::color::BLUE));
+                        if (destination != nullptr) {
+                            for (const std::string& mapLine : formatMapDiagram(*origin, *destination)) {
+                                content.push_back(ui::paint(mapLine, ui::color::BLUE));
+                            }
+                            content.push_back(ui::t("S 起點：", "S Start: ") + selectedName +
+                                              ui::t("   D 店家：", "   D Store: ") + storeOrder->storeName);
+                            content.push_back(ui::paint(
+                                ui::t("北方朝上｜座標示意直線，非實際道路",
+                                      "North is up | Coordinate sketch, not an actual road"),
+                                ui::color::GRAY));
                         }
                         content.push_back("");
                         content.push_back(ui::paint(formatRoute(selectedName, storeArea,
@@ -200,14 +209,23 @@ void runDistanceScreen(ui::Io& io) {
                 }
                 if (storePointer != nullptr) {
                     const Estimate estimate = store.estimate(*origin, storePointer->area, storePointer->id);
+                    const Location* destination =
+                        store.findStoreLocation(storePointer->area, storePointer->id);
                     content.push_back(storePointer->name + "：" + std::to_string(estimate.distanceM) +
                                       " m｜步行 " + std::to_string(estimate.walkMinutes) +
                                       " 分｜自行車 " + std::to_string(estimate.bicycleMinutes) +
                                       " 分｜摩托車 " + std::to_string(estimate.motorcycleMinutes) +
                                       " 分｜運費 " + std::to_string(estimate.deliveryFee) + " 元");
-                    for (const std::string& mapLine :
-                         formatMapDiagram(selectedName, storePointer->area, storePointer->name)) {
-                        content.push_back(ui::paint(mapLine, ui::color::BLUE));
+                    if (destination != nullptr) {
+                        for (const std::string& mapLine : formatMapDiagram(*origin, *destination)) {
+                            content.push_back(ui::paint(mapLine, ui::color::BLUE));
+                        }
+                        content.push_back(ui::t("S 起點：", "S Start: ") + selectedName +
+                                          ui::t("   D 店家：", "   D Store: ") + storePointer->name);
+                        content.push_back(ui::paint(
+                            ui::t("北方朝上｜座標示意直線，非實際道路",
+                                  "North is up | Coordinate sketch, not an actual road"),
+                            ui::color::GRAY));
                     }
                     content.push_back("路線估算：" + formatRoute(selectedName, storePointer->area,
                                                                  storePointer->name));

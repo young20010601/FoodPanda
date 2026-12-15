@@ -38,6 +38,36 @@ TEST(DistanceTest, LoadsDefaultsAndEstimatesFallbackArea) {
     std::filesystem::remove(rulePath);
 }
 
+TEST(DistanceTest, FindsPreciseStoreThenAreaThenDefaultMapPoint) {
+    const std::filesystem::path locationPath =
+        std::filesystem::temp_directory_path() / "foodpanda_distance_store_locations_test.txt";
+    const std::filesystem::path rulePath =
+        std::filesystem::temp_directory_path() / "foodpanda_distance_store_rules_test.txt";
+    {
+        std::ofstream output(locationPath);
+        output << "L|台大總圖|25.017622|121.539510\n";
+        output << "A|公館|25.013200|121.534500\n";
+        output << "S|7|25.014000|121.535000\n";
+    }
+    std::filesystem::remove(rulePath);
+
+    distance::DistanceStore store(locationPath, rulePath);
+    EXPECT_EQ(store.load(), 0);
+    const distance::Location* precise = store.findStoreLocation("公館", 7);
+    ASSERT_NE(precise, nullptr);
+    EXPECT_DOUBLE_EQ(precise->latitude, 25.014000);
+    EXPECT_EQ(precise->name, "7");
+    const distance::Location* area = store.findStoreLocation("公館", 8);
+    ASSERT_NE(area, nullptr);
+    EXPECT_EQ(area->name, "公館");
+    const distance::Location* fallback = store.findStoreLocation("未知", 8);
+    ASSERT_NE(fallback, nullptr);
+    EXPECT_EQ(fallback->name, "台大總圖");
+
+    std::filesystem::remove(locationPath);
+    std::filesystem::remove(rulePath);
+}
+
 TEST(DistanceTest, SavesAndLoadsPreferenceByStudentId) {
     const std::filesystem::path path =
         std::filesystem::temp_directory_path() / "foodpanda_distance_preferences_test.txt";
@@ -59,14 +89,43 @@ TEST(DistanceTest, FormatsTextDeliveryRoute) {
               "台大總圖 → 未知商圈 → 笑嘻嘻");
 }
 
-TEST(DistanceTest, FormatsVisibleMapDiagram) {
-    const std::vector<std::string> map =
-        distance::formatMapDiagram("台大總圖", "公館", "笑嘻嘻");
-    ASSERT_EQ(map.size(), 7u);
-    EXPECT_EQ(map[0], "[現在位置: 台大總圖]");
-    EXPECT_EQ(map[3], "[商圈: 公館]");
-    EXPECT_EQ(map[5], "        v");
-    EXPECT_EQ(map[6], "[店家: 笑嘻嘻]");
+TEST(DistanceTest, PlotsCoordinatesWithNorthUpAndEastRight) {
+    const distance::Location start{"start", 25.0, 121.0};
+    const distance::Location destination{"destination", 25.01, 121.01};
+    const std::vector<std::string> map = distance::formatMapDiagram(start, destination);
+    std::size_t startRow = map.size();
+    std::size_t destinationRow = map.size();
+    std::size_t startColumn = 0;
+    std::size_t destinationColumn = 0;
+    for (std::size_t row = 0; row < map.size(); ++row) {
+        const std::size_t startPosition = map[row].find('S');
+        if (startPosition != std::string::npos) {
+            startRow = row;
+            startColumn = startPosition;
+        }
+        const std::size_t destinationPosition = map[row].find('D');
+        if (destinationPosition != std::string::npos) {
+            destinationRow = row;
+            destinationColumn = destinationPosition;
+        }
+    }
+    ASSERT_LT(destinationRow, map.size());
+    ASSERT_LT(startRow, map.size());
+    EXPECT_LT(destinationRow, startRow);
+    EXPECT_GT(destinationColumn, startColumn);
+    EXPECT_NE(map.front().find('N'), std::string::npos);
+    EXPECT_NE(map[1].find('^'), std::string::npos);
+    EXPECT_NE(map[2].find('+'), std::string::npos);
+}
+
+TEST(DistanceTest, MarksOverlappingCoordinatesAsSharedPoint) {
+    const distance::Location samePoint{"same", 25.0, 121.0};
+    const std::vector<std::string> map = distance::formatMapDiagram(samePoint, samePoint);
+    bool sharedMarkerFound = false;
+    for (const std::string& row : map) {
+        sharedMarkerFound = sharedMarkerFound || row.find('X') != std::string::npos;
+    }
+    EXPECT_TRUE(sharedMarkerFound);
 }
 
 TEST(DistanceTest, DistanceScreenRendersVisibleMapNodes) {
@@ -77,7 +136,8 @@ TEST(DistanceTest, DistanceScreenRendersVisibleMapNodes) {
 
     distance::runDistanceScreen(io);
 
-    EXPECT_NE(out.str().find("[現在位置:"), std::string::npos);
-    EXPECT_NE(out.str().find("[商圈:"), std::string::npos);
-    EXPECT_NE(out.str().find("[店家:"), std::string::npos);
+    EXPECT_NE(out.str().find("S 起點："), std::string::npos);
+    EXPECT_NE(out.str().find("D 店家："), std::string::npos);
+    EXPECT_NE(out.str().find("座標示意直線，非實際道路"), std::string::npos);
+    EXPECT_NE(out.str().find("北方朝上"), std::string::npos);
 }

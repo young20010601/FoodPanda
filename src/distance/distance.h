@@ -34,6 +34,7 @@ public:
     int load();
     const std::vector<Location>& locations() const { return locations_; }
     const Location* findLocation(const std::string& name) const;
+    const Location* findStoreLocation(const std::string& storeArea, int storeId = 0) const;
     Estimate estimate(const Location& origin, const std::string& storeArea,
                       int storeId = 0) const;
 
@@ -60,9 +61,7 @@ int haversineMeters(double fromLat, double fromLon, double toLat, double toLon);
 std::string formatRoute(const std::string& originName,
                         const std::string& storeArea,
                         const std::string& storeName);
-std::vector<std::string> formatMapDiagram(const std::string& originName,
-                                           const std::string& storeArea,
-                                           const std::string& storeName);
+std::vector<std::string> formatMapDiagram(const Location& origin, const Location& destination);
 
 }  // namespace distance
 
