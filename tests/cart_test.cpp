@@ -1029,3 +1029,66 @@ TEST(CartScreenTest, OtherWindowsCartGroupAndMealsAreKeptAndVisible) {
         EXPECT_EQ(name.find(".tmp"), std::string::npos) << name;
     }
 }
+
+// 結帳到一半（選好小費、選信用卡時）輸入 ~：回到前台首頁，沒有付款、沒有訂單，購物車內容保留，沒有殘留的鎖
+TEST(CartScreenTest, TildeDuringCheckoutReturnsHomeAndKeepsCart) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "foodpanda_checkout_tilde_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        bool animationsEnabled;
+        ~Cleanup() {
+            account::logout();
+            ui::setLang(ui::Lang::Zh);
+            ui::setAnimationsEnabled(animationsEnabled);
+            std::filesystem::remove_all(path);
+        }
+    } cleanup{dir, ui::animationsEnabled()};
+
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    menu::registerMenuFeature(dir / "stores.txt");
+    payment::registerPaymentFeature(dir / "payment_cards.txt");
+    ranking::registerRankingFeature(dir / "dept_orders.txt");
+    customer_orders::registerCustomerOrdersFeature(dir / "customer_orders.txt");
+    const std::filesystem::path cartPath = dir / "cart_data.txt";
+    cart::registerCartFeatures(cartPath, dir / "group_orders.txt", dir / "abandoned_meals.txt");
+    const common::User user{"B12902002", "測試顧客", "資工系"};
+    account::setCurrentUser(user);
+    const auto card = payment::cardStore().addCard(user.studentId, "4111111111111234", "12/99", "987");
+    ASSERT_EQ(card.error, payment::CardError::None);
+
+    const common::Store& selectedStore = menu::catalog().stores().front();
+    const std::string selection = selectedStore.name + "｜" + selectedStore.items.front().name;
+    std::istringstream add("0\n");
+    std::ostringstream addOutput;
+    ui::Io addIo{add, addOutput};
+    ui::openFeature(addIo, ui::Feature::Cart, selection);
+    const int initialOrders = ranking::store().ordersOf(user.department);
+    const std::size_t initialHistory = customer_orders::orders().of(user.studentId).size();
+
+    // 首頁 1 → 結帳：1 選小費、25 元、3 信用卡付款，選卡時輸入 ~；回首頁後 0 離開
+    int homeRenders = 0;
+    std::istringstream in("1\n1\n25\n3\n~\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runHome(io, [&homeRenders](ui::Hotkeys& keys) {
+        ++homeRenders;
+        keys.add([](ui::Io& inner) { ui::openFeature(inner, ui::Feature::PlaceOrder); });
+        return ui::Block{"首頁"};
+    }, {"首頁", "Home"});
+
+    EXPECT_EQ(homeRenders, 2);
+    EXPECT_TRUE(out.str().find("選擇付款信用卡") != std::string::npos);
+    EXPECT_EQ(out.str().find("付款成功"), std::string::npos);
+    EXPECT_EQ(ranking::store().ordersOf(user.department), initialOrders);
+    EXPECT_EQ(customer_orders::orders().of(user.studentId).size(), initialHistory);
+    {
+        std::ifstream file(cartPath);
+        const std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        EXPECT_NE(contents.find("\nI|"), std::string::npos);
+    }
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
+        EXPECT_EQ(entry.path().string().find(".lock"), std::string::npos) << entry.path();
+    }
+}
