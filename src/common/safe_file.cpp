@@ -5,6 +5,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace common {
 
@@ -40,6 +41,17 @@ void removeStaleLock(const std::filesystem::path& directory, std::chrono::millis
 }
 
 }  // namespace
+
+namespace {
+std::vector<std::shared_ptr<void>>& retired() {
+    static std::vector<std::shared_ptr<void>> data;
+    return data;
+}
+}  // namespace
+
+void keepRetired(std::shared_ptr<void> old) { retired().push_back(std::move(old)); }
+
+void releaseRetired() { retired().clear(); }
 
 std::filesystem::path lockPathOf(const std::filesystem::path& file) {
     std::filesystem::path directory = file;

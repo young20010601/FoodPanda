@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -56,6 +57,17 @@ bool writeFileAtomically(const std::filesystem::path& file, const std::string& c
 // （讀的同時被改了）都回傳 std::nullopt，不會把讀到一半的內容當成正確資料。
 // 各模組用它記住上次讀到的內容：重新讀檔時內容沒變就不動記憶體裡的資料，原本拿到的指標也不會失效
 std::optional<std::string> readFile(const std::filesystem::path& file);
+
+// 重新讀檔時，換下來的舊資料先留著、不要馬上釋放：畫面（或外層畫面）手上可能還拿著指向舊資料的指標，
+// 直接按 Enter 重新整理後回到外層畫面也不會讀到已經釋放的記憶體。ui 在畫首頁之前（沒有任何畫面拿著指標）
+// 呼叫 releaseRetired 一次放掉。用法：重新讀檔成功、換掉資料之前呼叫 retire(orders_)
+void keepRetired(std::shared_ptr<void> old);
+void releaseRetired();
+// 把 data 搬進保留區（容器搬移後元素的位址不變），data 變成空的
+template <typename T>
+void retire(T& data) {
+    keepRetired(std::make_shared<T>(std::move(data)));
+}
 
 }  // namespace common
 
