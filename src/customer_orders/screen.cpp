@@ -28,21 +28,6 @@ std::string money(int amount) {
     return "$" + std::to_string(amount);
 }
 
-std::optional<int> readInt(ui::Io& io, const std::string& prompt, int minimum, int maximum) {
-    while (true) {
-        const std::optional<std::string> line = ui::readLine(io, prompt);
-        if (!line) {
-            return std::nullopt;
-        }
-        const std::optional<int> value = common::parseInt(*line);
-        if (value && *value >= minimum && *value <= maximum) {
-            return value;
-        }
-        io.out << ui::t("請輸入 ", "Enter a number from ") << minimum << ui::t(" 到 ", " to ") << maximum
-               << "。\n";
-    }
-}
-
 std::string orderStatusName(const OrderRecord& order) {
     bool allCompleted = true;
     bool anyCompleted = false;
@@ -280,7 +265,7 @@ void runCustomerOrders(ui::Io& io, OrderStore& store, const schedule::Clock& clo
         }
         content.push_back(keys.add([&store, &notice, studentId](ui::Io& actionIo) {
                               const std::optional<int> amount =
-                                  readInt(actionIo, ui::t("設定每月餐費上限（元）> ", "Set monthly food limit > "), 1,
+                                  ui::readInt(actionIo, ui::t("設定每月餐費上限（元）> ", "Set monthly food limit > "), 1,
                                           std::numeric_limits<int>::max());
                               if (!amount) {
                                   return;
@@ -338,6 +323,11 @@ void registerCustomerOrdersFeature(const std::filesystem::path& path) {
         });
     }
     complaint::setOrderSource(complaintOrders);
+    // 畫首頁前、直接按 Enter 重新整理時重新讀訂單；畫面每次重畫都用編號重新找訂單
+    ui::addDataRefresher([] {
+        std::string refreshError;
+        orders().refresh(refreshError);  // 讀失敗時沿用手上的資料
+    });
 }
 
 }  // namespace customer_orders
