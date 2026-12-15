@@ -40,8 +40,7 @@ void showScreen(ui::Io& io, const ui::Block& lines, const std::string& title) {
 }
 
 std::optional<std::string> readText(ui::Io& io, const std::string& prompt) {
-    io.out << prompt;
-    const auto line = common::readLine(io.in);
+    const auto line = ui::readLine(io, prompt);
     if (!line || *line == "0") {
         return std::nullopt;
     }
@@ -50,8 +49,7 @@ std::optional<std::string> readText(ui::Io& io, const std::string& prompt) {
 
 std::optional<int> readChoice(ui::Io& io, const std::string& prompt, int min, int max) {
     while (true) {
-        io.out << prompt;
-        const auto line = common::readLine(io.in);
+        const auto line = ui::readLine(io, prompt);
         if (!line) {
             return std::nullopt;
         }
@@ -84,8 +82,7 @@ bool doLogin(ui::Io& io, StoreAccountStore& store) {
                             ui::color::YELLOW)
                << '\n';
         while (true) {
-            io.out << ui::t("密碼（輸入 0 重輸帳號）：", "Password (0 to re-enter username): ");
-            const auto password = common::readLine(io.in);
+            const auto password = ui::readLine(io, ui::t("密碼（輸入 0 重輸帳號）：", "Password (0 to re-enter username): "));
             if (!password) {
                 return false;
             }

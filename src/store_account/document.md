@@ -89,3 +89,7 @@ storeId|username|salt|passwordHash
 - 原本自己寫的 `.tmp` + rename 改用共用的 `common::writeFileAtomically`（Windows 上 rename 失敗會重試）。
 - `refresh()`：登入前和每次回到店家登入選單時呼叫，另一個視窗剛建立的帳號也能登入。重新讀檔時讀進另一份，成功才換掉帳號清單。
 - 測試：兩個視窗各認領不同店家，兩個帳號都在；同一家店第二次認領被擋；`refresh()` 後能登入。
+
+## 直接按 Enter 重新整理、輸入 ~ 回首頁
+
+- 店家登入畫面的輸入改用 `ui::readLine`（原本直接讀 `io.in`），所有輸入都走 ui 共用的處理。登入畫面在首頁之外，`~` 是一般文字。
