@@ -460,7 +460,10 @@ Block renderBackend(Hotkeys& keys) {
     const int pendingReviews = pendingReviewCounter() ? pendingReviewCounter()() : d.newReviews;
     const int todayOrders = orderCountCounter() ? orderCountCounter()() : d.todayOrders;
     const std::vector<std::string> lowStock = lowStockProvider() ? lowStockProvider()() : d.lowStock;
-    Block screen = {titleBar("🏪 " + t("台大點餐｜店家後台", "NTU Eats | Store admin"), storeName, color::NAVY_BAR), ""};
+    // 右上角顯示最後更新時間：每次重畫都重新讀過資料，直接按 Enter 就重新整理
+    Block screen = {titleBar("🏪 " + t("台大點餐｜店家後台", "NTU Eats | Store admin"),
+                             storeName + "  " + lastUpdatedText(), color::NAVY_BAR),
+                    ""};
     screen = append(screen, beside({
                                 statCard(keys, Feature::FinanceReport, "💵 " + t("今日營收", "Revenue"),
                                          money(revenue), t("財務報表 →", "Finance →"), 0),
@@ -504,7 +507,9 @@ void runFrontend(Io& io) {
 }
 
 void runBackend(Io& io) {
-    runWithBackendAccess(io, [](Io& backendIo) { runScreen(backendIo, renderBackend, {"後台首頁", "Dashboard"}); });
+    runWithBackendAccess(io, [](Io& backendIo) {
+        runScreen(backendIo, renderBackend, {"後台首頁", "Dashboard"}, {}, BlankInput::Refresh);
+    });
 }
 
 // 開場顯示「按 Enter 開始」之後，等多久才送出視窗大小查詢

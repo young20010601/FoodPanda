@@ -62,6 +62,8 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `widgets.h` | `runScreen(io, render, title)`、`Hotkeys::add(action)` | 自己做一個「橘色號碼按鈕」畫面；`title`（選填，`{"中文", "English"}`）會顯示在最上方的導覽列 |
 | `widgets.h` | `runScreen(io, render, title, onText)` | 畫面也能輸入文字（例如搜尋）：純數字照舊是按鈕、0 返回，剛好一個 `L` 切換語言，其他輸入（含空白輸入）去掉前後空白後交給 `onText(io, 文字)`，提示改成「輸入關鍵字或號碼後按 Enter >」；不傳就跟以前完全一樣 |
 | `widgets.h` | `PageTitle`、`pagePath()`、`breadcrumbText(path, width)` | 麵包屑導覽列：頁面標題、目前所在的頁面路徑、排成導覽列文字（見下方「麵包屑導覽列」） |
+| `widgets.h` | `runScreen(io, render, title, {}, ui::BlankInput::Refresh)` | 直接按 Enter（空白輸入）就重畫畫面：render 會重新讀資料，不顯示「畫面上沒有這個號碼」，提示改成「輸入號碼後按 Enter（直接按 Enter 重新整理）>」；不傳（預設 `BlankInput::Error`）跟以前完全一樣。目前後台首頁和接單畫面有用 |
+| `widgets.h` | `lastUpdatedText()` | 「最後更新 HH:MM:SS」（本機時間，跟著 `setClock`），給可以按 Enter 重新整理的畫面顯示 |
 | `widgets.h` | `pushPageTitle(title)`、`popPageTitle()` | 手動加入／移除路徑（`runScreen`、`openFeature` 會自己做，一般不用呼叫） |
 | `widgets.h` | `card(keys, action, content, width, borderColor, title)` | 一張卡片一個號碼：登記動作並畫框，按下時整張變淡橘底（見下方「按鈕按下回饋」） |
 | `widgets.h` | `pressedStyle(text)` | 把一段文字改成按下時的淡橘底（一個框裡有好幾個按鈕、只想反白其中一段時用） |

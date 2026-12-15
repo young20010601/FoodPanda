@@ -147,6 +147,8 @@ bool hasDeliveryProvider();
 // 現在時間，預設 std::chrono::system_clock::now；測試換成假的時間，傳空的 function 恢復預設
 using Clock = std::function<std::chrono::system_clock::time_point()>;
 void setClock(Clock clock);
+// 「最後更新 HH:MM:SS」：用 setClock 的時間換成本機時間，給可以按 Enter 重新整理的畫面顯示
+std::string lastUpdatedText();
 // 外送倒數只在前台顯示：runFrontend 期間開啟，後台、入口畫面不顯示
 void setDeliveryCountdownVisible(bool visible);
 // 這次重畫算出的外送狀態（runScreen 每次重畫前更新），首頁底列用它跟導覽列顯示一樣的內容
@@ -167,9 +169,12 @@ DeliveryView currentDelivery();
 // onText（選填）：讓畫面也能輸入文字（例如搜尋）。有傳時，純數字照舊是按鈕號碼（0 返回），
 // 去掉前後空白後剛好是 L／l 才切換語言，其他輸入（包含空白輸入）去掉前後空白後交給 onText，
 // 輸入提示改成「輸入關鍵字或號碼後按 Enter >」；沒傳時行為完全不變
+// blankInput（選填）：直接按 Enter（空白輸入）要做什麼。預設 Error 照舊顯示「畫面上沒有這個號碼」；
+// Refresh 改成重畫畫面（render 會重新讀資料），提示文字加上「直接按 Enter 重新整理」。有傳 onText 時不適用
 using TextHandler = std::function<void(Io&, const std::string&)>;
+enum class BlankInput { Error, Refresh };
 void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title = {},
-               const TextHandler& onText = {});
+               const TextHandler& onText = {}, BlankInput blankInput = BlankInput::Error);
 // 按下回饋停留的時間，預設 150 毫秒；測試設成 0
 void setPressDelay(std::chrono::milliseconds delay);
 std::chrono::milliseconds pressDelay();

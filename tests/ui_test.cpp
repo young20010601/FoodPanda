@@ -1996,3 +1996,43 @@ TEST(FullScreenTest, StartPromptShowsBeforeSplashAndStartsWithRedirectedInput) {
     // 偵測時輸入結束：直接離開、恢復終端機
     EXPECT_TRUE(runIo("", ui::runApp).ends_with("\x1b[0m\x1b[2J\x1b[3J\x1b[H"));
 }
+
+// 直接按 Enter：設成 Refresh 的畫面重畫（重新讀資料）、不顯示錯誤；其他畫面照舊提示錯誤
+TEST(RefreshOnEnterTest, BlankEnterRefreshesOnlyWhereEnabled) {
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    for (const ui::BlankInput mode : {ui::BlankInput::Refresh, ui::BlankInput::Error}) {
+        int renders = 0;
+        std::istringstream in("\n  \n0\n");
+        std::ostringstream out;
+        ui::Io io{in, out};
+        ui::runScreen(
+            io,
+            [&renders](ui::Hotkeys&) {
+                ++renders;
+                return ui::Block{"第 " + std::to_string(renders) + " 次"};
+            },
+            {}, {}, mode);
+        EXPECT_EQ(renders, 3);
+        const bool refresh = mode == ui::BlankInput::Refresh;
+        EXPECT_EQ(out.str().find("畫面上沒有這個號碼") == std::string::npos, refresh);
+        EXPECT_EQ(out.str().find("直接按 Enter 重新整理") != std::string::npos, refresh);
+    }
+    ui::setAnimationsEnabled(true);
+}
+
+// 最後更新時間用 setClock 的時間，格式 HH:MM:SS
+TEST(RefreshOnEnterTest, LastUpdatedTextFollowsClock) {
+    ui::setLang(ui::Lang::Zh);
+    const auto base = std::chrono::system_clock::now();
+    auto now = base;
+    ui::setClock([&now] { return now; });
+    const std::string first = ui::lastUpdatedText();
+    now = base + std::chrono::seconds{75};
+    const std::string later = ui::lastUpdatedText();
+    ui::setClock({});
+    EXPECT_EQ(first.rfind("最後更新 ", 0), 0U);
+    EXPECT_EQ(first.size(), std::string("最後更新 ").size() + 8);
+    EXPECT_EQ(first[first.size() - 3], ':');
+    EXPECT_NE(first, later);
+}

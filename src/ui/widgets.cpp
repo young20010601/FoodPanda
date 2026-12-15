@@ -4,6 +4,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <istream>
 #include <ostream>
 #include <thread>
@@ -788,6 +789,17 @@ bool hasDeliveryProvider() { return static_cast<bool>(deliveryProvider); }
 
 void setClock(Clock clock) { clockNow = std::move(clock); }
 
+std::string lastUpdatedText() {
+    const std::time_t seconds =
+        std::chrono::system_clock::to_time_t(clockNow ? clockNow() : std::chrono::system_clock::now());
+    const std::tm* local = std::localtime(&seconds);  // 本機時間（電腦設定的時區）
+    char text[9] = "--:--:--";
+    if (local != nullptr) {
+        std::strftime(text, sizeof text, "%H:%M:%S", local);
+    }
+    return t("最後更新 ", "Updated ") + text;
+}
+
 void setDeliveryCountdownVisible(bool visible) {
     countdownVisible = visible;
     lastDelivery = {};
@@ -796,7 +808,8 @@ void setDeliveryCountdownVisible(bool visible) {
 DeliveryView currentDelivery() { return lastDelivery; }
 
 void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title,
-               const TextHandler& onText) {
+               const TextHandler& onText, BlankInput blankInput) {
+    const bool refreshOnBlank = !onText && blankInput == BlankInput::Refresh;
     const PageScope page(title);
     std::string error;
     bool newScreen = true;  // 剛進來算換到新畫面；之後只有動作換過畫面（清過畫面）才算
@@ -805,8 +818,11 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageT
         Hotkeys keys;
         // 每次重畫算一次外送倒數；同一次的按下回饋重畫沿用同一個結果，「已送達」不會閃掉
         const std::string countdown = countdownText(refreshDelivery());
-        const std::string prompt = onText ? t("輸入關鍵字或號碼後按 Enter > ", "Enter a keyword or number > ")
-                                          : t("輸入號碼後按 Enter > ", "Enter a number > ");
+        const std::string prompt =
+            onText           ? t("輸入關鍵字或號碼後按 Enter > ", "Enter a keyword or number > ")
+            : refreshOnBlank ? t("輸入號碼後按 Enter（直接按 Enter 重新整理）> ",
+                                 "Enter a number (just Enter refreshes) > ")
+                             : t("輸入號碼後按 Enter > ", "Enter a number > ");
         // 全螢幕：導覽列、內容、訊息、說明、提示排成剛好一整個視窗；關閉時照舊（輸出跟以前逐位元組相同）
         const auto draw = [&](Hotkeys& drawKeys, bool transition) {
             if (fullScreenOn) {
@@ -847,6 +863,9 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageT
             }
         } else {
             const auto letter = line->find_first_not_of(" \t");
+            if (letter == std::string::npos && refreshOnBlank) {
+                continue;  // 空白輸入：重畫一次，render 會重新讀資料
+            }
             if (letter != std::string::npos && (line->at(letter) == 'L' || line->at(letter) == 'l')) {
                 setLang(lang() == Lang::Zh ? Lang::En : Lang::Zh);
                 continue;
