@@ -27,10 +27,7 @@ std::string addResultText(AddResult result) {
     return "";
 }
 
-std::optional<std::string> askText(ui::Io& io, const std::string& prompt) {
-    io.out << prompt;
-    return common::readLine(io.in);
-}
+std::optional<std::string> askText(ui::Io& io, const std::string& prompt) { return ui::readLine(io, prompt); }
 
 void addRecord(ui::Io& io, const std::string& studentId, const std::string& orderedAt,
                std::string& notice) {
@@ -41,35 +38,23 @@ void addRecord(ui::Io& io, const std::string& studentId, const std::string& orde
     }
 
     BlacklistStore& records = store();
-    std::vector<CustomerAlias> aliases = records.aliasesOf(studentId);
+    const std::vector<CustomerAlias> aliases = records.aliasesOf(studentId);
+    // 全部問完才存：中途取消（0、輸入結束或 ~ 回首頁）不會只留下新的奧客名
     int aliasId = 0;
+    std::optional<std::string> newAlias;
     if (aliases.empty()) {
-        const auto name = askText(io, "輸入奧客名（輸入 0 取消）> ");
-        if (!name || *name == "0") return;
-        const AddResult aliasResult = records.addAlias(studentId, *name);
-        if (aliasResult != AddResult::Ok) {
-            notice = addResultText(aliasResult);
-            return;
-        }
-        aliases = records.aliasesOf(studentId);
-        aliasId = aliases.back().id;
+        newAlias = askText(io, "輸入奧客名（輸入 0 取消）> ");
+        if (!newAlias || *newAlias == "0") return;
     } else {
         io.out << "請選擇奧客名，輸入 0 新增：\n";
         for (std::size_t i = 0; i < aliases.size(); ++i) {
             io.out << i + 1 << ". " << aliases[i].name << '\n';
         }
-        const auto choice = common::readInt("奧客名：", 0, static_cast<int>(aliases.size()));
+        const auto choice = ui::readInt(io, "奧客名：", 0, static_cast<int>(aliases.size()));
         if (!choice) return;
         if (*choice == 0) {
-            const auto name = askText(io, "新增奧客名（輸入 0 取消）> ");
-            if (!name || *name == "0") return;
-            const AddResult aliasResult = records.addAlias(studentId, *name);
-            if (aliasResult != AddResult::Ok) {
-                notice = addResultText(aliasResult);
-                return;
-            }
-            aliases = records.aliasesOf(studentId);
-            aliasId = aliases.back().id;
+            newAlias = askText(io, "新增奧客名（輸入 0 取消）> ");
+            if (!newAlias || *newAlias == "0") return;
         } else {
             aliasId = aliases[static_cast<std::size_t>(*choice - 1)].id;
         }
@@ -81,6 +66,14 @@ void addRecord(ui::Io& io, const std::string& studentId, const std::string& orde
     if (!occurred) return;
     if (*occurred == "0") return;
     const std::string occurredAt = occurred->empty() ? orderedAt : *occurred;
+    if (newAlias) {
+        const AddResult aliasResult = records.addAlias(studentId, *newAlias);
+        if (aliasResult != AddResult::Ok) {
+            notice = addResultText(aliasResult);
+            return;
+        }
+        aliasId = records.aliasesOf(studentId).back().id;
+    }
     notice = addResultText(records.addRecord(studentId, aliasId, *storeId, *behavior, occurredAt));
 }
 
@@ -91,8 +84,7 @@ void deleteRecord(ui::Io& io, BlacklistStore& records,
         notice = "請先登入店家後台。";
         return;
     }
-    io.out << "確定刪除這筆紀錄？輸入 1 確認，其他取消：";
-    const auto line = common::readLine(io.in);
+    const auto line = ui::readLine(io, "確定刪除這筆紀錄？輸入 1 確認，其他取消：");
     if (line && *line == "1") {
         notice = records.removeRecord(record.id, *storeId)
                      ? "奧客紀錄已刪除。"
@@ -115,7 +107,7 @@ void editRecord(ui::Io& io, BlacklistStore& records,
         for (std::size_t i = 0; i < aliases.size(); ++i) {
             io.out << i + 1 << ". " << aliases[i].name << '\n';
         }
-        const auto choice = common::readInt("奧客名：", 1, static_cast<int>(aliases.size()));
+        const auto choice = ui::readInt(io, "奧客名：", 1, static_cast<int>(aliases.size()));
         if (!choice) return;
         aliasId = aliases[static_cast<std::size_t>(*choice - 1)].id;
     }
@@ -208,6 +200,8 @@ void runBlacklistScreen(ui::Io& io) {
 }
 
 void registerBlacklistFeature() {
+    // 直接按 Enter 重新整理、畫首頁前重新讀奧客紀錄（畫面每次重畫都複製一份資料，不拿舊指標）
+    ui::addDataRefresher([] { store().refresh(); });
     ui::registerFeature(ui::Feature::Blacklist, [](ui::Io& io) {
         runBlacklistScreen(io);
     });
