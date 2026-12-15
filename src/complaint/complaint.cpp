@@ -134,6 +134,7 @@ bool isValidText(const std::string& text) {
 
 int ComplaintStore::load(const std::filesystem::path& path) {
     path_ = path;
+    common::retire(complaints_);  // 畫面可能還拿著舊客訴的指標：留到回首頁才釋放
     complaints_.clear();
     nextId_ = 1;
     snapshot_ = common::readFile(path).value_or("");
