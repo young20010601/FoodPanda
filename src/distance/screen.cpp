@@ -41,6 +41,9 @@ void runDistanceScreen(ui::Io& io) {
     std::vector<const customer_orders::OrderRecord*> mine;
     std::vector<const customer_orders::StoreOrder*> activeStores;
     if (user != nullptr) {
+        std::string refreshError;
+        // 進入時重新讀檔，看得到店家在另一個視窗剛接的單；指標要在重讀之後才拿，讀失敗時沿用手上的資料
+        customer_orders::orders().refresh(refreshError);
         mine = customer_orders::orders().of(user->studentId);
         for (const customer_orders::OrderRecord* order : mine) {
             if (order == nullptr) {
