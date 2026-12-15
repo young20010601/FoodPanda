@@ -2,8 +2,11 @@
 
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 
 #include "distance/distance.h"
+#include "distance/screen.h"
+#include "ui/widgets.h"
 
 TEST(DistanceTest, HaversineReturnsZeroForSamePoint) {
     EXPECT_EQ(distance::haversineMeters(25.017622, 121.539510,
@@ -64,4 +67,17 @@ TEST(DistanceTest, FormatsVisibleMapDiagram) {
     EXPECT_EQ(map[3], "[商圈: 公館]");
     EXPECT_EQ(map[5], "        v");
     EXPECT_EQ(map[6], "[店家: 笑嘻嘻]");
+}
+
+TEST(DistanceTest, DistanceScreenRendersVisibleMapNodes) {
+    ui::setAnimationsEnabled(false);
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+
+    distance::runDistanceScreen(io);
+
+    EXPECT_NE(out.str().find("[現在位置:"), std::string::npos);
+    EXPECT_NE(out.str().find("[商圈:"), std::string::npos);
+    EXPECT_NE(out.str().find("[店家:"), std::string::npos);
 }

@@ -184,10 +184,21 @@ void runDistanceScreen(ui::Io& io) {
                                                   "No delivery is currently in progress; showing an offline estimate."),
                                             ui::color::GRAY));
                 const menu::StoreCatalog& catalog = menu::catalog();
-                for (const common::Store* storePointer : catalog.storesIn("便當")) {
-                    if (storePointer == nullptr) {
+                const common::Store* storePointer = nullptr;
+                for (const common::Store* candidate : catalog.storesIn("便當")) {
+                    if (candidate == nullptr) {
                         continue;
                     }
+                    storePointer = candidate;
+                    break;
+                }
+                if (storePointer == nullptr) {
+                    const std::vector<common::Store>& defaults = menu::defaultStores();
+                    if (!defaults.empty()) {
+                        storePointer = &defaults.front();
+                    }
+                }
+                if (storePointer != nullptr) {
                     const Estimate estimate = store.estimate(*origin, storePointer->area, storePointer->id);
                     content.push_back(storePointer->name + "：" + std::to_string(estimate.distanceM) +
                                       " m｜步行 " + std::to_string(estimate.walkMinutes) +
@@ -200,7 +211,6 @@ void runDistanceScreen(ui::Io& io) {
                     }
                     content.push_back("路線估算：" + formatRoute(selectedName, storePointer->area,
                                                                  storePointer->name));
-                    break;
                 }
             }
         }
