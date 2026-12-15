@@ -279,8 +279,8 @@ void registerRankingFeature(const std::filesystem::path& path) {
         store().load(path);
     }
     refreshHome();
-    // 每次畫首頁前重新讀檔，另一個視窗的訂單也算進首頁前三名；有變才更新
-    ui::addHomeRefresher([] {
+    // 畫首頁前、直接按 Enter 重新整理時重新讀檔，另一個視窗的訂單也算進首頁前三名；有變才更新
+    ui::addDataRefresher([] {
         if (store().refresh()) {
             refreshHome();
         }
