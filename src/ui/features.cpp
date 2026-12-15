@@ -167,15 +167,19 @@ void runWithBackendAccess(Io& io, Handler handler) {
         }
         backendSessionActive() = true;
     }
-
-    handler(io);
-
-    if (ownsSession) {
-        backendSessionActive() = false;
-        if (backendLogoutHandler()) {
-            backendLogoutHandler()();
+    // 離開時登出；輸入「~」回首頁（GoHome 例外）穿過這裡時也一樣會登出
+    struct SessionEnd {
+        bool owns;
+        ~SessionEnd() {
+            if (owns) {
+                backendSessionActive() = false;
+                if (backendLogoutHandler()) {
+                    backendLogoutHandler()();
+                }
+            }
         }
-    }
+    } sessionEnd{ownsSession};
+    handler(io);
 }
 
 void setFrontendAccessHandlers(FrontendAuthenticator authenticate, FrontendLogoutHandler logout) {

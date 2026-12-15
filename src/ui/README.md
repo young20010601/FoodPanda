@@ -44,7 +44,6 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `app.h` | `setHomeData(data)`、`setDashboard(data)` | 換掉首頁／後台的示範資料 |
 | `app.h` | `setHomeAdvertisement(title, detail)` | 只更新首頁廣告版位；標題為店名，兩欄皆空表示沒有廣告 |
 | `app.h` | `setRanking(ranking)` | 只更新首頁的系所排行榜，其他資料不變（ranking 模組使用） |
-| `app.h` | `addHomeRefresher(refresher)` | 每次畫前台或後台首頁之前呼叫 `refresher()`（依加入順序）。給各模組重新讀資料檔：這時沒有功能畫面開著，重新讀檔不會讓別的畫面手上的指標失效（menu 模組使用） |
 | `app.h` | `setRecommended(stores)` | 只更新首頁的「為你推薦」店家卡，其他資料不變（menu 模組使用）；`reviews` 為 0 時卡片顯示「尚無評論」 |
 | `app.h` | `setReminderCounter(counter)` | 首頁 🔔 旁的數字改由 `counter()` 提供，每次畫首頁時呼叫；沒設定時顯示 `HomeData::reminders`（schedule 模組用來顯示已經到時間的預約數） |
 | `app.h` | `setRevenueCounter(counter)` | 後台「今日營收」卡片的數字改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::todayRevenue`（finance_report 模組使用） |
@@ -62,8 +61,11 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `widgets.h` | `runScreen(io, render, title)`、`Hotkeys::add(action)` | 自己做一個「橘色號碼按鈕」畫面；`title`（選填，`{"中文", "English"}`）會顯示在最上方的導覽列 |
 | `widgets.h` | `runScreen(io, render, title, onText)` | 畫面也能輸入文字（例如搜尋）：純數字照舊是按鈕、0 返回，剛好一個 `L` 切換語言，其他輸入（含空白輸入）去掉前後空白後交給 `onText(io, 文字)`，提示改成「輸入關鍵字或號碼後按 Enter >」；不傳就跟以前完全一樣 |
 | `widgets.h` | `PageTitle`、`pagePath()`、`breadcrumbText(path, width)` | 麵包屑導覽列：頁面標題、目前所在的頁面路徑、排成導覽列文字（見下方「麵包屑導覽列」） |
-| `widgets.h` | `runScreen(io, render, title, {}, ui::BlankInput::Refresh)` | 直接按 Enter（空白輸入）就重畫畫面：render 會重新讀資料，不顯示「畫面上沒有這個號碼」，提示改成「輸入號碼後按 Enter（直接按 Enter 重新整理）>」；不傳（預設 `BlankInput::Error`）跟以前完全一樣。目前後台首頁和接單畫面有用 |
-| `widgets.h` | `lastUpdatedText()` | 「最後更新 HH:MM:SS」（本機時間，跟著 `setClock`），給可以按 Enter 重新整理的畫面顯示 |
+| `widgets.h` | `addDataRefresher(refresher)`、`refreshData()` | 登記重新讀自己資料檔的函式（檔案沒變就不動記憶體）。每次畫首頁前、任何選單畫面直接按 Enter 時，ui 會全部呼叫一次。畫面 render 要每次用編號重新找資料，不要拿進畫面前的指標 |
+| `widgets.h` | 直接按 Enter（`runScreen` 內建） | 任何選單畫面空白輸入：`refreshData()` 後重畫同一頁（頁碼不變），說明列有「Enter 重新整理」和「最後更新 HH:MM:SS」；有 `onText` 的畫面重新讀資料後把空字串交給 `onText` |
+| `widgets.h` | `runHome(io, render, title)`、`GoHome` | 前台、後台首頁的畫面迴圈。期間任何 `readLine`／`readInt`／選單輸入整行剛好是 `~` 就丟 `GoHome`，回到首頁；各模組不要接 `GoHome`，也不要在拿著鎖時讀輸入 |
+| `widgets.h` | `readInt(io, prompt, min, max)` | 讀一個範圍內的整數（`readLine` + `common::parseInt`），不在範圍內提示重新輸入；EOF 回傳 nullopt |
+| `widgets.h` | `lastUpdatedText()` | 「最後更新 HH:MM:SS」（本機時間，跟著 `setClock`），`runScreen` 的說明列用它 |
 | `widgets.h` | `pushPageTitle(title)`、`popPageTitle()` | 手動加入／移除路徑（`runScreen`、`openFeature` 會自己做，一般不用呼叫） |
 | `widgets.h` | `card(keys, action, content, width, borderColor, title)` | 一張卡片一個號碼：登記動作並畫框，按下時整張變淡橘底（見下方「按鈕按下回饋」） |
 | `widgets.h` | `pressedStyle(text)` | 把一段文字改成按下時的淡橘底（一個框裡有好幾個按鈕、只想反白其中一段時用） |
@@ -73,7 +75,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `widgets.h` | `sleepFor(duration)` | 動畫要等待時呼叫它（會走 `setSleeper` 設定的函式），不要直接呼叫 `std::this_thread::sleep_for`，測試才不用真的等 |
 | `widgets.h` | `setSleeper(fn)` | 動畫要等待時呼叫的函式，預設 `std::this_thread::sleep_for`；測試換成只記錄等待時間的假函式，不用真的等。傳 `nullptr` 恢復預設 |
 | `widgets.h` | `renderTable(headers, rows)` | 中文也能對齊的表格 |
-| `widgets.h` | `readLine(io, prompt)`、`waitEnter(io)` | 顯示提示再讀一行（內部用 `common::readLine`）；按 Enter 繼續 |
+| `widgets.h` | `readLine(io, prompt)`、`waitEnter(io)` | 顯示提示再讀一行（內部用 `common::readLine`）；按 Enter 繼續。所有輸入都要走這裡（不要直接 `common::readLine(io.in)`），「~ 回首頁」才有效；首頁裡提示前面會加灰色「~ 回首頁」 |
 | `widgets.h` | `displayWidth`、`padRight`、`center`、`fit` | 中文／emoji 寬度計算與對齊 |
 | `widgets.h` | `fitColored(text, width)` | 跟 `fit` 一樣截斷加「…」，但文字裡可以有顏色碼 |
 | `widgets.h` | `screenWidth()`、`screenHeight()` | 畫面寬度、高度（見下方「全螢幕」）；想讓自己的框線拉滿就用 `screenWidth()` 當寬度 |

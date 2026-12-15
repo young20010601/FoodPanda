@@ -83,9 +83,22 @@ std::string rule(std::size_t width);
 // 讀到的文字會先去掉終端機的游標位置回報（見 detectScreenSize）；
 // 偵測畫面大小時使用者多打的文字會留給下一次 readLine
 // 讀數字請用 common::readInt / common::parseInt（AGENTS.md 規定）
+// 一鍵回首頁：在前台或後台首頁裡面（runHome 執行期間），整行去掉前後空白後剛好是「~」就丟出 GoHome，
+// 一路回到首頁（中間的畫面都當作取消，不存檔）；提示文字前面會加上灰色的「~ 回首頁」。
+// 入口和登入畫面還沒進首頁，「~」照一般文字回傳
 std::optional<std::string> readLine(Io& io, const std::string& prompt);
+// 讀一個 minimum～maximum 的整數（用 readLine 讀、common::parseInt 解析）；不在範圍內就提示重新輸入。
+// 輸入結束（EOF）回傳 nullopt；跟 readLine 一樣，首頁裡輸入「~」會回首頁
+std::optional<int> readInt(Io& io, const std::string& prompt, int minimum, int maximum);
 // 「按 Enter 繼續」
 void waitEnter(Io& io);
+// 輸入「~」時丟出的例外，由 runHome 接住後重畫首頁；各模組不要接它
+struct GoHome {};
+
+// 重新讀資料：各模組註冊重新讀自己資料檔的函式（只在檔案有變時才換資料）。
+// 每次畫首頁之前、任何畫面直接按 Enter（空白輸入）時都會全部呼叫一次
+void addDataRefresher(std::function<void()> refresher);
+void refreshData();
 
 // 畫面上可以「按」的東西：每加一個動作就配一個號碼
 using Action = std::function<void(Io&)>;
@@ -169,12 +182,15 @@ DeliveryView currentDelivery();
 // onText（選填）：讓畫面也能輸入文字（例如搜尋）。有傳時，純數字照舊是按鈕號碼（0 返回），
 // 去掉前後空白後剛好是 L／l 才切換語言，其他輸入（包含空白輸入）去掉前後空白後交給 onText，
 // 輸入提示改成「輸入關鍵字或號碼後按 Enter >」；沒傳時行為完全不變
-// blankInput（選填）：直接按 Enter（空白輸入）要做什麼。預設 Error 照舊顯示「畫面上沒有這個號碼」；
-// Refresh 改成重畫畫面（render 會重新讀資料），提示文字加上「直接按 Enter 重新整理」。有傳 onText 時不適用
+// 直接按 Enter（空白輸入）：refreshData() 重新讀資料後重畫同一頁（分頁頁碼不變），底部說明列顯示
+// 「Enter 重新整理」和「最後更新 HH:MM:SS」；有傳 onText 的畫面重新讀資料後把空字串交給 onText。
+// 「~」：見 readLine，非首頁畫面的說明列顯示「~ 回首頁」
 using TextHandler = std::function<void(Io&, const std::string&)>;
-enum class BlankInput { Error, Refresh };
 void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title = {},
-               const TextHandler& onText = {}, BlankInput blankInput = BlankInput::Error);
+               const TextHandler& onText = {});
+// 前台、後台首頁的畫面迴圈：跟 runScreen 一樣，另外接住 GoHome（任何畫面輸入「~」）後重畫首頁；
+// 每次畫首頁前先釋放重新讀檔時留著的舊資料（見 common::retire），再 refreshData()
+void runHome(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title);
 // 按下回饋停留的時間，預設 150 毫秒；測試設成 0
 void setPressDelay(std::chrono::milliseconds delay);
 std::chrono::milliseconds pressDelay();

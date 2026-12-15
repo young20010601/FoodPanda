@@ -3,6 +3,7 @@
 #include <functional>
 #include <optional>
 #include <set>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -232,17 +233,24 @@ TEST(BackendTest, EveryBackFeatureIsOnTheDashboard) {
     ui::setBackendAccessHandlers({}, {});
 }
 
-// 前台、後台首頁每次畫之前都會先呼叫 addHomeRefresher 加入的函式（各模組在這裡重新讀資料檔）
+// 首頁（runHome）每次畫之前都會先呼叫 addDataRefresher 加入的函式（各模組在這裡重新讀資料檔）
 TEST(HomeTest, RefreshersRunBeforeEachHomeRender) {
     static int calls = 0;  // static：refresher 會一直留在清單裡，之後的測試呼叫到也不會碰到已經結束的變數
     calls = 0;
-    ui::addHomeRefresher([] { ++calls; });
-    ui::Hotkeys front;
-    ui::renderFrontend(front);
+    ui::addDataRefresher([] { ++calls; });
+    ui::setAnimationsEnabled(false);
+    int renders = 0;
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runHome(io, [&](ui::Hotkeys&) {
+        ++renders;
+        EXPECT_EQ(calls, renders);  // 畫之前已經讀過
+        return ui::Block{"首頁"};
+    }, {"首頁", "Home"});
+    ui::setAnimationsEnabled(true);
+    EXPECT_EQ(renders, 1);
     EXPECT_EQ(calls, 1);
-    ui::Hotkeys back;
-    ui::renderBackend(back);
-    EXPECT_EQ(calls, 2);
 }
 
 TEST(BackendTest, RatingCardUsesCounters) {
@@ -1282,18 +1290,22 @@ std::size_t countOf(const std::string& text, const std::string& part) {
 
 TEST(DeliveryCountdownTest, NoProviderOrNoOrderKeepsOutputIdentical) {
     ui::setLang(ui::Lang::Zh);
-    const std::string titled = runTitledPage("\n0\n");
-    const std::string untitled = runUntitledPage("0\n");
+    // 說明列的「最後更新 HH:MM:SS」跟著時間變（FakeDelivery 會換時間），比較前拿掉
+    const auto withoutTime = [](const std::string& text) {
+        return std::regex_replace(text, std::regex("最後更新 [0-9]{2}:[0-9]{2}:[0-9]{2}"), "最後更新");
+    };
+    const std::string titled = withoutTime(runTitledPage("\n0\n"));
+    const std::string untitled = withoutTime(runUntitledPage("0\n"));
     {
         FakeDelivery fake;  // 有 provider，但沒有進行中的訂單
-        EXPECT_EQ(runTitledPage("\n0\n"), titled);
-        EXPECT_EQ(runUntitledPage("0\n"), untitled);
+        EXPECT_EQ(withoutTime(runTitledPage("\n0\n")), titled);
+        EXPECT_EQ(withoutTime(runUntitledPage("0\n")), untitled);
     }
     {
         FakeDelivery hidden(false);  // 有訂單，但不在前台（後台、入口）
         hidden.status = ui::DeliveryStatus{1, ETA_T0 + std::chrono::minutes{5}};
-        EXPECT_EQ(runTitledPage("\n0\n"), titled);
-        EXPECT_EQ(runUntitledPage("0\n"), untitled);
+        EXPECT_EQ(withoutTime(runTitledPage("\n0\n")), titled);
+        EXPECT_EQ(withoutTime(runUntitledPage("0\n")), untitled);
     }
 }
 
@@ -1771,7 +1783,7 @@ TEST(FullScreenTest, EveryRowFillsWindowOnShortPage) {
         const Frame& f = frames.front();
         // 導覽列在最上面；倒數第 2 列是說明、最後一列是提示，游標停在提示後面
         EXPECT_EQ(plain(f.rows[1]), "訂單");
-        EXPECT_EQ(plain(f.rows[size.rows - 2]), "0 返回／離開   L English   橘色數字就是按鈕");
+        EXPECT_EQ(plain(f.rows[size.rows - 2]).rfind("0 返回／離開   Enter 重新整理   L English   橘色數字就是按鈕   最後更新 ", 0), 0U);
         EXPECT_EQ(plain(f.rows[size.rows - 1]), "輸入號碼後按 Enter >");
         EXPECT_EQ(f.cursorCol, ui::displayWidth("輸入號碼後按 Enter > ") + 1);
         // 背景色：每一列從白底開始
@@ -1997,28 +2009,109 @@ TEST(FullScreenTest, StartPromptShowsBeforeSplashAndStartsWithRedirectedInput) {
     EXPECT_TRUE(runIo("", ui::runApp).ends_with("\x1b[0m\x1b[2J\x1b[3J\x1b[H"));
 }
 
-// 直接按 Enter：設成 Refresh 的畫面重畫（重新讀資料）、不顯示錯誤；其他畫面照舊提示錯誤
-TEST(RefreshOnEnterTest, BlankEnterRefreshesOnlyWhereEnabled) {
+// 直接按 Enter（空白輸入）：任何選單畫面都重新讀資料再重畫同一頁，不顯示錯誤；說明列有「Enter 重新整理」、最後更新時間
+TEST(RefreshOnEnterTest, BlankEnterRefreshesAndKeepsPage) {
     ui::setLang(ui::Lang::Zh);
     ui::setAnimationsEnabled(false);
-    for (const ui::BlankInput mode : {ui::BlankInput::Refresh, ui::BlankInput::Error}) {
-        int renders = 0;
-        std::istringstream in("\n  \n0\n");
+    static int value = 0;  // 假裝是另一個視窗會改的資料檔
+    static int loaded = 0;
+    value = 1;
+    loaded = 0;
+    ui::addDataRefresher([] { loaded = value; });
+    const auto base = std::chrono::system_clock::now();
+    auto now = base;
+    ui::setClock([&now] { return now; });
+    const std::string firstTime = ui::lastUpdatedText();
+    std::size_t page = 0;
+    std::vector<std::string> shown;
+    // 「2」換到第 2 頁；另一個視窗改資料、時間過了 75 秒後直接按 Enter
+    std::string input = "2\n";
+    std::istringstream in(input + "\n" + "  \n" + "0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    loaded = value;
+    ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        shown.push_back("第 " + std::to_string(page + 1) + " 頁 資料 " + std::to_string(loaded));
+        keys.add([&](ui::Io&) { page = 0; });
+        keys.add([&](ui::Io&) {
+            page = 1;
+            value = 2;  // 換頁之後另一個視窗存了新資料
+            now = base + std::chrono::seconds{75};
+        });
+        return ui::Block{shown.back()};
+    });
+    ui::setClock({});
+    ui::setAnimationsEnabled(true);
+    ASSERT_EQ(shown.size(), 4U);
+    EXPECT_EQ(shown[1], "第 2 頁 資料 1");  // 換頁本身不重新讀
+    EXPECT_EQ(shown[2], "第 2 頁 資料 2");  // 直接按 Enter：看到新資料、停在同一頁
+    EXPECT_EQ(shown[3], "第 2 頁 資料 2");  // 只有空白也算直接按 Enter
+    const std::string text = out.str();
+    EXPECT_FALSE(contains(text, "畫面上沒有這個號碼"));
+    EXPECT_TRUE(contains(text, "重新整理"));
+    EXPECT_TRUE(contains(text, firstTime));
+    now = base + std::chrono::seconds{75};
+    ui::setClock([&now] { return now; });
+    const std::string laterTime = ui::lastUpdatedText();
+    ui::setClock({});
+    EXPECT_NE(firstTime, laterTime);
+    EXPECT_TRUE(contains(text, laterTime));  // 最後更新時間跟著變
+}
+
+// 填寫畫面（readLine、readInt）的空白輸入維持原本用途：readLine 回傳空字串、readInt 提示重新輸入，不會重新整理
+TEST(RefreshOnEnterTest, FormBlankInputKeepsMeaning) {
+    ui::setLang(ui::Lang::Zh);
+    static int calls = 0;
+    calls = 0;
+    ui::addDataRefresher([] { ++calls; });
+    std::istringstream in("\n\n5\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    EXPECT_EQ(ui::readLine(io, "備註 > "), std::optional<std::string>{""});
+    EXPECT_EQ(ui::readInt(io, "數量 > ", 1, 9), std::optional<int>{5});
+    EXPECT_TRUE(contains(out.str(), "請輸入"));
+    EXPECT_EQ(calls, 0);
+}
+
+// 「~」：首頁裡面任何畫面（選單、填寫）輸入 ~ 都回到首頁；只有整行剛好是 ~ 才算，「~abc」照常回傳；
+// 還沒進首頁（入口、登入）時 ~ 是一般文字
+TEST(GoHomeTest, TildeReturnsToHomeFromAnyDepth) {
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    {
+        std::istringstream in("~\n");
         std::ostringstream out;
         ui::Io io{in, out};
-        ui::runScreen(
-            io,
-            [&renders](ui::Hotkeys&) {
-                ++renders;
-                return ui::Block{"第 " + std::to_string(renders) + " 次"};
-            },
-            {}, {}, mode);
-        EXPECT_EQ(renders, 3);
-        const bool refresh = mode == ui::BlankInput::Refresh;
-        EXPECT_EQ(out.str().find("畫面上沒有這個號碼") == std::string::npos, refresh);
-        EXPECT_EQ(out.str().find("直接按 Enter 重新整理") != std::string::npos, refresh);
+        EXPECT_EQ(ui::readLine(io, "> "), std::optional<std::string>{"~"});  // 不在首頁裡
+        EXPECT_FALSE(contains(out.str(), "回首頁"));
     }
+    int homeRenders = 0;
+    std::optional<std::string> typed;
+    bool saved = false;
+    // 首頁 1 → 選單 1 → 填寫：先輸入「~abc」（照常回傳），再輸入「 ~ 」回首頁；選單 1 → 選單 ~ 回首頁；最後 0 離開
+    std::istringstream in("1\n1\n~abc\n ~ \n1\n~\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runHome(io, [&](ui::Hotkeys& keys) {
+        ++homeRenders;
+        keys.add([&](ui::Io& inner) {
+            ui::runScreen(inner, [&](ui::Hotkeys& menuKeys) {
+                menuKeys.add([&](ui::Io& form) {
+                    typed = ui::readLine(form, "備註 > ");
+                    ui::readLine(form, "確認 > ");
+                    saved = true;  // 回首頁時不會走到這裡
+                });
+                return ui::Block{"選單"};
+            });
+        });
+        return ui::Block{"首頁"};
+    }, {"首頁", "Home"});
     ui::setAnimationsEnabled(true);
+    EXPECT_EQ(typed, std::optional<std::string>{"~abc"});
+    EXPECT_FALSE(saved);
+    EXPECT_EQ(homeRenders, 3);  // 進來、兩次 ~ 回來
+    EXPECT_TRUE(ui::pagePath().empty());  // 導覽列的頁面路徑都有拿掉
+    EXPECT_TRUE(contains(out.str(), "~ 回首頁"));
 }
 
 // 最後更新時間用 setClock 的時間，格式 HH:MM:SS
