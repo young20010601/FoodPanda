@@ -1,5 +1,6 @@
 #include "distance/screen.h"
 
+#include <algorithm>
 #include <chrono>
 #include <optional>
 #include <string>
@@ -37,31 +38,35 @@ void runDistanceScreen(ui::Io& io) {
     std::string notice;
     int selectedStoreOrderId = 0;
 
-    const common::User* user = account::currentUser();
-    std::vector<const customer_orders::OrderRecord*> mine;
-    std::vector<const customer_orders::StoreOrder*> activeStores;
-    if (user != nullptr) {
+    if (account::currentUser() != nullptr) {
         std::string refreshError;
-        // 進入時重新讀檔，看得到店家在另一個視窗剛接的單；指標要在重讀之後才拿，讀失敗時沿用手上的資料
+        // 進入時重新讀檔，看得到店家在另一個視窗剛接的單；讀失敗時沿用手上的資料
         customer_orders::orders().refresh(refreshError);
-        mine = customer_orders::orders().of(user->studentId);
-        for (const customer_orders::OrderRecord* order : mine) {
-            if (order == nullptr) {
-                continue;
-            }
-            for (const customer_orders::StoreOrder& storeOrder : order->stores) {
-                if (storeOrder.status == customer_orders::OrderStatus::Delivering) {
-                    activeStores.push_back(&storeOrder);
+    }
+
+    ui::runScreen(io, [&store, &origin, &selectedName, &notice, &selectedStoreOrderId](ui::Hotkeys& keys) {
+        // 每次重畫都重新找外送中的訂單（直接按 Enter 重新讀檔後，舊的指標不能再用）
+        std::vector<const customer_orders::OrderRecord*> mine;
+        std::vector<const customer_orders::StoreOrder*> activeStores;
+        if (const common::User* user = account::currentUser()) {
+            mine = customer_orders::orders().of(user->studentId);
+            for (const customer_orders::OrderRecord* order : mine) {
+                if (order == nullptr) {
+                    continue;
+                }
+                for (const customer_orders::StoreOrder& storeOrder : order->stores) {
+                    if (storeOrder.status == customer_orders::OrderStatus::Delivering) {
+                        activeStores.push_back(&storeOrder);
+                    }
                 }
             }
         }
-        if (!activeStores.empty()) {
-            selectedStoreOrderId = activeStores.front()->id;
+        const bool stillActive = std::any_of(activeStores.begin(), activeStores.end(), [&](const auto* storeOrder) {
+            return storeOrder->id == selectedStoreOrderId;
+        });
+        if (!stillActive) {
+            selectedStoreOrderId = activeStores.empty() ? 0 : activeStores.front()->id;
         }
-    }
-
-    ui::runScreen(io, [&store, &origin, &selectedName, &notice, &selectedStoreOrderId,
-                       &mine, &activeStores](ui::Hotkeys& keys) {
         ui::Block content;
         content.push_back(ui::paint(ui::t("離線估算", "Offline estimate"), ui::color::BOLD));
         content.push_back(ui::t("起點：", "Origin: ") + selectedName);
