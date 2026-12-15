@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 #include "distance/distance.h"
 #include "distance/screen.h"
@@ -91,31 +92,33 @@ TEST(DistanceTest, FormatsTextDeliveryRoute) {
 
 TEST(DistanceTest, PlotsCoordinatesWithNorthUpAndEastRight) {
     const distance::Location start{"start", 25.0, 121.0};
-    const distance::Location destination{"destination", 25.01, 121.01};
-    const std::vector<std::string> map = distance::formatMapDiagram(start, destination);
-    std::size_t startRow = map.size();
-    std::size_t destinationRow = map.size();
-    std::size_t startColumn = 0;
-    std::size_t destinationColumn = 0;
-    for (std::size_t row = 0; row < map.size(); ++row) {
-        const std::size_t startPosition = map[row].find('S');
-        if (startPosition != std::string::npos) {
-            startRow = row;
-            startColumn = startPosition;
+    const auto checkDirection = [&start](const distance::Location& destination, bool north, bool east) {
+        const std::vector<std::string> map = distance::formatMapDiagram(start, destination);
+        std::pair<int, int> startPosition{-1, -1};
+        std::pair<int, int> destinationPosition{-1, -1};
+        for (std::size_t row = 0; row < map.size(); ++row) {
+            const std::size_t startColumn = map[row].find('S');
+            if (startColumn != std::string::npos) {
+                startPosition = {static_cast<int>(row), static_cast<int>(startColumn)};
+            }
+            const std::size_t destinationColumn = map[row].find('D');
+            if (destinationColumn != std::string::npos) {
+                destinationPosition = {static_cast<int>(row), static_cast<int>(destinationColumn)};
+            }
         }
-        const std::size_t destinationPosition = map[row].find('D');
-        if (destinationPosition != std::string::npos) {
-            destinationRow = row;
-            destinationColumn = destinationPosition;
-        }
-    }
-    ASSERT_LT(destinationRow, map.size());
-    ASSERT_LT(startRow, map.size());
-    EXPECT_LT(destinationRow, startRow);
-    EXPECT_GT(destinationColumn, startColumn);
-    EXPECT_NE(map.front().find('N'), std::string::npos);
-    EXPECT_NE(map[1].find('^'), std::string::npos);
-    EXPECT_NE(map[2].find('+'), std::string::npos);
+        ASSERT_GE(startPosition.first, 0);
+        ASSERT_GE(destinationPosition.first, 0);
+        EXPECT_EQ(destinationPosition.first < startPosition.first, north);
+        EXPECT_EQ(destinationPosition.second > startPosition.second, east);
+        EXPECT_NE(map.front().find('N'), std::string::npos);
+        EXPECT_NE(map[1].find('^'), std::string::npos);
+        EXPECT_NE(map[2].find('+'), std::string::npos);
+    };
+
+    checkDirection({"northeast", 25.01, 121.01}, true, true);
+    checkDirection({"northwest", 25.01, 120.99}, true, false);
+    checkDirection({"southwest", 24.99, 120.99}, false, false);
+    checkDirection({"southeast", 24.99, 121.01}, false, true);
 }
 
 TEST(DistanceTest, MarksOverlappingCoordinatesAsSharedPoint) {
