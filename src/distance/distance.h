@@ -60,6 +60,9 @@ int haversineMeters(double fromLat, double fromLon, double toLat, double toLon);
 std::string formatRoute(const std::string& originName,
                         const std::string& storeArea,
                         const std::string& storeName);
+std::vector<std::string> formatMapDiagram(const std::string& originName,
+                                           const std::string& storeArea,
+                                           const std::string& storeName);
 
 }  // namespace distance
 

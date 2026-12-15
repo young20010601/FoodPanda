@@ -123,6 +123,11 @@ void runDistanceScreen(ui::Io& io) {
                         const Estimate estimate =
                             store.estimate(*origin, storeArea, storeOrder->storeId);
                         content.push_back("");
+                        for (const std::string& mapLine :
+                             formatMapDiagram(selectedName, storeArea, storeOrder->storeName)) {
+                            content.push_back(ui::paint(mapLine, ui::color::BLUE));
+                        }
+                        content.push_back("");
                         content.push_back(ui::paint(formatRoute(selectedName, storeArea,
                                                                 storeOrder->storeName),
                                                     ui::color::GREEN));
@@ -189,6 +194,10 @@ void runDistanceScreen(ui::Io& io) {
                                       " 分｜自行車 " + std::to_string(estimate.bicycleMinutes) +
                                       " 分｜摩托車 " + std::to_string(estimate.motorcycleMinutes) +
                                       " 分｜運費 " + std::to_string(estimate.deliveryFee) + " 元");
+                    for (const std::string& mapLine :
+                         formatMapDiagram(selectedName, storePointer->area, storePointer->name)) {
+                        content.push_back(ui::paint(mapLine, ui::color::BLUE));
+                    }
                     content.push_back("路線估算：" + formatRoute(selectedName, storePointer->area,
                                                                  storePointer->name));
                     break;

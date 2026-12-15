@@ -55,3 +55,13 @@ TEST(DistanceTest, FormatsTextDeliveryRoute) {
     EXPECT_EQ(distance::formatRoute("台大總圖", "", "笑嘻嘻"),
               "台大總圖 → 未知商圈 → 笑嘻嘻");
 }
+
+TEST(DistanceTest, FormatsVisibleMapDiagram) {
+    const std::vector<std::string> map =
+        distance::formatMapDiagram("台大總圖", "公館", "笑嘻嘻");
+    ASSERT_EQ(map.size(), 7u);
+    EXPECT_EQ(map[0], "[現在位置: 台大總圖]");
+    EXPECT_EQ(map[3], "[商圈: 公館]");
+    EXPECT_EQ(map[5], "        v");
+    EXPECT_EQ(map[6], "[店家: 笑嘻嘻]");
+}

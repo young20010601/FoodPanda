@@ -218,6 +218,21 @@ std::string formatRoute(const std::string& originName,
     return originName + " → " + area + " → " + storeName;
 }
 
+std::vector<std::string> formatMapDiagram(const std::string& originName,
+                                           const std::string& storeArea,
+                                           const std::string& storeName) {
+    const std::string area = storeArea.empty() ? "未知商圈" : storeArea;
+    return {
+        "[現在位置: " + originName + "]",
+        "        |",
+        "        v",
+        "[商圈: " + area + "]",
+        "        |",
+        "        v",
+        "[店家: " + storeName + "]",
+    };
+}
+
 void savePreference(const std::filesystem::path& path, const std::string& studentId,
                     const std::string& locationName) {
     if (studentId.empty()) {
