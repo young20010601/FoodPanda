@@ -59,14 +59,20 @@ std::string padLeft(const std::string& text, std::size_t width) {
     return w >= width ? text : std::string(width - w, ' ') + text;
 }
 
-void openMenu(ui::Io& io, const common::Store& store) {
-    ui::runScreen(io, [&store](ui::Hotkeys& keys) { return renderMenu(store, keys); });
+void openMenu(ui::Io& io, int storeId) {
+    // 每次重畫都用編號重新找店家：直接按 Enter 重新讀菜單後，舊的店家資料不能再用
+    ui::runScreen(io, [storeId](ui::Hotkeys& keys) {
+        const common::Store* store = catalog().findStore(storeId);
+        if (store == nullptr) {
+            return ui::box({ui::t("這家店已不存在。", "This store no longer exists.")}, boxWidth(), ui::color::LINE);
+        }
+        return renderMenu(*store, keys);
+    });
 }
 
 std::optional<std::string> readEditName(ui::Io& io) {
     while (true) {
-        io.out << ui::t("餐點名稱（不可空白）：", "Item name (cannot be blank): ");
-        const auto name = common::readLine(io.in);
+        const auto name = ui::readLine(io, ui::t("餐點名稱（不可空白）：", "Item name (cannot be blank): "));
         if (!name || isValidName(*name)) {
             return name;
         }
@@ -111,9 +117,9 @@ void runItemEditor(ui::Io& io, int storeId, int itemId) {
                 }
             });
             content.push_back(renameKey + " " + ui::t("修改名稱", "Rename"));
-            const std::string priceKey = keys.add([&status, itemId](ui::Io&) {
+            const std::string priceKey = keys.add([&status, itemId](ui::Io& io) {
                 const auto price =
-                    common::readInt(ui::t("輸入新價格（1～100000 元）：", "Enter the new price (1-100000): "),
+                    ui::readInt(io, ui::t("輸入新價格（1～100000 元）：", "Enter the new price (1-100000): "),
                                     1, MAX_PRICE);
                 if (price) {
                     const bool wasOnSale = catalog().originalPrice(itemId).has_value();
@@ -124,8 +130,8 @@ void runItemEditor(ui::Io& io, int storeId, int itemId) {
                 }
             });
             content.push_back(priceKey + " " + ui::t("修改價格", "Change price"));
-            const std::string stockKey = keys.add([&status, itemId](ui::Io&) {
-                const auto stock = common::readInt(
+            const std::string stockKey = keys.add([&status, itemId](ui::Io& io) {
+                const auto stock = ui::readInt(io,
                     ui::t("輸入庫存（-1 不限量、0 售完、正數為數量）：",
                           "Enter stock (-1 unlimited, 0 sold out, positive for quantity): "),
                     -1, std::numeric_limits<int>::max());
@@ -135,8 +141,8 @@ void runItemEditor(ui::Io& io, int storeId, int itemId) {
                 }
             });
             content.push_back(stockKey + " " + ui::t("修改庫存", "Change stock"));
-            const std::string removeKey = keys.add([&status, itemId](ui::Io&) {
-                const auto confirmed = common::readInt(
+            const std::string removeKey = keys.add([&status, itemId](ui::Io& io) {
+                const auto confirmed = ui::readInt(io,
                     ui::t("永久刪除這道餐點？（1 確認，0 取消）：",
                           "Permanently delete this item? (1 confirm, 0 cancel): "),
                     0, 1);
@@ -155,8 +161,8 @@ void runItemEditor(ui::Io& io, int storeId, int itemId) {
             // 特價選項排在最後，原本 1～4 號的操作編號不變
             // 特價上限是原價減 1；已經在特價時以記住的原價為準
             const int basePrice = original.value_or(item->price);
-            const std::string saleKey = keys.add([&status, itemId, basePrice](ui::Io&) {
-                const auto sale = common::readInt(ui::t("輸入特價（1～" + std::to_string(basePrice - 1) + " 元，0 取消）：",
+            const std::string saleKey = keys.add([&status, itemId, basePrice](ui::Io& io) {
+                const auto sale = ui::readInt(io, ui::t("輸入特價（1～" + std::to_string(basePrice - 1) + " 元，0 取消）：",
                                                         "Enter the sale price (1-" + std::to_string(basePrice - 1) +
                                                             ", 0 to cancel): "),
                                                   0, basePrice - 1);
@@ -210,11 +216,11 @@ void runStoreEditor(ui::Io& io, int storeId) {
         }
         const std::string addKey = keys.add([&status, storeId](ui::Io& io) {
             const auto price =
-                common::readInt(ui::t("輸入價格（1～100000 元）：", "Enter the price (1-100000): "), 1, MAX_PRICE);
+                ui::readInt(io, ui::t("輸入價格（1～100000 元）：", "Enter the price (1-100000): "), 1, MAX_PRICE);
             if (!price) {
                 return;
             }
-            const auto stock = common::readInt(
+            const auto stock = ui::readInt(io,
                 ui::t("輸入庫存（-1 不限量、0 售完、正數為數量）：",
                       "Enter stock (-1 unlimited, 0 sold out, positive for quantity): "),
                 -1, std::numeric_limits<int>::max());
@@ -290,7 +296,7 @@ ui::Block renderStoreList(const StoreCatalog& data, ui::Hotkeys& keys, const std
                 ui::padRight(i == 0 ? icon(category) + " " + ui::paint(category, ui::color::BOLD) : "", CATEGORY_WIDTH);
             for (std::size_t j = i; j < stores.size() && j < i + STORES_PER_ROW; ++j) {
                 const common::Store* store = stores[j];
-                const std::string key = keys.add([store](ui::Io& io) { openMenu(io, *store); });
+                const std::string key = keys.add([id = store->id](ui::Io& io) { openMenu(io, id); });
                 row += ui::padRight(key + " " + store->name, storeCellWidth());
             }
             content.push_back(row);
@@ -335,7 +341,7 @@ ui::Block renderMenu(const common::Store& store, ui::Hotkeys& keys) {
 
 void runMenu(ui::Io& io, const StoreCatalog& data, const std::string& storeName) {
     if (const common::Store* store = data.findStore(storeName)) {
-        openMenu(io, *store);
+        openMenu(io, store->id);
         return;
     }
     // 複製店名：按餐點時 ui::selectedItem() 會變成「店名｜餐點」，不能一直參考它
@@ -377,9 +383,9 @@ void registerMenuFeature(const std::filesystem::path& path) {
         catalog().load(path);
     }
     ui::setRecommended(homeCards(catalog()));
-    // 每次畫首頁前重新讀菜單（後台視窗剛改的價格、庫存），有變才重算推薦店家卡。
-    // 不在菜單畫面裡重新讀：那時畫面手上拿著店家的參考，重新讀檔會讓它失效
-    ui::addHomeRefresher([] {
+    // 畫首頁前、直接按 Enter 重新整理時重新讀菜單（後台視窗剛改的價格、庫存），有變才重算推薦店家卡。
+    // 菜單畫面每次重畫都用編號重新找店家；換下來的舊資料留到回首頁才釋放（common::retire）
+    ui::addDataRefresher([] {
         if (catalog().refresh()) {
             ui::setRecommended(homeCards(catalog()));
         }
