@@ -312,7 +312,8 @@ Block bottomBar(Hotkeys& keys) {
         : hasDeliveryProvider() && view.phase == DeliveryPhase::Delivered
             ? paint(t("已送達", "Delivered"), color::GREEN)
             : paint(t("目前沒有外送中的訂單", "No active delivery"), color::GRAY);
-    const std::string delivery = keys.add(opener(Feature::DeliveryMap)) + " 🛵 " + status;
+    const std::string delivery = keys.add(opener(Feature::DeliveryMap)) + " 🛵 " +
+                                 t("外送地圖｜", "Delivery map · ") + status;
     const int cartNumber = keys.nextNumber();
     std::string cart = keys.add(opener(Feature::Cart)) + " 🛒 " + std::to_string(d.cartCount) +
                        t(" 件 ", " items ") + paint(money(d.cartTotal), color::BOLD) + "   ";

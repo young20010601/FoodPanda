@@ -199,7 +199,7 @@ void runDistanceScreen(ui::Io& io) {
             content.push_back(ui::paint(notice, ui::color::RED));
         }
         return ui::box(content, ui::screenWidth(), ui::color::LINE,
-                       ui::t("📍 使用者與餐廳距離", "📍 Distance estimate"));
+                       ui::t("📍 外送地圖／距離估算", "📍 Delivery map / Distance"));
     });
 }
 
