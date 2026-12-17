@@ -38,6 +38,7 @@ struct ViewState {
     std::string category;
     std::vector<const common::Store*> stores;
     std::optional<std::size_t> winner;
+    int winnerId = 0;  // 抽中的店家編號：重新讀菜單後用它找回同一家店
     bool choosingAfterDecline = false;
     std::string notice;
 };
@@ -236,6 +237,24 @@ void resetCategory(ViewState& state) {
 void runRoulette(ui::Io& io, const std::vector<common::Store>& stores, const StoreOpener& openStore) {
     ViewState state;
     ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        if (!state.category.empty()) {
+            // 每次重畫都用最新的菜單重新算（直接按 Enter 重新整理後，舊的店家指標不能再用）
+            state.stores = eligibleStores(stores, state.category);
+            if (state.stores.empty()) {
+                resetCategory(state);
+                state.notice = ui::t("這個類別目前沒有可點餐的店家，請選其他類別。",
+                                     "No stores with available items in this category. Choose another.");
+            } else if (state.winner) {
+                const auto found = std::find_if(state.stores.begin(), state.stores.end(),
+                                                [&state](const common::Store* store) { return store->id == state.winnerId; });
+                if (found == state.stores.end()) {
+                    state.winner.reset();  // 抽中的店剛下架或售完：回到可以重新轉的狀態
+                    state.choosingAfterDecline = false;
+                } else {
+                    state.winner = static_cast<std::size_t>(found - state.stores.begin());
+                }
+            }
+        }
         if (state.category.empty()) {
             ui::Block content;
             if (!state.notice.empty()) {
@@ -270,6 +289,7 @@ void runRoulette(ui::Io& io, const std::vector<common::Store>& stores, const Sto
                 animateSpin(io, state.category, state.stores, winner);
                 io.out << '\a' << std::flush;
                 state.winner = winner;
+                state.winnerId = state.stores[winner]->id;
             });
             content.push_back("");
             content.push_back(spinKey + " " + ui::t("開始轉動", "Spin"));
