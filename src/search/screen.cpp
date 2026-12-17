@@ -120,7 +120,16 @@ void runSearch(ui::Io& io, const std::vector<common::Store>& stores, const Store
     SearchState state;
     ui::runScreen(
         io, [&state, &openStore](ui::Hotkeys& keys) { return renderSearch(keys, state, openStore); }, {},
-        [&state, &stores](ui::Io&, const std::string& text) { applyKeyword(state, stores, text); });
+        [&state, &stores](ui::Io&, const std::string& text) {
+            if (!text.empty() || state.keyword.empty()) {
+                applyKeyword(state, stores, text);
+                return;
+            }
+            // 直接按 Enter：用新讀的店家資料重新搜尋同一個關鍵字，停在同一頁（頁數變少時 renderSearch 會調整）
+            const std::size_t page = state.page;
+            applyKeyword(state, stores, state.keyword);
+            state.page = page;
+        });
 }
 
 void registerSearchFeature() {

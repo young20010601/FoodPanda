@@ -98,6 +98,7 @@ std::string defaultsFingerprint() {
 
 int StoreCatalog::load(const std::filesystem::path& path) {
     path_ = path;
+    common::retire(stores_);  // 畫面可能還拿著舊店家的指標：留到回首頁才釋放
     stores_.clear();
     importedDefaults_ = 0;
     edited_.clear();

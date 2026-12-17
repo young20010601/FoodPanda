@@ -952,3 +952,49 @@ TEST(LowStockTest, ListsZeroToFiveInMenuOrderUpToThree) {
     EXPECT_EQ(menu::lowStockLabels(store), (std::vector<std::string>{"Egg 3 left", "Pork sold out"}));
     ui::setLang(ui::Lang::Zh);
 }
+
+namespace {
+
+// 資料夾裡有沒有留下沒解開的鎖（safe_file 的鎖是「檔名.lock」資料夾）
+bool hasLeftoverLock(const std::filesystem::path& dir) {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
+        if (entry.path().string().find(".lock") != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+// 店家改菜單到一半（輸入完價格、還沒輸入庫存）輸入 ~：回到後台首頁，新品沒有存、沒有殘留的鎖
+TEST_F(MenuFileTest, TildeWhileAddingItemReturnsHomeWithoutSaving) {
+    writeFile(headerLine(50) + "S|7|測試小館|便當|公館\nI|7|701|雞腿飯|110|-1\n");
+    BackendAccessReset reset;
+    menu::registerMenuFeature(path_);
+    store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
+    const std::string before = [this] {
+        std::ifstream file(path_);
+        return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    }();
+
+    int homeRenders = 0;
+    std::istringstream input("1\n2\n1\nowner\nPass123!\nPass123!\n2\n120\n~\n0\n");
+    std::ostringstream output;
+    StandardStreamRedirect redirect(input, output);
+    ui::Io io{std::cin, std::cout};
+    ui::runHome(io, [&homeRenders](ui::Hotkeys& keys) {
+        ++homeRenders;
+        keys.add([](ui::Io& inner) { ui::openFeature(inner, ui::Feature::MenuEdit); });
+        return ui::Block{"後台首頁"};
+    }, {"後台首頁", "Dashboard"});
+
+    EXPECT_EQ(homeRenders, 2);  // 進來一次、~ 回來一次，最後 0 離開
+    EXPECT_EQ(menu::catalog().findItem(702), nullptr);
+    const std::string after = [this] {
+        std::ifstream file(path_);
+        return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    }();
+    EXPECT_EQ(after, before);
+    EXPECT_FALSE(hasLeftoverLock(dir_));
+}

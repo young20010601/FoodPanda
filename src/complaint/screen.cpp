@@ -406,6 +406,8 @@ void registerComplaintFeature(const std::filesystem::path& path) {
         const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
         complaints().load(path);
     }
+    // 畫首頁前、直接按 Enter 重新整理時重新讀客訴（店家剛處理的結果也看得到）
+    ui::addDataRefresher([] { complaints().reload(); });
     ui::registerFeature(ui::Feature::Complaint, [](ui::Io& io) {
         complaints().reload();  // 進入時重新讀檔：店家剛處理的客訴、退款結果看得到
         runComplaint(io, complaints(), menu::catalog(), schedule::nowTaipei);

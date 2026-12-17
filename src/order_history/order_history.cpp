@@ -93,10 +93,16 @@ void showOrderDetails(ui::Io& io, const OrderRecord& order) {
     });
 }
 
-void showHistory(ui::Io& io, const std::vector<OrderRecord>& orders) {
+void showHistory(ui::Io& io, const std::filesystem::path& path, int storeId, std::vector<OrderRecord> orders) {
     constexpr std::size_t PAGE_SIZE = 5;
     std::size_t page = 0;
     ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        // 每次重畫都重新讀檔（直接按 Enter 就看得到新訂單）；讀失敗時沿用手上的資料
+        std::vector<OrderRecord> fresh;
+        std::string error;
+        if (loadOrders(path, storeId, fresh, error)) {
+            orders = std::move(fresh);
+        }
         ui::Block screen = {
             ui::paint(ui::t("訂單歷史紀錄", "Order history"), ui::color::BOLD),
             ui::paint(ui::t("顧客付款訂單（只顯示目前登入店家的逐店紀錄）",
@@ -109,6 +115,7 @@ void showHistory(ui::Io& io, const std::vector<OrderRecord>& orders) {
         }
 
         const std::size_t pageCount = (orders.size() + PAGE_SIZE - 1) / PAGE_SIZE;
+        page = std::min(page, pageCount - 1);  // 訂單變少時停在最後一頁
         const std::size_t begin = page * PAGE_SIZE;
         const std::size_t end = std::min(begin + PAGE_SIZE, orders.size());
         std::vector<std::vector<std::string>> rows;
@@ -309,14 +316,15 @@ void registerOrderHistoryFeature() {
         std::vector<OrderRecord> orders;
         std::string error;
         const std::optional<int> currentStoreId = store_account::currentStoreId();
-        if (!loadOrders("data/customer_orders.txt", currentStoreId ? *currentStoreId : 0, orders, error)) {
+        const int storeId = currentStoreId ? *currentStoreId : 0;
+        if (!loadOrders("data/customer_orders.txt", storeId, orders, error)) {
             ui::runScreen(io, [&](ui::Hotkeys&) {
                 return ui::Block{ui::paint(ui::t("訂單資料載入失敗：", "Failed to load order records: ") + error,
                                             ui::color::RED)};
             });
             return;
         }
-        showHistory(io, orders);
+        showHistory(io, "data/customer_orders.txt", storeId, std::move(orders));
     });
 }
 

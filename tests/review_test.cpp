@@ -358,3 +358,27 @@ TEST_F(ReviewFileTest, CancelAndEofDoNotHang) {
         EXPECT_TRUE(store_.of(ME.studentId).empty()) << input;
     }
 }
+
+// 寫評論到一半（已經選了星等、寫了文字，還沒確認）輸入 ~：回到前台首頁，評論沒有送出、資料檔沒寫、沒有殘留的鎖
+TEST_F(ReviewFileTest, TildeWhileWritingReturnsHomeWithoutPosting) {
+    const int storeOrderId = addOrder(120, true);
+    account::setCurrentUser(ME);
+    int homeRenders = 0;
+    std::istringstream in("1\n1\n1\n4\n排骨很嫩\n~\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runHome(io, [&](ui::Hotkeys& keys) {
+        ++homeRenders;
+        keys.add([this](ui::Io& inner) { review::runReviews(inner, store_, orders_, catalog_, [] { return at(NOW); }); });
+        return ui::Block{"首頁"};
+    }, {"首頁", "Home"});
+
+    EXPECT_EQ(homeRenders, 2);
+    EXPECT_EQ(store_.ofOrder(storeOrderId), nullptr);
+    review::ReviewStore reloaded;
+    reloaded.load(path_);
+    EXPECT_EQ(reloaded.ofOrder(storeOrderId), nullptr);
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(dir_)) {
+        EXPECT_EQ(entry.path().string().find(".lock"), std::string::npos) << entry.path();
+    }
+}

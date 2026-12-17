@@ -371,21 +371,6 @@ CustomerCart* currentCart() {
     return &customerCarts()[user->studentId];
 }
 
-std::optional<int> readInt(ui::Io& io, const std::string& prompt, int minimum, int maximum) {
-    while (true) {
-        const auto line = ui::readLine(io, prompt);
-        if (!line) {
-            return std::nullopt;
-        }
-        const auto value = common::parseInt(*line);
-        if (value && *value >= minimum && *value <= maximum) {
-            return value;
-        }
-        io.out << ui::t("請輸入 ", "Enter a number from ") << minimum << ui::t(" 到 ", " to ") << maximum
-               << "。\n";
-    }
-}
-
 int availableStock(int itemId) {
     const common::MenuItem* item = menu::catalog().findItem(itemId);
     return item == nullptr ? 0 : item->stock;
@@ -792,7 +777,7 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
                         return;
                     }
                     const int maximum = stock < 0 ? std::numeric_limits<int>::max() : stock;
-                    const auto quantity = readInt(
+                    const auto quantity = ui::readInt(
                         io, ui::t("輸入新的份數 > ", "Enter the new quantity > "), 1, maximum);
                     if (!quantity) {
                         return;
@@ -879,7 +864,7 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
                           ui::t("查看結帳明細", "View checkout"));
         content.push_back(keys.add([&customerCart, &notice](ui::Io& io) {
                               const auto confirmed =
-                                  readInt(io, ui::t("清空購物車？（1 確認，0 取消）> ",
+                                  ui::readInt(io, ui::t("清空購物車？（1 確認，0 取消）> ",
                                                    "Clear the cart? (1 yes, 0 no) > "),
                                           0, 1);
                               if (confirmed && *confirmed == 1) {
@@ -1121,7 +1106,7 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
     if (!isCreator) {
         content.push_back(keys.add([&notice](ui::Io& io) {
                               const auto confirmed =
-                                  readInt(io, ui::t("確定退出拼單？（1 確認，0 取消）> ",
+                                  ui::readInt(io, ui::t("確定退出拼單？（1 確認，0 取消）> ",
                                                    "Leave this group? (1 yes, 0 no) > "),
                                           0, 1);
                               if (!confirmed || *confirmed != 1) {
@@ -1149,7 +1134,7 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
     } else {
         content.push_back(keys.add([&notice](ui::Io& io) {
                               const auto confirmed =
-                                  readInt(io, ui::t("解散後所有成員的拼單餐點都會刪除，確定嗎？（1 確認，0 取消）> ",
+                                  ui::readInt(io, ui::t("解散後所有成員的拼單餐點都會刪除，確定嗎？（1 確認，0 取消）> ",
                                                    "Disbanding deletes all group items. Continue? (1 yes, 0 no) > "),
                                           0, 1);
                               if (!confirmed || *confirmed != 1) {
@@ -1247,7 +1232,7 @@ void runGroupItemsScreen(ui::Io& io, std::string& notice) {
                                       notice = groupOrderResultMessage(GroupOrderResult::SoldOut);
                                       return;
                                   }
-                                  const auto quantity = readInt(
+                                  const auto quantity = ui::readInt(
                                       actionIo,
                                       ui::t("輸入拼單份數 > ", "Enter the group quantity > "),
                                       1, maximum);
@@ -1368,49 +1353,22 @@ void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notic
 
     int tipAmount = 0;
     bool tipSelected = false;
-    while (true) {
-        ui::Hotkeys keys;
-        const ui::Block screen = renderCheckout(customerCart, keys, notice, tipAmount, tipSelected);
-        notice.clear();
-        ui::clearScreen(io.out);
-        for (const auto& line : screen) {
-            io.out << line << "\x1b[K\n";
-        }
-        io.out << '\n' << ui::paint("0", ui::color::KEY) << ' '
-               << ui::t("返回／離開", "Back / leave") << "   "
-               << ui::paint("L", ui::color::KEY) << ' ' << ui::t("English", "中文") << '\n';
-
-        const auto line = ui::readLine(io, ui::t("輸入號碼後按 Enter > ", "Enter a number > "));
-        if (!line) {
-            return;
-        }
-        const auto choice = common::parseInt(*line);
-        if (choice && *choice == 0) {
-            return;
-        }
-        const auto letter = line->find_first_not_of(" \t");
-        if (letter != std::string::npos && (line->at(letter) == 'L' || line->at(letter) == 'l')) {
-            ui::setLang(ui::lang() == ui::Lang::Zh ? ui::Lang::En : ui::Lang::Zh);
-            continue;
-        }
-        if (choice && keys.press(io, *choice)) {
-            if (customerCart.cart.empty()) {
-                ui::runScreen(io, [&notice](ui::Hotkeys&) {
-                    ui::Block content;
-                    if (!notice.empty()) {
-                        content.push_back(ui::paint(notice, ui::color::GRAY));
-                        content.push_back("");
-                    }
-                    content.push_back(ui::t("本次結帳已完成。", "Checkout is complete."));
-                    return ui::box(content, ui::screenWidth(), ui::color::LINE,
-                                   ui::t("付款結果", "Payment result"));
-                });
-                return;
+    // 用共用的畫面迴圈：直接按 Enter 重新整理、輸入 ~ 回首頁都跟其他畫面一樣；
+    // 付款完成後（購物車清空）同一頁改顯示付款結果，按 0 離開
+    ui::runScreen(io, [&](ui::Hotkeys& keys) {
+        if (customerCart.cart.empty()) {
+            ui::Block content;
+            if (!notice.empty()) {
+                content.push_back(ui::paint(notice, ui::color::GRAY));
+                content.push_back("");
             }
-            continue;
+            content.push_back(ui::t("本次結帳已完成。", "Checkout is complete."));
+            return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("付款結果", "Payment result"));
         }
-        notice = ui::t("畫面上沒有這個號碼，請再試一次。", "That number isn't on screen. Please try again.");
-    }
+        ui::Block screen = renderCheckout(customerCart, keys, notice, tipAmount, tipSelected);
+        notice.clear();
+        return screen;
+    });
 }
 
 void publishAbandonedMeal(ui::Io& io, std::string& notice) {
@@ -1433,7 +1391,7 @@ void publishAbandonedMeal(ui::Io& io, std::string& notice) {
     for (std::size_t index = 0; index < stores.size(); ++index) {
         io.out << index + 1 << ". " << stores[index].name << '\n';
     }
-    const auto storeChoice = readInt(io, ui::t("店家編號（0 返回）> ", "Restaurant number (0 back) > "),
+    const auto storeChoice = ui::readInt(io, ui::t("店家編號（0 返回）> ", "Restaurant number (0 back) > "),
                                      0, static_cast<int>(stores.size()));
     if (!storeChoice || *storeChoice == 0) {
         return;
@@ -1449,14 +1407,14 @@ void publishAbandonedMeal(ui::Io& io, std::string& notice) {
         const common::MenuItem& item = store.items[index];
         io.out << index + 1 << ". " << item.name << "  " << money(item.price) << '\n';
     }
-    const auto itemChoice = readInt(io, ui::t("餐點編號（0 返回）> ", "Meal number (0 back) > "),
+    const auto itemChoice = ui::readInt(io, ui::t("餐點編號（0 返回）> ", "Meal number (0 back) > "),
                                     0, static_cast<int>(store.items.size()));
     if (!itemChoice || *itemChoice == 0) {
         return;
     }
     const common::MenuItem& item = store.items[static_cast<std::size_t>(*itemChoice - 1)];
     const auto confirmed =
-        readInt(io, ui::t("確認這份餐點已做好且不再需要？（1 刊登，0 取消）> ",
+        ui::readInt(io, ui::t("確認這份餐點已做好且不再需要？（1 刊登，0 取消）> ",
                          "Confirm this meal is prepared and no longer needed? (1 list, 0 cancel) > "),
                 0, 1);
     if (!confirmed || *confirmed != 1) {
@@ -1509,7 +1467,7 @@ void purchaseAbandonedMeal(ui::Io& io, CustomerCart& customerCart, int offerId, 
     }
 
     const auto confirmed =
-        readInt(io, ui::t("加入購物車並保留這份餐點？（1 確認，0 取消）> ",
+        ui::readInt(io, ui::t("加入購物車並保留這份餐點？（1 確認，0 取消）> ",
                          "Add to cart and reserve this meal? (1 yes, 0 no) > "),
                 0, 1);
     if (!confirmed || *confirmed != 1) {
@@ -1803,6 +1761,8 @@ void registerCartFeatures(const std::filesystem::path& path, const std::filesyst
     } else {
         groupOrderNotice().clear();
     }
+    // 畫首頁前、直接按 Enter 重新整理時重新讀購物車、拼單、棄單餐點（自己的購物車保留記憶體裡的）
+    ui::addDataRefresher(refreshCartFiles);
     ui::registerFeature(ui::Feature::Cart, openCartFeature);
     ui::registerFeature(ui::Feature::Discount, openPersonalCheckoutFeature);
     ui::registerFeature(ui::Feature::PlaceOrder, openCheckoutFeature);

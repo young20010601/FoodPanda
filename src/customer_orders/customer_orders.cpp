@@ -252,6 +252,7 @@ OrderStore& orders() {
 
 bool OrderStore::load(const std::filesystem::path& path, std::string& error) {
     path_ = path;
+    common::retire(orders_);  // 畫面可能還拿著舊訂單的指標：留到回首頁才釋放
     orders_.clear();
     monthlyBudgets_.clear();
     nextId_ = 1;
@@ -447,6 +448,7 @@ bool OrderStore::reloadLocked(std::string& error) {
     if (!fresh.load(path_, error)) {
         return false;
     }
+    common::retire(orders_);  // 畫面可能還拿著舊訂單的指標：留到回首頁才釋放
     *this = std::move(fresh);
     return true;
 }

@@ -153,6 +153,7 @@ int totalPrice(const Reservation& reservation, const common::Store* store) {
 
 int ScheduleStore::load(const std::filesystem::path& path) {
     path_ = path;
+    common::retire(reservations_);  // 畫面可能還拿著舊預約的指標：留到回首頁才釋放
     reservations_.clear();
     nextId_ = 1;
     snapshot_ = common::readFile(path).value_or("");  // 記住讀到的內容，重新讀檔時用來判斷有沒有被改過

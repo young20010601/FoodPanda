@@ -112,6 +112,8 @@ void registerPickupFeature(const std::filesystem::path& path) {
         const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
         notices().load(path);
     }
+    // 畫首頁前、直接按 Enter 重新整理時重新讀取餐通知
+    ui::addDataRefresher([] { notices().refresh(); });
     ui::registerFeature(ui::Feature::PickupReminder, [](ui::Io& io) {
         notices().refresh();  // 進入時重新讀檔：店家視窗剛送的通知看得到
         runPickup(io, notices(), schedule::reservations(), menu::catalog(), schedule::nowTaipei);

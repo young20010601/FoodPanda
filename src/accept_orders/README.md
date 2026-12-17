@@ -29,7 +29,7 @@ accept_orders::registerAcceptOrdersFeature();
 | 檔案 | 函式 | 用途 |
 | --- | --- | --- |
 | `screen.h` | `registerAcceptOrdersFeature()` | 註冊 `ui::Feature::AcceptOrders`，並用 `ui::setPendingOrdersProvider`、`ui::setOrderCountCounter` 接上後台待接訂單和今日訂單 |
-| `screen.h` | `runAcceptOrder(io, orders, storeId, selected, nicknameOf)` | 接單畫面；`selected` 是 `"#12"` 這種編號，`nicknameOf` 依學號查暱稱。接單成功回傳那筆訂單，否則 `nullopt` |
+| `screen.h` | `runAcceptOrder(io, orders, storeId, selected, nicknameOf)` | 接單畫面；`selected` 是 `"#12"` 這種編號，`nicknameOf` 依學號查暱稱。接單成功回傳那筆訂單，否則 `nullopt`。每次重畫都重新讀訂單檔，直接按 Enter 就重新整理，底部顯示「最後更新 HH:MM:SS」 |
 | `accept_orders.h` | `pendingOrders(orders, storeId)` | 這家店的待接訂單（`PAID`），由舊到新 |
 | `accept_orders.h` | `findPending(orders, storeId, storeOrderId)` | 在這家店的待接訂單裡找一筆；已接過、別家店、不存在都回傳 `nullopt` |
 | `accept_orders.h` | `parseOrderId(text)` | `"#12"` → `12` |

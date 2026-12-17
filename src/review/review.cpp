@@ -64,6 +64,7 @@ std::string starsText(int stars) {
 
 int ReviewStore::load(const std::filesystem::path& path) {
     path_ = path;
+    common::retire(reviews_);  // 畫面可能還拿著舊評論的指標：留到回首頁才釋放
     reviews_.clear();
     nextId_ = 1;
     snapshot_ = common::readFile(path).value_or("");

@@ -34,5 +34,9 @@
 
 - `publish`、`unpublish` 都是「上鎖 → 重新讀檔 → 修改 → 原子寫入 → 解鎖」。舊畫面的店家按「撤下」時，重新讀檔後如果版位已被別家店取代，回傳 `NotOwner`，不會撤掉別人的廣告。搶不到鎖回傳 `SaveFailed`（「廣告儲存失敗，原資料未變更。」）。
 - 原本自己寫的 `.tmp` + rename 改用共用的 `common::writeFileAtomically`（Windows 上 rename 失敗會重試）。
-- `refresh()`：透過 `ui::addHomeRefresher` 每次畫首頁前呼叫，有變才更新首頁廣告；進入「廣告投放」時也呼叫。重新讀到格式錯誤的檔案時沿用手上的廣告。
+- `refresh()`：透過 `ui::addDataRefresher` 每次畫首頁前、選單畫面直接按 Enter 時呼叫，有變才更新首頁廣告；進入「廣告投放」時也呼叫。重新讀到格式錯誤的檔案時沿用手上的廣告。
 - 測試：前台 `refresh()` 看得到後台剛發布的廣告；B 店取代後，A 店舊畫面撤下回傳 `NotOwner`，B 店廣告還在。
+
+## 直接按 Enter 重新整理、輸入 ~ 回首頁
+
+- 選擇輸入改用 `ui::readLine`，`~` 可以回首頁。

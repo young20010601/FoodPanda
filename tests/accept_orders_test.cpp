@@ -1,16 +1,25 @@
+#include <chrono>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <sstream>
+#include <streambuf>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include "accept_orders/accept_orders.h"
 #include "accept_orders/screen.h"
 #include "customer_orders/customer_orders.h"
+#include "menu/screen.h"
 #include "payment/payment.h"
 #include "schedule/schedule.h"
+#include "store_account/screen.h"
+#include "store_account/store_account.h"
+#include "ui/app.h"
+#include "ui/features.h"
 #include "ui/widgets.h"
 
 namespace {
@@ -36,6 +45,33 @@ customer_orders::OrderRecord draftOrder(const std::string& orderedAt, int storeI
     order.stores.push_back(std::move(store));
     return order;
 }
+
+// 照順序一行一行給輸入；給第 i 行之前先執行 before(i)：模擬使用者看著畫面時，另一個視窗做了事
+class ScriptedInput : public std::streambuf {
+public:
+    ScriptedInput(std::vector<std::string> lines, std::function<void(std::size_t)> before)
+        : lines_(std::move(lines)), before_(std::move(before)) {}
+
+protected:
+    int_type underflow() override {
+        if (gptr() < egptr()) {
+            return traits_type::to_int_type(*gptr());
+        }
+        if (next_ >= lines_.size()) {
+            return traits_type::eof();
+        }
+        before_(next_);
+        current_ = lines_[next_++] + "\n";
+        setg(current_.data(), current_.data(), current_.data() + current_.size());
+        return traits_type::to_int_type(*gptr());
+    }
+
+private:
+    std::vector<std::string> lines_;
+    std::function<void(std::size_t)> before_;
+    std::size_t next_ = 0;
+    std::string current_;
+};
 
 class AcceptOrdersTest : public ::testing::Test {
 protected:
@@ -152,17 +188,21 @@ TEST_F(AcceptOrdersTest, AcceptAfterOtherWindowAddedOrderReturnsFreshEntry) {
     std::istringstream in("1\n0\n");
     std::ostringstream out;
     ui::Io io{in, out};
+    std::size_t added = 0;
     const auto accepted = accept_orders::runAcceptOrder(io, orders_, 1, "#" + std::to_string(id),
                                                         [&](const std::string&) {
                                                             // 畫接單畫面時（還沒按接單）顧客視窗下了一筆
-                                                            customer.add(draftOrder("2026-12-14 12:05", 1), error);
+                                                            if (customer.add(draftOrder("2026-12-14 12:05", 1), error)) {
+                                                                ++added;
+                                                            }
                                                             return std::string("小明");
                                                         });
     ASSERT_TRUE(accepted.has_value());
     EXPECT_EQ(accepted->order->studentId, ME);
     EXPECT_EQ(accepted->store->id, id);
     EXPECT_EQ(accepted->store->status, customer_orders::OrderStatus::Delivering);
-    EXPECT_EQ(accept_orders::pendingOrders(orders_, 1).size(), 1U);  // 顧客新下的單沒有被蓋掉
+    ASSERT_GE(added, 1U);
+    EXPECT_EQ(accept_orders::pendingOrders(orders_, 1).size(), added);  // 顧客新下的單都沒有被蓋掉
 }
 
 TEST_F(AcceptOrdersTest, ScreenBackWithoutAcceptingKeepsOrderPending) {
@@ -189,6 +229,112 @@ TEST_F(AcceptOrdersTest, ScreenShowsMessageForOtherStoreOrMissingOrder) {
         EXPECT_NE(out.str().find("這筆訂單已處理或不存在"), std::string::npos);
     }
     EXPECT_EQ(orders_.findStoreOrder(other)->status, customer_orders::OrderStatus::Paid);
+}
+
+// 接單畫面開著時，另一個店家視窗先接走了這筆單：直接按 Enter 重新整理就看到「已處理」，不能再接；最後更新時間會變
+TEST_F(AcceptOrdersTest, BlankEnterOnAcceptScreenShowsOrderTakenByOtherWindow) {
+    const int id = addOrder("2026-12-14 12:00", 1);
+    const auto first = std::chrono::system_clock::now();
+    const auto later = first + std::chrono::seconds{75};
+    auto now = first;
+    ui::setClock([&now] { return now; });
+    const std::string firstText = ui::lastUpdatedText();
+    now = later;
+    const std::string laterText = ui::lastUpdatedText();
+    now = first;
+    ASSERT_NE(firstText, laterText);
+
+    ScriptedInput script({"", "1", "0"}, [&](std::size_t line) {
+        if (line == 0) {  // 店家看著畫面時，另一個視窗接走這筆單
+            customer_orders::OrderStore otherWindow;
+            std::string error;
+            ASSERT_TRUE(otherWindow.load(dir_ / "customer_orders.txt", error)) << error;
+            ASSERT_TRUE(otherWindow.markDelivering(id, 1, error)) << error;
+            now = later;
+        }
+    });
+    std::istream in(&script);
+    std::ostringstream out;
+    ui::Io io{in, out};
+    const auto accepted = accept_orders::runAcceptOrder(io, orders_, 1, "#" + std::to_string(id),
+                                                        [](const std::string&) { return std::string("小明"); });
+    ui::setClock({});
+
+    EXPECT_FALSE(accepted.has_value());
+    const std::string text = out.str();
+    const std::size_t shown = text.find(firstText);
+    const std::size_t refreshed = text.find(laterText);
+    ASSERT_NE(shown, std::string::npos);
+    ASSERT_NE(refreshed, std::string::npos);
+    EXPECT_LT(text.find("接單並開始外送"), shown);  // 一開始可以接
+    EXPECT_GT(text.find("這筆訂單已處理或不存在"), shown);  // 重新整理後才看到已被接走
+    EXPECT_LT(refreshed, text.find("畫面上沒有這個號碼"));  // 空白 Enter 沒有錯誤；之後按 1 才因為沒有接單按鈕而提示
+    EXPECT_NE(text.find("重新整理"), std::string::npos);
+}
+
+// 店家後台首頁開著時，顧客視窗下了新的單：直接按 Enter 重新整理，待接訂單就出現新的單；最後更新時間會變
+TEST_F(AcceptOrdersTest, BlankEnterOnDashboardShowsOrderFromOtherWindow) {
+    ui::setLang(ui::Lang::Zh);
+    menu::catalog().load(dir_ / "stores.txt");
+    store_account::StoreAccountStore accounts(menu::catalog());
+    int skippedRows = 0;
+    std::string error;
+    ASSERT_TRUE(accounts.load(dir_ / "store_accounts.txt", skippedRows, error)) << error;
+    std::istringstream loginInput("2\n1\nowner.one\nsecret1\nsecret1\n");
+    std::ostringstream loginOutput;
+    ui::Io loginIo{loginInput, loginOutput};
+    ASSERT_TRUE(store_account::runStoreAccountScreen(loginIo, accounts));
+    ASSERT_EQ(store_account::currentStoreId(), 1);
+
+    ASSERT_TRUE(customer_orders::orders().load(dir_ / "customer_orders.txt", error)) << error;
+    accept_orders::registerAcceptOrdersFeature();
+    ui::setBackendAccessHandlers([](ui::Io&) { return true; }, [] {});
+    const int firstId = addOrder("2026-12-14 12:00", 1);
+    int newId = 0;
+    const auto first = std::chrono::system_clock::now();
+    auto now = first;
+    ui::setClock([&now] { return now; });
+    const std::string firstText = ui::lastUpdatedText();
+
+    ScriptedInput script({"", "0"}, [&](std::size_t line) {
+        if (line == 0) {  // 店家看著首頁時，顧客視窗下了一筆新的單
+            customer_orders::OrderStore customerWindow;
+            std::string addError;
+            ASSERT_TRUE(customerWindow.load(dir_ / "customer_orders.txt", addError)) << addError;
+            const std::optional<int> orderId = customerWindow.add(draftOrder("2026-12-14 12:05", 1), addError);
+            ASSERT_TRUE(orderId.has_value()) << addError;
+            newId = customerWindow.find(*orderId)->stores.front().id;
+            now = first + std::chrono::seconds{75};
+        }
+    });
+    std::istream in(&script);
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runBackend(io);
+    const std::string laterText = ui::lastUpdatedText();
+
+    ui::setClock({});
+    ui::setBackendAccessHandlers({}, {});
+    ui::setPendingOrdersProvider({});
+    ui::setOrderCountCounter({});
+    store_account::logout();
+
+    const std::string text = out.str();
+    ASSERT_NE(firstText, laterText);
+    const std::size_t refreshed = text.find(laterText);
+    ASSERT_NE(text.find(firstText), std::string::npos);
+    ASSERT_NE(refreshed, std::string::npos);  // 重新整理後畫面上是新的時間
+    ASSERT_LT(firstId, 10);  // 只有個位數編號，「#2」不會誤認成「#20」
+    ASSERT_LT(newId, 10);
+    const std::string oldOrder = "#" + std::to_string(firstId);
+    const std::string newOrder = "#" + std::to_string(newId);
+    // 最後更新時間在每一頁的說明列（頁面最下面）：用清畫面的位置找出重新整理後那一頁從哪裡開始
+    const std::size_t refreshedFrame = text.rfind("\x1b[2J", refreshed);
+    ASSERT_NE(refreshedFrame, std::string::npos);
+    EXPECT_LT(text.find(oldOrder), refreshedFrame);
+    EXPECT_GT(text.find(newOrder), refreshedFrame);  // 新的單只出現在重新整理之後
+    EXPECT_EQ(text.find("畫面上沒有這個號碼"), std::string::npos);  // 空白 Enter 不再顯示錯誤
+    EXPECT_NE(text.find("重新整理"), std::string::npos);
 }
 
 }  // namespace

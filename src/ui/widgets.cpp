@@ -4,12 +4,14 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <istream>
 #include <ostream>
 #include <thread>
 #include <utility>
 
 #include "common/input.h"
+#include "common/safe_file.h"
 
 namespace ui {
 
@@ -95,7 +97,38 @@ std::string paint(const std::string& text, const char* code) {
 namespace {
 // 清過幾次畫面：runScreen 用它判斷動作有沒有換到別的畫面（有的話回來時要播轉場）
 unsigned long clearCount = 0;
+// 前台／後台首頁（runHome）執行中：此時「~」才會回首頁
+int homeDepth = 0;
+// 目前最內層的 runScreen 是不是首頁本身（首頁不顯示「~ 回首頁」）
+bool drawingHome = false;
+
+// 整行去掉前後空白後剛好是「~」
+bool isGoHome(const std::string& line) {
+    const auto first = line.find_first_not_of(" \t");
+    return first != std::string::npos && line.substr(first, line.find_last_not_of(" \t") - first + 1) == "~";
+}
+
+// 首頁裡的提示前面加上灰色「~ 回首頁」
+std::string withHomeHint(const std::string& prompt) {
+    if (homeDepth == 0 || prompt.empty()) {
+        return prompt;
+    }
+    return paint(t("~ 回首頁", "~ Home"), color::GRAY) + "  " + prompt;
+}
+
+std::vector<std::function<void()>>& dataRefreshers() {
+    static std::vector<std::function<void()>> refreshers;
+    return refreshers;
+}
 }  // namespace
+
+void addDataRefresher(std::function<void()> refresher) { dataRefreshers().push_back(std::move(refresher)); }
+
+void refreshData() {
+    for (const auto& refresh : dataRefreshers()) {
+        refresh();
+    }
+}
 
 void clearScreen(std::ostream& out) {
     ++clearCount;
@@ -394,19 +427,28 @@ ScreenSize chooseScreenSize(std::optional<ScreenSize> reported) {
     return {std::min(reported->cols, MAX_SCREEN.cols), std::min(reported->rows, MAX_SCREEN.rows)};
 }
 
-std::optional<std::string> readLine(Io& io, const std::string& prompt) {
+namespace {
+// 讀一行（不加提示前綴）：去掉游標位置回報；首頁裡輸入「~」就丟出 GoHome
+std::optional<std::string> readInput(Io& io, const std::string& prompt) {
     io.out << prompt << std::flush;
+    std::optional<std::string> line;
     if (pendingInput) {
-        std::string line = std::move(*pendingInput);
+        line = std::move(*pendingInput);
         pendingInput.reset();
-        return line;
+    } else {
+        line = common::readLine(io.in);
+        if (line && line->find('\x1b') != std::string::npos) {
+            *line = stripCursorReports(*line);
+        }
     }
-    auto line = common::readLine(io.in);
-    if (line && line->find('\x1b') != std::string::npos) {
-        *line = stripCursorReports(*line);
+    if (line && homeDepth > 0 && isGoHome(*line)) {
+        throw GoHome{};
     }
     return line;
 }
+}  // namespace
+
+std::optional<std::string> readLine(Io& io, const std::string& prompt) { return readInput(io, withHomeHint(prompt)); }
 
 bool detectScreenSize(Io& io, const std::string& prompt) {
     // ESC 7 記住提示後面的游標位置；游標移到右下角（超出範圍會停在最後一列、最後一欄），要求回報游標位置
@@ -443,6 +485,21 @@ bool detectScreenSize(Io& io, const std::string& prompt) {
     }
     clearScreen(io.out);
     return true;
+}
+
+std::optional<int> readInt(Io& io, const std::string& prompt, int minimum, int maximum) {
+    while (true) {
+        const auto line = readLine(io, prompt);
+        if (!line) {
+            return std::nullopt;
+        }
+        const auto value = common::parseInt(*line);
+        if (value && *value >= minimum && *value <= maximum) {
+            return value;
+        }
+        io.out << t("請輸入 ", "Enter a number from ") << minimum << t(" 到 ", " to ") << maximum << t("。", ".")
+               << '\n';
+    }
 }
 
 void waitEnter(Io& io) {
@@ -513,20 +570,32 @@ Sleeper sleeper;  // 空的表示用 std::this_thread::sleep_for
 constexpr std::chrono::milliseconds TRANSITION_LINE_DELAY{8};
 constexpr std::chrono::milliseconds TRANSITION_MAX{200};
 
-// 底部說明列：0 返回、L 切換語言
-std::string helpLine() {
-    return paint("0", color::KEY) + ' ' + t("返回／離開", "Back / Exit") + "   " + paint("L", color::KEY) + ' ' +
-           t("English", "中文") + "   " + paint(t("橘色數字就是按鈕", "Orange numbers are buttons"), color::GRAY);
+// 底部說明列：0 返回、~ 回首頁、Enter 重新整理、L 切換語言、最後更新時間；
+// 「橘色數字就是按鈕」放得下才顯示，整列不超過畫面寬度
+std::string helpLine(const std::string& updated) {
+    const std::string gap = "   ";
+    std::string line = paint("0", color::KEY) + ' ' + t("返回／離開", "Back / Exit");
+    if (homeDepth > 0 && !drawingHome) {
+        line += gap + paint("~", color::KEY) + ' ' + t("回首頁", "Home");
+    }
+    line += gap + paint("Enter", color::KEY) + ' ' + t("重新整理", "Refresh");
+    line += gap + paint("L", color::KEY) + ' ' + t("English", "中文");
+    const std::string time = updated.empty() ? "" : gap + paint(updated, color::GRAY);
+    const std::string hint = gap + paint(t("橘色數字就是按鈕", "Orange numbers are buttons"), color::GRAY);
+    if (displayWidth(line + hint + time) < screenWidth()) {
+        line += hint;
+    }
+    return line + time;
 }
 
 // 清畫面後印出整個畫面和底部說明列；transition 為 true 時一行一行輸出（輸出的位元組完全一樣，只差停頓）
-void drawScreen(Io& io, const Block& screen, bool transition = false) {
+void drawScreen(Io& io, const Block& screen, const std::string& updated, bool transition = false) {
     Block lines;
     for (const auto& line : screen) {
         lines.push_back(line + "\x1b[K");  // \x1b[K：把這行剩下的部分也塗成白底
     }
     lines.push_back("");
-    lines.push_back(helpLine());
+    lines.push_back(helpLine(updated));
 
     // 用微秒算：行數很多時，毫秒整數除法會變成 0、整頁沒有轉場
     const std::chrono::microseconds lineDelay =
@@ -556,7 +625,7 @@ void fillRows(Block& rows) {
 // 倒數第 3 列是訊息列（分頁資訊、錯誤訊息），倒數第 2 列是說明列，最後一列是輸入提示。
 // 內容超過一頁時，在 keys 最後加「上一頁」「下一頁」兩個號碼（pageIndex 超過最後一頁時拉回來）
 Block fullScreenRows(Hotkeys& keys, const Block& bar, const Block& content, std::size_t& pageIndex,
-                     const std::string& error, const std::string& prompt) {
+                     const std::string& error, const std::string& prompt, const std::string& updated) {
     const std::size_t height = screenHeight();
     const std::size_t perPage = std::max<std::size_t>(1, height - std::min(height, bar.size() + 3));
     const std::size_t pages = std::max<std::size_t>(1, (content.size() + perPage - 1) / perPage);
@@ -579,7 +648,7 @@ Block fullScreenRows(Hotkeys& keys, const Block& bar, const Block& content, std:
     rows.insert(rows.end(), first, first + static_cast<std::ptrdiff_t>(shown));
     rows.resize(std::max(rows.size(), height - std::min(height, std::size_t{3})), "");
     rows.push_back(message);
-    rows.push_back(helpLine());
+    rows.push_back(helpLine(updated));
     rows.push_back(prompt);
     fillRows(rows);
     return rows;
@@ -618,10 +687,11 @@ std::optional<std::string> showPage(Io& io, const Block& content, const std::str
     Block rows(content.begin(), content.begin() + static_cast<std::ptrdiff_t>(
                                                       std::min(content.size(), screenHeight() - std::min<std::size_t>(screenHeight(), 1))));
     rows.resize(screenHeight() - std::min<std::size_t>(screenHeight(), 1), "");
-    rows.push_back(prompt);
+    const std::string shownPrompt = withHomeHint(prompt);
+    rows.push_back(shownPrompt);
     fillRows(rows);
-    drawFullScreen(io, rows, displayWidth(prompt), false);
-    return readLine(io, "");
+    drawFullScreen(io, rows, displayWidth(shownPrompt), false);
+    return readInput(io, "");
 }
 
 std::chrono::milliseconds pressDelay() { return currentPressDelay; }
@@ -788,6 +858,17 @@ bool hasDeliveryProvider() { return static_cast<bool>(deliveryProvider); }
 
 void setClock(Clock clock) { clockNow = std::move(clock); }
 
+std::string lastUpdatedText() {
+    const std::time_t seconds =
+        std::chrono::system_clock::to_time_t(clockNow ? clockNow() : std::chrono::system_clock::now());
+    const std::tm* local = std::localtime(&seconds);  // 本機時間（電腦設定的時區）
+    char text[9] = "--:--:--";
+    if (local != nullptr) {
+        std::strftime(text, sizeof text, "%H:%M:%S", local);
+    }
+    return t("最後更新 ", "Updated ") + text;
+}
+
 void setDeliveryCountdownVisible(bool visible) {
     countdownVisible = visible;
     lastDelivery = {};
@@ -795,8 +876,18 @@ void setDeliveryCountdownVisible(bool visible) {
 
 DeliveryView currentDelivery() { return lastDelivery; }
 
-void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title,
-               const TextHandler& onText) {
+namespace {
+void runScreenLoop(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title,
+                   const TextHandler& onText, bool home) {
+    // 這一層畫面是不是首頁；離開（包含 GoHome 丟出去）時還原外層的值
+    struct HomeFlag {
+        bool outer;
+        explicit HomeFlag(bool home) : outer(drawingHome) { drawingHome = home; }
+        ~HomeFlag() { drawingHome = outer; }
+        HomeFlag(const HomeFlag&) = delete;
+        HomeFlag& operator=(const HomeFlag&) = delete;
+    } homeFlag(home);
+    std::string updated = lastUpdatedText();  // 上次讀資料的時間：進來時各模組已經讀過
     const PageScope page(title);
     std::string error;
     bool newScreen = true;  // 剛進來算換到新畫面；之後只有動作換過畫面（清過畫面）才算
@@ -812,10 +903,12 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageT
             if (fullScreenOn) {
                 // render 先登記畫面上的號碼，fullScreenRows 再把分頁號碼接在後面
                 const Block content = render(drawKeys);
-                drawFullScreen(io, fullScreenRows(drawKeys, page.withBar({}, countdown), content, pageIndex, error, prompt),
+                drawFullScreen(io,
+                               fullScreenRows(drawKeys, page.withBar({}, countdown), content, pageIndex, error, prompt,
+                                              updated),
                                displayWidth(prompt), transition);
             } else {
-                drawScreen(io, page.withBar(render(drawKeys), countdown), transition);
+                drawScreen(io, page.withBar(render(drawKeys), countdown), updated, transition);
             }
         };
         draw(keys, newScreen && animationsOn);
@@ -826,9 +919,18 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageT
         const std::string shownError = error;
         error.clear();
 
-        const auto line = readLine(io, fullScreenOn ? "" : prompt);
+        // 首頁本身輸入「~」：readInput 丟出 GoHome，runHome 接住後重畫首頁
+        const auto line = readInput(io, fullScreenOn ? "" : prompt);
         if (!line) {
             return;
+        }
+        if (line->find_first_not_of(" \t") == std::string::npos) {
+            // 直接按 Enter：重新讀資料、重畫同一頁（pageIndex 不變）
+            refreshData();
+            updated = lastUpdatedText();
+            if (!onText) {
+                continue;
+            }
         }
         const auto choice = common::parseInt(*line);
         if (onText) {
@@ -875,6 +977,38 @@ void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageT
         const auto clearsBefore = clearCount;
         keys.press(io, *choice);
         newScreen = clearCount != clearsBefore;
+        if (newScreen) {
+            updated = lastUpdatedText();  // 從別的畫面回來：那些畫面可能重新讀過資料
+        }
+    }
+}
+}  // namespace
+
+void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title,
+               const TextHandler& onText) {
+    runScreenLoop(io, render, title, onText, false);
+}
+
+void runHome(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title) {
+    struct HomeDepth {
+        HomeDepth() { ++homeDepth; }
+        ~HomeDepth() { --homeDepth; }
+        HomeDepth(const HomeDepth&) = delete;
+        HomeDepth& operator=(const HomeDepth&) = delete;
+    } depth;
+    const auto homeRender = [&render](Hotkeys& keys) {
+        // 回到首頁時沒有畫面拿著舊資料的指標：放掉重新讀檔時留著的舊資料，再讀最新的
+        common::releaseRetired();
+        refreshData();
+        return render(keys);
+    };
+    while (true) {
+        try {
+            runScreenLoop(io, homeRender, title, {}, true);
+            return;
+        } catch (const GoHome&) {
+            // 任何畫面輸入「~」：中間的畫面都已經離開（沒存的資料不存），重新進入首頁
+        }
     }
 }
 

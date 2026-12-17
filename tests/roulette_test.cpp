@@ -115,3 +115,34 @@ TEST(RouletteTest, EmptyCategoryShowsNoticeAndKeepsCategoryPickerOpen) {
     ui::setFullScreenEnabled(wasFullScreen);
     EXPECT_NE(output.str().find("這個類別目前沒有可點餐的店家"), std::string::npos);
 }
+
+// 選好類別後另一個視窗改了菜單（售完的餐點補貨）：直接按 Enter 重新整理，轉盤上就多了那家店
+TEST(RouletteTest, BlankEnterRefreshShowsRestockedStore) {
+    static std::vector<common::Store> stores;  // 假裝是 menu::catalog() 裡的資料
+    static bool armed = false;
+    stores = sampleStores();
+    armed = true;
+    ui::addDataRefresher([] {
+        if (armed) {
+            stores[1].items[0].stock = -1;  // 另一個視窗把「售完店」的排骨便當改成不限量
+        }
+    });
+    std::istringstream input("1\n\n0\n");
+    std::ostringstream output;
+    ui::Io io{input, output};
+    const bool wasFullScreen = ui::fullScreenEnabled();
+    const bool wereAnimationsEnabled = ui::animationsEnabled();
+    ui::setFullScreenEnabled(false);
+    ui::setAnimationsEnabled(false);
+    roulette::runRoulette(io, stores, [](ui::Io&, const std::string&) {});
+    armed = false;
+    ui::setFullScreenEnabled(wasFullScreen);
+    ui::setAnimationsEnabled(wereAnimationsEnabled);
+
+    const std::string rendered = output.str();
+    const std::size_t refreshedFrame = rendered.rfind("\x1b[2J");
+    ASSERT_NE(refreshedFrame, std::string::npos);
+    EXPECT_EQ(rendered.substr(0, refreshedFrame).find("售完店"), std::string::npos);  // 重新整理前不在轉盤上
+    EXPECT_NE(rendered.find("售完店", refreshedFrame), std::string::npos);
+    EXPECT_EQ(rendered.find("畫面上沒有這個號碼"), std::string::npos);
+}

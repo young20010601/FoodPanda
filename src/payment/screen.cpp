@@ -260,6 +260,8 @@ void registerPaymentFeature(const std::filesystem::path& path) {
     } else {
         loadNotice().clear();
     }
+    // 畫首頁前、直接按 Enter 重新整理時重新讀信用卡（畫面每次重畫都複製一份資料）
+    ui::addDataRefresher([] { cardStore().refresh(); });
     ui::registerFeature(ui::Feature::Payment, [](ui::Io& io) {
         cardStore().refresh();  // 進入時重新讀檔
         runPaymentScreen(io, cardStore());
