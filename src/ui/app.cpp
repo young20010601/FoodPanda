@@ -31,8 +31,6 @@ HomeData demoHome() {
     d.ranking = {{"資工系", 128}, {"電機系", 96}, {"經濟系", 71}};
     d.adTitle = "笑嘻嘻";  // 標題要跟 menu 的店名一樣，點廣告才會直接開那家店的菜單
     d.adDetail = "118巷港式撈麵・牛肉撈麵 $130";
-    d.cartCount = 2;
-    d.cartTotal = 230;
     d.deliveryMinutes = 12;
     return d;
 }
@@ -93,6 +91,11 @@ std::function<int()>& orderCountCounter() {
 
 std::function<std::vector<PendingOrder>()>& pendingOrdersProvider() {
     static std::function<std::vector<PendingOrder>()> provider;
+    return provider;
+}
+
+std::function<CartSummary()>& cartSummaryProvider() {
+    static std::function<CartSummary()> provider;
     return provider;
 }
 
@@ -316,8 +319,15 @@ Block bottomBar(Hotkeys& keys) {
     const std::string delivery = keys.add(opener(Feature::DeliveryMap)) + " 🛵 " +
                                  t("外送地圖｜", "Delivery map · ") + status;
     const int cartNumber = keys.nextNumber();
-    std::string cart = keys.add(opener(Feature::Cart)) + " 🛒 " + std::to_string(d.cartCount) +
-                       t(" 件 ", " items ") + paint(money(d.cartTotal), color::BOLD) + "   ";
+    // 有註冊 provider（cart 模組）時每次重畫都重新問一次，看得到剛加進購物車的餐點
+    const CartSummary summary = cartSummaryProvider() ? cartSummaryProvider()() : CartSummary{d.cartCount, d.cartTotal};
+    std::string cart = keys.add(opener(Feature::Cart)) + " 🛒 ";
+    if (summary.items <= 0) {
+        cart += paint(t("購物車是空的", "Cart is empty"), color::GRAY) + "   ";
+    } else {
+        cart += std::to_string(summary.items) + t(" 件", " items") +
+                (summary.total ? " " + paint(money(*summary.total), color::BOLD) : "") + "   ";
+    }
     cart += keys.add(opener(Feature::PlaceOrder)) + " " + paint(t(" 去結帳 → ", " Checkout → "), color::DARK_BAR);
     const bool cartPressed = keys.isPressed(cartNumber) || keys.isPressed(cartNumber + 1);
     const std::size_t inner = screenWidth() - 4;
@@ -407,6 +417,8 @@ void setOrderCountCounter(std::function<int()> counter) { orderCountCounter() = 
 void setPendingOrdersProvider(std::function<std::vector<PendingOrder>()> provider) {
     pendingOrdersProvider() = std::move(provider);
 }
+
+void setCartSummaryProvider(std::function<CartSummary()> provider) { cartSummaryProvider() = std::move(provider); }
 
 void setLowStockProvider(std::function<std::vector<std::string>()> provider) {
     lowStockProvider() = std::move(provider);

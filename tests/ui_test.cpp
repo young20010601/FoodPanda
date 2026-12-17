@@ -2129,3 +2129,37 @@ TEST(RefreshOnEnterTest, LastUpdatedTextFollowsClock) {
     EXPECT_EQ(first[first.size() - 3], ':');
     EXPECT_NE(first, later);
 }
+
+// 首頁底列購物車：每次重畫（包含直接按 Enter 重新整理）都重新問 provider；件數 0 顯示「購物車是空的」，算不出金額只顯示件數
+TEST(HomeTest, CartSummaryComesFromProviderOnEveryRedraw) {
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    static ui::CartSummary current;  // 假裝是 cart 模組裡目前的購物車
+    current = {};
+    ui::setCartSummaryProvider([] { return current; });
+    std::istringstream in("1\n\n0\n");  // 1：「另一個地方」加了餐點；直接按 Enter 重新整理；0 離開
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runHome(io, [](ui::Hotkeys& keys) {
+        keys.add([](ui::Io&) { current = {2, 230 + 1000}; });
+        ui::Block screen = ui::renderFrontend(keys);
+        return screen;
+    }, {"首頁", "Home"});
+    ui::setAnimationsEnabled(true);
+    const std::string text = std::regex_replace(out.str(), std::regex("\x1b\\[[0-9;]*m"), "");
+    const std::size_t empty = text.find("🛒 購物車是空的");
+    const std::size_t filled = text.find("🛒 2 件 $1,230");
+    EXPECT_NE(empty, std::string::npos);
+    EXPECT_NE(filled, std::string::npos);
+    EXPECT_LT(empty, filled);
+    EXPECT_EQ(text.find("2 件 $230"), std::string::npos);  // 以前寫死的示範數字不見了
+
+    current = {3, std::nullopt};  // 算不出金額
+    ui::Hotkeys keys;
+    std::string screen;
+    for (const auto& line : ui::renderFrontend(keys)) {
+        screen += std::regex_replace(line, std::regex("\x1b\\[[0-9;]*m"), "") + "\n";
+    }
+    EXPECT_NE(screen.find("🛒 3 件   "), std::string::npos);
+    ui::setCartSummaryProvider({});
+}
