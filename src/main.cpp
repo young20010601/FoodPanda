@@ -22,6 +22,7 @@
 #include "review/screen.h"
 #include "review_reply/screen.h"
 #include "ranking/ranking.h"
+#include "roulette/screen.h"
 #include "schedule/screen.h"
 #include "search/screen.h"
 #include "store_account/screen.h"
@@ -31,6 +32,7 @@ int main() {
     account::registerAccountFeature();
     payment::registerPaymentFeature();
     menu::registerMenuFeature();
+    roulette::registerRouletteFeature();
     partners::registerPartnersFeature();
     search::registerSearchFeature();
     distance::registerDistanceFeature();
