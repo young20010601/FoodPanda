@@ -19,14 +19,20 @@ namespace roulette {
 
 namespace {
 
-constexpr std::array<const char*, 7> SECTOR_COLORS = {
+constexpr std::array<const char*, 7> LEGEND_COLORS = {
     ui::color::BLUE, ui::color::GREEN, ui::color::MAGENTA, ui::color::CYAN,
     ui::color::RED,  ui::color::GRAY,  ui::color::LINE,
 };
-constexpr std::size_t WHEEL_ROWS = 7;
-constexpr std::size_t ANIMATION_FRAMES = 24;
-constexpr int FRAME_DELAY_START_MS = 80;
-constexpr int FRAME_DELAY_STEP_MS = 18;
+constexpr std::array<int, 7> SECTOR_BACKGROUNDS = {217, 157, 223, 183, 153, 210, 229};
+constexpr std::size_t WHEEL_WIDTH = 40;
+constexpr std::size_t WHEEL_HEIGHT = 20;
+constexpr std::size_t CENTER_LABEL_WIDTH = 24;
+constexpr std::size_t ANIMATION_FRAMES = 48;
+constexpr int FRAME_DELAY_START_MS = 30;
+constexpr int FRAME_DELAY_STEP_MS = 5;
+constexpr double TWO_PI = 6.28318530717958647692;
+constexpr int WINNER_BACKGROUND = 220;
+constexpr int CENTER_BACKGROUND = 238;
 
 struct ViewState {
     std::string category;
@@ -37,87 +43,143 @@ struct ViewState {
 };
 
 const char* sectorColor(std::size_t index) {
-    return SECTOR_COLORS[index % SECTOR_COLORS.size()];
+    return LEGEND_COLORS[index % LEGEND_COLORS.size()];
 }
 
 std::string categoryLabel(const std::string& category) {
     return ui::t(category, filter::categoryEnglish(category));
 }
 
-std::string sectorLabel(std::size_t index, const std::optional<std::size_t>& highlighted) {
-    const bool isHighlighted = highlighted && *highlighted == index;
-    const std::string marker = isHighlighted ? "★" : "◆";
-    return ui::paint(marker + std::to_string(index + 1),
-                     isHighlighted ? ui::color::YELLOW : sectorColor(index));
+int sectorBackground(std::size_t index, const std::optional<std::size_t>& winner) {
+    return winner && *winner == index ? WINNER_BACKGROUND
+                                      : SECTOR_BACKGROUNDS[index % SECTOR_BACKGROUNDS.size()];
 }
 
-ui::Block wheelDiagram(const std::vector<const common::Store*>& stores,
-                       const std::optional<std::size_t>& highlighted) {
-    struct Marker {
-        std::size_t column;
-        std::string text;
-    };
+struct WheelLabel {
+    std::size_t column;
+    std::string text;
+    std::size_t storeIndex;
+};
 
-    const double centerColumn = static_cast<double>(ui::screenWidth()) / 2.0;
-    const double radiusX = std::min(22.0, centerColumn - 6.0);
-    constexpr double RADIUS_Y = 3.0;
-    constexpr double PI = 3.14159265358979323846;
-    std::array<std::vector<Marker>, WHEEL_ROWS> rows;
+std::vector<std::string> wheelDiagram(const std::vector<const common::Store*>& stores,
+                                      const std::optional<std::size_t>& winner, double rotationPhase) {
+    std::vector<std::vector<int>> sectors(WHEEL_HEIGHT, std::vector<int>(WHEEL_WIDTH, -1));
+    const double centerX = static_cast<double>(WHEEL_WIDTH - 1) / 2.0;
+    const double centerY = static_cast<double>(WHEEL_HEIGHT - 1) / 2.0;
+    const double radiusX = centerX - 0.5;
+    const double radiusY = centerY - 0.5;
+    const double sectorWidth = TWO_PI / static_cast<double>(stores.size());
 
-    for (std::size_t i = 0; i < stores.size(); ++i) {
-        const double angle = -PI / 2.0 + 2.0 * PI * static_cast<double>(i) /
-                                                static_cast<double>(stores.size());
-        const std::size_t row = static_cast<std::size_t>(
-            std::lround(3.0 + RADIUS_Y * std::sin(angle)));
-        const std::size_t column = static_cast<std::size_t>(
-            std::lround(centerColumn + radiusX * std::cos(angle)));
-        rows[row].push_back({column, sectorLabel(i, highlighted)});
+    for (std::size_t row = 0; row < WHEEL_HEIGHT; ++row) {
+        for (std::size_t column = 0; column < WHEEL_WIDTH; ++column) {
+            const double dx = (static_cast<double>(column) - centerX) / radiusX;
+            const double dy = (static_cast<double>(row) - centerY) / radiusY;
+            if (dx * dx + dy * dy > 1.0) {
+                continue;
+            }
+            double angle = std::fmod(std::atan2(dy, dx) + rotationPhase, TWO_PI);
+            if (angle < 0.0) {
+                angle += TWO_PI;
+            }
+            sectors[row][column] =
+                std::min(stores.size() - 1, static_cast<std::size_t>(angle / sectorWidth));
+        }
     }
 
-    const std::size_t center = static_cast<std::size_t>(std::lround(centerColumn));
-    rows[WHEEL_ROWS / 2].push_back({center - 1, ui::paint("🎡", ui::color::BOLD)});
-
-    ui::Block diagram;
-    for (std::vector<Marker>& row : rows) {
-        std::sort(row.begin(), row.end(), [](const Marker& left, const Marker& right) {
-            return left.column < right.column;
-        });
-        std::string line;
-        std::size_t column = 0;
-        for (const Marker& marker : row) {
-            const std::size_t nextColumn = std::max(marker.column, column);
-            line.append(nextColumn - column, ' ');
-            line += marker.text;
-            column = nextColumn + ui::displayWidth(marker.text);
+    std::vector<std::vector<WheelLabel>> labels(WHEEL_HEIGHT);
+    for (std::size_t i = 0; i < stores.size(); ++i) {
+        const double angle = (static_cast<double>(i) + 0.5) * sectorWidth - rotationPhase;
+        const std::string text = ui::fit(stores[i]->name, 6);
+        const std::size_t width = ui::displayWidth(text);
+        const double labelX = centerX + std::cos(angle) * radiusX * 0.62;
+        const double labelY = centerY + std::sin(angle) * radiusY * 0.62;
+        std::size_t row = static_cast<std::size_t>(
+            std::clamp(std::lround(labelY), 0L, static_cast<long>(WHEEL_HEIGHT - 1)));
+        const long startColumn = std::lround(labelX - static_cast<double>(width) / 2.0);
+        const std::size_t column = static_cast<std::size_t>(
+            std::clamp(startColumn, 0L, static_cast<long>(WHEEL_WIDTH - width)));
+        if (row == WHEEL_HEIGHT / 2) {
+            --row;
         }
-        diagram.push_back(std::move(line));
+        labels[row].push_back({column, text, i});
+    }
+
+    std::vector<std::string> diagram;
+    for (std::size_t row = 0; row < WHEEL_HEIGHT; ++row) {
+        std::sort(labels[row].begin(), labels[row].end(),
+                  [](const WheelLabel& left, const WheelLabel& right) { return left.column < right.column; });
+        std::string line;
+        int currentBackground = -1;
+        std::size_t labelIndex = 0;
+        for (std::size_t column = 0; column < WHEEL_WIDTH;) {
+            while (labelIndex < labels[row].size() && labels[row][labelIndex].column < column) {
+                ++labelIndex;
+            }
+            if (row == WHEEL_HEIGHT / 2 && column == (WHEEL_WIDTH - CENTER_LABEL_WIDTH) / 2) {
+                const std::string centerText = ui::center(
+                    winner ? "🎉 " + ui::t("中選", "Winner") : ui::t("輸入 1 開始轉動", "Press 1 to spin"),
+                    CENTER_LABEL_WIDTH);
+                line += "\x1b[1;38;5;231;48;5;" + std::to_string(CENTER_BACKGROUND) + "m" + centerText +
+                        ui::color::BASE;
+                currentBackground = -1;
+                column += CENTER_LABEL_WIDTH;
+                continue;
+            }
+            if (labelIndex < labels[row].size() && column == labels[row][labelIndex].column) {
+                const WheelLabel& label = labels[row][labelIndex++];
+                const int background = sectorBackground(label.storeIndex, winner);
+                line += "\x1b[1;38;5;16;48;5;" + std::to_string(background) + "m" + label.text +
+                        ui::color::BASE;
+                currentBackground = -1;
+                column += ui::displayWidth(label.text);
+                continue;
+            }
+
+            const int storeIndex = sectors[row][column];
+            const int background = storeIndex < 0 ? 231 : sectorBackground(static_cast<std::size_t>(storeIndex), winner);
+            if (background != currentBackground) {
+                line += "\x1b[48;5;" + std::to_string(background) + "m";
+                currentBackground = background;
+            }
+            line.push_back(' ');
+            ++column;
+        }
+        line += ui::color::BASE;
+        if (row == WHEEL_HEIGHT / 2) {
+            line += " " + ui::paint("◀", ui::color::RED);
+        }
+        diagram.push_back(ui::center(line, ui::screenWidth() - 4));
     }
     return diagram;
 }
 
 ui::Block wheelContent(const std::string& category, const std::vector<const common::Store*>& stores,
-                       const std::optional<std::size_t>& highlighted, bool spinning) {
+                       const std::optional<std::size_t>& winner, bool spinning, double rotationPhase) {
     ui::Block content = {ui::t("類別：", "Category: ") + categoryLabel(category), ""};
-    const ui::Block diagram = wheelDiagram(stores, highlighted);
+    const std::vector<std::string> diagram = wheelDiagram(stores, winner, rotationPhase);
     content.insert(content.end(), diagram.begin(), diagram.end());
     content.push_back("");
 
     for (std::size_t i = 0; i < stores.size(); ++i) {
-        const bool isWinner = highlighted && *highlighted == i;
+        const bool isWinner = winner && *winner == i;
         const std::string label = ui::paint(std::to_string(i + 1) + ". ",
                                             isWinner ? ui::color::YELLOW : sectorColor(i));
         content.push_back(label + stores[i]->name);
     }
 
-    if (highlighted && !spinning) {
+    if (winner && !spinning) {
         content.push_back("");
         content.push_back("🎉🎊👏 " + ui::t("抽中：", "Winner: ") +
-                          ui::paint(stores[*highlighted]->name, ui::color::YELLOW));
+                          ui::paint(stores[*winner]->name, ui::color::YELLOW));
     } else if (spinning) {
         content.push_back("");
         content.push_back(ui::paint("🎡 " + ui::t("轉動中…", "Spinning..."), ui::color::BOLD));
     }
     return content;
+}
+
+double rotationForWinner(std::size_t winner, std::size_t storeCount) {
+    return (static_cast<double>(winner) + 0.5) * TWO_PI / static_cast<double>(storeCount);
 }
 
 std::size_t randomIndex(std::size_t count) {
@@ -127,8 +189,9 @@ std::size_t randomIndex(std::size_t count) {
 }
 
 void drawAnimationFrame(ui::Io& io, const std::string& category,
-                        const std::vector<const common::Store*>& stores, std::size_t highlighted) {
-    const ui::Block content = wheelContent(category, stores, highlighted, true);
+                        const std::vector<const common::Store*>& stores, double rotationPhase,
+                        const std::optional<std::size_t>& winner) {
+    const ui::Block content = wheelContent(category, stores, winner, true, rotationPhase);
     const ui::Block frame = ui::box(content, ui::screenWidth(), ui::color::LINE, "🎰 " + ui::t("美食轉盤", "Food roulette"));
     io.out << "\x1b[H" << ui::color::BASE;
     for (const std::string& line : frame) {
@@ -143,12 +206,16 @@ void animateSpin(ui::Io& io, const std::string& category,
         return;
     }
 
+    constexpr double TOTAL_ROTATION = 5.0 * TWO_PI + 1.25;
+    const double finalPhase = rotationForWinner(winner, stores.size());
     ui::clearScreen(io.out);
     for (std::size_t frame = 0; frame < ANIMATION_FRAMES; ++frame) {
-        const std::size_t remainingMoves = ANIMATION_FRAMES - 1 - frame;
-        const std::size_t offset = remainingMoves % stores.size();
-        const std::size_t highlighted = (winner + stores.size() - offset) % stores.size();
-        drawAnimationFrame(io, category, stores, highlighted);
+        const double progress = static_cast<double>(frame) / static_cast<double>(ANIMATION_FRAMES - 1);
+        const double remaining = 1.0 - progress;
+        const double rotationPhase = finalPhase - TOTAL_ROTATION * remaining * remaining;
+        const std::optional<std::size_t> finalWinner =
+            frame + 1 == ANIMATION_FRAMES ? std::optional<std::size_t>(winner) : std::nullopt;
+        drawAnimationFrame(io, category, stores, rotationPhase, finalWinner);
 
         const auto delay = std::chrono::milliseconds(FRAME_DELAY_START_MS +
                                                      static_cast<int>(frame) * FRAME_DELAY_STEP_MS);
@@ -194,7 +261,9 @@ void runRoulette(ui::Io& io, const std::vector<common::Store>& stores, const Sto
             return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("🎰 美食轉盤", "🎰 Food roulette"));
         }
 
-        ui::Block content = wheelContent(state.category, state.stores, state.winner, false);
+        const double rotationPhase =
+            state.winner ? rotationForWinner(*state.winner, state.stores.size()) : 0.0;
+        ui::Block content = wheelContent(state.category, state.stores, state.winner, false, rotationPhase);
         if (!state.winner) {
             const std::string spinKey = keys.add([&state, &io](ui::Io&) {
                 const std::size_t winner = randomIndex(state.stores.size());

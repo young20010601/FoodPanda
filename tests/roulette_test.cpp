@@ -48,8 +48,38 @@ TEST(RouletteTest, SpinOpensTheSelectedStoreMenu) {
     ui::setFullScreenEnabled(wasFullScreen);
     ui::setAnimationsEnabled(wereAnimationsEnabled);
     EXPECT_EQ(openedStore, "可點餐店");
-    EXPECT_NE(output.str().find("🎉🎊👏"), std::string::npos);
-    EXPECT_NE(output.str().find('\a'), std::string::npos);
+    const std::string rendered = output.str();
+    EXPECT_NE(rendered.find("🎉🎊👏"), std::string::npos);
+    EXPECT_NE(rendered.find('\a'), std::string::npos);
+    EXPECT_TRUE(rendered.find("輸入 1 開始轉動") != std::string::npos ||
+                rendered.find("Press 1 to spin") != std::string::npos);
+    EXPECT_NE(rendered.find("\x1b[48;5;"), std::string::npos);
+    EXPECT_NE(rendered.find("◀"), std::string::npos);
+}
+
+TEST(RouletteTest, RendersColoredSectorsForEachEligibleStore) {
+    const std::vector<common::Store> stores = {
+        {1, "甲店", "便當", "公館", {{101, "雞腿便當", 110, -1}}},
+        {2, "乙店", "便當", "溫州街", {{201, "排骨便當", 100, -1}}},
+    };
+    std::istringstream input("1\n0\n");
+    std::ostringstream output;
+    ui::Io io{input, output};
+    const bool wasFullScreen = ui::fullScreenEnabled();
+    const bool wereAnimationsEnabled = ui::animationsEnabled();
+    ui::setFullScreenEnabled(false);
+    ui::setAnimationsEnabled(false);
+
+    roulette::runRoulette(io, stores, [](ui::Io&, const std::string&) {});
+
+    ui::setFullScreenEnabled(wasFullScreen);
+    ui::setAnimationsEnabled(wereAnimationsEnabled);
+    const std::string rendered = output.str();
+    EXPECT_NE(rendered.find("\x1b[48;5;217m"), std::string::npos);
+    EXPECT_NE(rendered.find("\x1b[48;5;157m"), std::string::npos);
+    EXPECT_NE(rendered.find("◀"), std::string::npos);
+    EXPECT_TRUE(rendered.find("輸入 1 開始轉動") != std::string::npos ||
+                rendered.find("Press 1 to spin") != std::string::npos);
 }
 
 TEST(RouletteTest, DecliningOffersRerollAndCategorySelection) {
