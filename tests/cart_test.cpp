@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@
 #include "partners/partners.h"
 #include "payment/screen.h"
 #include "ranking/ranking.h"
+#include "ui/app.h"
 #include "ui/features.h"
 #include "ui/widgets.h"
 
@@ -1091,4 +1093,114 @@ TEST(CartScreenTest, TildeDuringCheckoutReturnsHomeAndKeepsCart) {
     for (const auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
         EXPECT_EQ(entry.path().string().find(".lock"), std::string::npos) << entry.path();
     }
+}
+
+namespace {
+
+// 去掉顏色碼的純文字
+std::string plainText(const std::string& text) { return std::regex_replace(text, std::regex("\x1b\\[[0-9;]*m"), ""); }
+
+// 前台首頁底列購物車那一段：從「🛒」到「去結帳」前面
+std::string homeCartText() {
+    ui::Hotkeys keys;
+    std::string screen;
+    for (const auto& line : ui::renderFrontend(keys)) {
+        screen += plainText(line) + "\n";
+    }
+    const std::size_t start = screen.find("🛒");
+    const std::size_t end = screen.find("去結帳", start);
+    if (start == std::string::npos || end == std::string::npos) {
+        return "";
+    }
+    std::string text = screen.substr(start, end - start);
+    // 拿掉後面「去結帳」的號碼和空白：先去空白、再去號碼、再去空白
+    text = text.substr(0, text.find_last_not_of(' ') + 1);
+    text = text.substr(0, text.find_last_not_of("0123456789") + 1);
+    text = text.substr(0, text.find_last_not_of(' ') + 1);
+    return text;
+}
+
+// 打開購物車頁（沒有選餐點），回傳畫面上的「餐點小計：$金額」
+std::string cartPageSubtotal() {
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::openFeature(io, ui::Feature::Cart);
+    const std::string text = plainText(out.str());
+    const std::size_t start = text.rfind("餐點小計：");
+    if (start == std::string::npos) {
+        return "";
+    }
+    const std::size_t end = text.find_first_of(" \x1b\n", start);
+    return text.substr(start + std::string("餐點小計：").size(), end - start - std::string("餐點小計：").size());
+}
+
+void addToCart(const std::string& selection) {
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::openFeature(io, ui::Feature::Cart, selection);
+}
+
+}  // namespace
+
+// 首頁底列的購物車件數和金額：加餐點跟著變、跟購物車頁的餐點小計一致、兩個顧客互不影響、結帳後變回空的
+TEST(CartScreenTest, HomeCartSummaryFollowsCartForEachCustomer) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "foodpanda_home_cart_summary_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        bool animationsEnabled;
+        ~Cleanup() {
+            account::logout();
+            ui::setLang(ui::Lang::Zh);
+            ui::setAnimationsEnabled(animationsEnabled);
+            std::filesystem::remove_all(path);
+        }
+    } cleanup{dir, ui::animationsEnabled()};
+
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    menu::registerMenuFeature(dir / "stores.txt");
+    payment::registerPaymentFeature(dir / "payment_cards.txt");
+    ranking::registerRankingFeature(dir / "dept_orders.txt");
+    customer_orders::registerCustomerOrdersFeature(dir / "customer_orders.txt");
+    cart::registerCartFeatures(dir / "cart_data.txt", dir / "group_orders.txt", dir / "abandoned_meals.txt");
+
+    const common::Store& store = menu::catalog().stores().front();
+    ASSERT_GE(store.items.size(), 2u);
+    const common::MenuItem& first = store.items[0];
+    const common::MenuItem& second = store.items[1];
+    const common::User alice{"B12902011", "顧客甲", "資工系"};
+    const common::User bob{"B12902012", "顧客乙", "資工系"};
+
+    account::setCurrentUser(alice);
+    EXPECT_EQ(homeCartText(), "🛒 購物車是空的");
+
+    addToCart(store.name + "｜" + first.name);
+    addToCart(store.name + "｜" + first.name);
+    addToCart(store.name + "｜" + second.name);
+    const std::string aliceSubtotal = cartPageSubtotal();
+    ASSERT_FALSE(aliceSubtotal.empty());
+    EXPECT_EQ(aliceSubtotal, "$" + std::to_string(first.price * 2 + second.price));
+    EXPECT_EQ(homeCartText(), "🛒 3 件 " + aliceSubtotal);  // 跟購物車頁的餐點小計一樣
+
+    // 換另一個顧客：看不到甲的購物車，加的東西也不會算到甲身上
+    account::setCurrentUser(bob);
+    EXPECT_EQ(homeCartText(), "🛒 購物車是空的");
+    addToCart(store.name + "｜" + second.name);
+    EXPECT_EQ(homeCartText(), "🛒 1 件 $" + std::to_string(second.price));
+    EXPECT_EQ(cartPageSubtotal(), "$" + std::to_string(second.price));
+    account::setCurrentUser(alice);
+    EXPECT_EQ(homeCartText(), "🛒 3 件 " + aliceSubtotal);
+
+    // 甲用現金結帳（小費 0）：首頁變回空的，乙的購物車不受影響
+    std::istringstream pay("1\n0\n2\n0\n");
+    std::ostringstream payOutput;
+    ui::Io payIo{pay, payOutput};
+    ui::openFeature(payIo, ui::Feature::PlaceOrder);
+    ASSERT_NE(payOutput.str().find("付款成功"), std::string::npos);
+    EXPECT_EQ(homeCartText(), "🛒 購物車是空的");
+    account::setCurrentUser(bob);
+    EXPECT_EQ(homeCartText(), "🛒 1 件 $" + std::to_string(second.price));
 }

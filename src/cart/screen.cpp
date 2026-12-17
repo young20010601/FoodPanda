@@ -27,6 +27,7 @@
 #include "customer_orders/screen.h"
 #include "partners/partners.h"
 #include "schedule/schedule.h"
+#include "ui/app.h"
 #include "ui/features.h"
 
 namespace cart {
@@ -1763,6 +1764,28 @@ void registerCartFeatures(const std::filesystem::path& path, const std::filesyst
     }
     // 畫首頁前、直接按 Enter 重新整理時重新讀購物車、拼單、棄單餐點（自己的購物車保留記憶體裡的）
     ui::addDataRefresher(refreshCartFiles);
+    // 前台首頁底列「🛒 N 件 $金額」：ui 畫首頁前已經呼叫上面的 refreshCartFiles（safe_file 上鎖重讀），這裡只讀記憶體。
+    // 金額用購物車頁「餐點小計」同一個算法（findBestPrice 的 itemSubtotal）
+    ui::setCartSummaryProvider([]() -> ui::CartSummary {
+        const common::User* user = account::currentUser();
+        if (user == nullptr) {
+            return {};
+        }
+        const auto found = customerCarts().find(user->studentId);  // 用 find：不要替沒有購物車的人新增一筆
+        if (found == customerCarts().end() || found->second.cart.empty()) {
+            return {};
+        }
+        const std::vector<CartLine>& items = found->second.cart.items();
+        long long count = 0;
+        for (const CartLine& line : items) {
+            count += line.quantity;
+        }
+        const PricingResult pricing = findBestPrice(items, deliveryCharges(items), availablePromotions(items));
+        ui::CartSummary summary;
+        summary.items = static_cast<int>(std::min<long long>(count, std::numeric_limits<int>::max()));
+        summary.total = pricing.quote ? std::optional<int>(pricing.quote->itemSubtotal) : std::nullopt;
+        return summary;
+    });
     ui::registerFeature(ui::Feature::Cart, openCartFeature);
     ui::registerFeature(ui::Feature::Discount, openPersonalCheckoutFeature);
     ui::registerFeature(ui::Feature::PlaceOrder, openCheckoutFeature);
