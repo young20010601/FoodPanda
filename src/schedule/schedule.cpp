@@ -9,6 +9,7 @@
 #include "common/input.h"
 #include "common/safe_file.h"
 #include "menu/menu.h"
+#include "order_notes/order_notes.h"
 #include "ui/widgets.h"
 
 namespace schedule {
@@ -18,9 +19,10 @@ namespace {
 constexpr char SEPARATOR = '|';
 // 沒付款的舊預約：R|預約編號|學號|日期 時間|店家編號
 constexpr std::size_t OLD_RESERVATION_FIELDS = 5;
-// 已付款的預約：R|預約編號|學號|日期 時間|店家編號|已付金額|餐點小計|運費|應付運費|餐點折扣|小費|店名
-constexpr std::size_t PAID_RESERVATION_FIELDS = 12;
-constexpr std::size_t NO_TIP_RESERVATION_FIELDS = 11;  // 加小費前的已付款預約：少了小費那一欄，當作 0
+// 已付款的預約：R|預約編號|學號|日期 時間|店家編號|已付金額|餐點小計|運費|應付運費|餐點折扣|小費|店名|備註
+constexpr std::size_t PAID_RESERVATION_FIELDS = 13;
+constexpr std::size_t NO_NOTE_RESERVATION_FIELDS = 12;  // 加備註前的已付款預約：少了備註那一欄，當作沒寫
+constexpr std::size_t NO_TIP_RESERVATION_FIELDS = 11;   // 加小費前的已付款預約：再少了小費那一欄，當作 0
 constexpr std::size_t OLD_LINE_FIELDS = 4;  // 沒付款的舊預約：L|預約編號|餐點編號|數量
 constexpr std::size_t LINE_FIELDS = 6;      // 已付款的預約：L|預約編號|餐點編號|數量|單價|餐點名稱
 constexpr int TAIPEI_UTC_OFFSET_HOURS = 8;
@@ -171,17 +173,21 @@ int ScheduleStore::load(const std::filesystem::path& path) {
         const auto f = split(*line);
         const auto id = f.size() > 1 ? common::parseInt(f[1]) : std::nullopt;
         if (f[0] == "R" &&
-            (f.size() == PAID_RESERVATION_FIELDS || f.size() == NO_TIP_RESERVATION_FIELDS ||
-             f.size() == OLD_RESERVATION_FIELDS) &&
+            (f.size() == PAID_RESERVATION_FIELDS || f.size() == NO_NOTE_RESERVATION_FIELDS ||
+             f.size() == NO_TIP_RESERVATION_FIELDS || f.size() == OLD_RESERVATION_FIELDS) &&
             id && *id > 0 && !find(*id) && isValidStudentId(f[2])) {
             const auto time = parseTime(f[3]);
             const auto storeId = common::parseInt(f[4]);
             Reservation r{*id, f[2], time.value_or(Minutes{}), storeId.value_or(0), {}};
             bool ok = time && storeId && *storeId > 0;
             if (ok && f.size() != OLD_RESERVATION_FIELDS) {
-                const bool hasTip = f.size() == PAID_RESERVATION_FIELDS;
+                const bool hasTip = f.size() >= NO_NOTE_RESERVATION_FIELDS;
                 const auto tip = hasTip ? common::parseInt(f[10]) : std::optional<int>{0};
-                const std::string& storeName = f.back();
+                const std::string& storeName = hasTip ? f[11] : f[10];
+                // 備註要跟 order_notes::validate 整理後的一樣（不含「|」、控制字元、不超過字數、前後沒有空白）
+                std::string noteError;
+                const std::string rawNote = f.size() == PAID_RESERVATION_FIELDS ? f[12] : "";
+                const std::optional<std::string> note = order_notes::validate(rawNote, noteError);
                 const auto paid = common::parseInt(f[5]);
                 const auto subtotal = common::parseInt(f[6]);
                 const auto fee = common::parseInt(f[7]);
@@ -191,8 +197,9 @@ int ScheduleStore::load(const std::filesystem::path& path) {
                 ok = paid && subtotal && fee && payable && discount && *paid > 0 && *subtotal > 0 && *fee >= 0 &&
                      *payable >= 0 && *payable <= *fee && *discount >= 0 && *discount <= *subtotal && tip && *tip >= 0 &&
                      static_cast<long long>(*paid) == static_cast<long long>(*subtotal) - *discount + *payable + *tip &&
-                     menu::isValidName(storeName);
+                     menu::isValidName(storeName) && note && *note == rawNote;
                 if (ok) {
+                    r.note = rawNote;
                     r.paid = *paid;
                     r.itemSubtotal = *subtotal;
                     r.deliveryFee = *fee;
@@ -258,7 +265,8 @@ bool ScheduleStore::save() const {
         // 已付款的寫付款明細；沒付款的舊預約維持舊格式
         if (r.paid > 0) {
             file << SEPARATOR << r.paid << SEPARATOR << r.itemSubtotal << SEPARATOR << r.deliveryFee << SEPARATOR
-                 << r.deliveryPayable << SEPARATOR << r.itemDiscount << SEPARATOR << r.tip << SEPARATOR << r.storeName;
+                 << r.deliveryPayable << SEPARATOR << r.itemDiscount << SEPARATOR << r.tip << SEPARATOR << r.storeName
+                 << SEPARATOR << r.note;
         }
         file << '\n';
         for (const auto& line : r.lines) {

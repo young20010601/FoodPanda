@@ -1,6 +1,6 @@
 # order_notes 模組：訂單備註
 
-店家在後台看得到顧客下單時寫的備註：
+顧客在前台結帳、預約時可以寫備註，店家在後台看得到：
 
 - 儀表板「📥 待接訂單」每筆訂單下面那行顯示備註（沒有就顯示「（無備註）」），由 accept_orders 呼叫 `noteOf` 拿到
 - 儀表板底部「📝 訂單備註」：列出這家店**還沒完成**（待接單、外送中）而且有備註的訂單，新的排前面；每筆顯示逐店訂單編號、狀態、下單時間、餐點和備註。直接按 Enter 重新讀檔
@@ -32,10 +32,14 @@ order_notes::registerOrderNotesFeature();
 | `order_notes.h` | `setDataPath(path)` | 換資料檔位置（測試用） |
 | `screen.h` | `runOrderNotesScreen(io, storeId)` | 「📝 訂單備註」畫面 |
 | `screen.h` | `registerOrderNotesFeature()` | 建立資料檔、註冊 `ui::Feature::OrderNotes` |
+| `screen.h` | `askNote(io, prompt)` | 前台讓顧客輸入一句備註：讀一行再 `validate`，不合規定印紅字請重打；直接按 Enter 回傳空字串（不寫），輸入結束回傳 `nullopt`。購物車結帳、預約訂餐都用它 |
+| `screen.h` | `wrapNote(text, width)` | 把備註切成每行不超過 width 個顯示寬度（中文寬 2），放進框裡不會撐破框線 |
 
 依賴：`customer_orders`（訂單資料）、`accept_orders`（`itemSummary` 餐點摘要）、`store_account`（`currentStoreId`）、`ui`、`common/safe_file.h`、`common/input.h`。
 
-## 交接給前台備註組員
+## 交接給前台備註組員（2026-12-20 已串接完成）
+
+前台已經接好：購物車結帳畫面每家店各有「寫備註給「店名」」選項，訂單存好後依逐店訂單編號 `save`；預約訂餐在確認後多一步「備註」，先存在預約裡，時間到了送出成訂單時才 `save`（細節見 `src/cart/document.md`、`src/schedule/document.md`）。下面保留原本的交接說明。
 
 後台這半邊已經做好，前台只要「讓顧客輸入備註」再「呼叫 `save`」，兩邊就串起來了。
 
@@ -79,6 +83,6 @@ order_notes::registerOrderNotesFeature();
 
 ## 尚未完成
 
-- 前台還沒有輸入備註的地方（見上面的交接）。在那之前，要測試可以手動在 `data/order_notes.txt` 加一行 `N|逐店訂單編號|備註`
+- 前台顧客下單後看不到自己寫的備註（「訂單與記帳」不顯示）
 - 備註下單後不能修改；店家也不能回覆備註
 - 後台訂單歷史（order_history）不顯示備註

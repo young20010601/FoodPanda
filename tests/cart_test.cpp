@@ -15,6 +15,7 @@
 #include "customer_orders/customer_orders.h"
 #include "customer_orders/screen.h"
 #include "menu/screen.h"
+#include "order_notes/order_notes.h"
 #include "partners/partners.h"
 #include "payment/screen.h"
 #include "ranking/ranking.h"
@@ -449,11 +450,29 @@ TEST(CartScreenTest, AllocatesStudentDiscountOnlyToPartnerStoresInPaidOrder) {
     addFirstItem(*partnerStore);
     addFirstItem(*otherStore);
 
-    std::istringstream checkoutInput("1\nabc\n-1\n25\n2\n0\n");
+    // 備註存到暫存檔，測試結束換回預設位置
+    order_notes::setDataPath(dir / "order_notes.txt");
+    struct NotesPathReset {
+        ~NotesPathReset() { order_notes::setDataPath(order_notes::DEFAULT_PATH); }
+    } notesPathReset;
+
+    // 1 小費（打錯字、負數、25）→ 2 寫第一家的備註（含「|」被拒，再打一次）→ 3 寫第二家的備註 → 4 現金付款
+    std::istringstream checkoutInput("1\nabc\n-1\n25\n2\n少|辣\n第一家備註\n3\n第二家備註\n4\n0\n");
     std::ostringstream checkoutOutput;
     ui::Io checkoutIo{checkoutInput, checkoutOutput};
     ui::openFeature(checkoutIo, ui::Feature::PlaceOrder);
-    EXPECT_NE(checkoutOutput.str().find("付款成功"), std::string::npos);
+    const std::string checkoutText = checkoutOutput.str();
+    EXPECT_NE(checkoutText.find("付款成功"), std::string::npos);
+    EXPECT_NE(checkoutText.find("備註不能含「|」，請重新輸入。"), std::string::npos);
+    EXPECT_NE(checkoutText.find("📝 第一家備註"), std::string::npos);  // 寫好後結帳畫面顯示在那家店下面
+    EXPECT_EQ(checkoutText.find("備註沒有存到"), std::string::npos);
+    // 結帳畫面上先出現的店家是 2 號備註選項
+    const std::size_t partnerOption = checkoutText.find("寫備註給「" + partnerStore->name + "」");
+    const std::size_t otherOption = checkoutText.find("寫備註給「" + otherStore->name + "」");
+    ASSERT_NE(partnerOption, std::string::npos);
+    ASSERT_NE(otherOption, std::string::npos);
+    const std::string partnerNote = partnerOption < otherOption ? "第一家備註" : "第二家備註";
+    const std::string otherNote = partnerOption < otherOption ? "第二家備註" : "第一家備註";
 
     const std::vector<const customer_orders::OrderRecord*> orders =
         customer_orders::orders().of(user.studentId);
@@ -474,6 +493,9 @@ TEST(CartScreenTest, AllocatesStudentDiscountOnlyToPartnerStoresInPaidOrder) {
     ASSERT_NE(otherOrder, order.stores.end());
     EXPECT_EQ(partnerOrder->itemDiscount, expectedDiscount);
     EXPECT_EQ(otherOrder->itemDiscount, 0);
+    // 每家店的備註各自存在自己的逐店訂單編號底下
+    EXPECT_EQ(order_notes::noteOf(partnerOrder->id), partnerNote);
+    EXPECT_EQ(order_notes::noteOf(otherOrder->id), otherNote);
 }
 
 TEST(CartScreenTest, CashAndSelectedCardPaymentsClearCartAndRecordOrders) {
@@ -519,7 +541,7 @@ TEST(CartScreenTest, CashAndSelectedCardPaymentsClearCartAndRecordOrders) {
     ui::openFeature(addForCashIo, ui::Feature::Cart, selection);
     const int initialOrders = ranking::store().ordersOf(user.department);
 
-    std::istringstream cashInput("1\nabc\n-1\n25\n2\n0\n");
+    std::istringstream cashInput("1\nabc\n-1\n25\n3\n0\n");  // 2 是寫備註，3 才是現金
     std::ostringstream cashOutput;
     ui::Io cashIo{cashInput, cashOutput};
     ui::openFeature(cashIo, ui::Feature::PlaceOrder);
@@ -550,7 +572,7 @@ TEST(CartScreenTest, CashAndSelectedCardPaymentsClearCartAndRecordOrders) {
     ui::Io addForCardIo{addForCard, addForCardOutput};
     ui::openFeature(addForCardIo, ui::Feature::Cart, selection);
 
-    std::istringstream cardInput("1\n0\n3\n1\n0\n");
+    std::istringstream cardInput("1\n0\n4\n1\n0\n");  // 2 是寫備註，4 才是信用卡
     std::ostringstream cardOutput;
     ui::Io cardIo{cardInput, cardOutput};
     ui::openFeature(cardIo, ui::Feature::PlaceOrder);
@@ -1067,9 +1089,9 @@ TEST(CartScreenTest, TildeDuringCheckoutReturnsHomeAndKeepsCart) {
     const int initialOrders = ranking::store().ordersOf(user.department);
     const std::size_t initialHistory = customer_orders::orders().of(user.studentId).size();
 
-    // 首頁 1 → 結帳：1 選小費、25 元、3 信用卡付款，選卡時輸入 ~；回首頁後 0 離開
+    // 首頁 1 → 結帳：1 選小費、25 元、4 信用卡付款（2 是寫備註），選卡時輸入 ~；回首頁後 0 離開
     int homeRenders = 0;
-    std::istringstream in("1\n1\n25\n3\n~\n0\n");
+    std::istringstream in("1\n1\n25\n4\n~\n0\n");
     std::ostringstream out;
     ui::Io io{in, out};
     ui::runHome(io, [&homeRenders](ui::Hotkeys& keys) {
