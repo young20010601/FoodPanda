@@ -11,6 +11,7 @@
 #include "common/input.h"
 #include "common/safe_file.h"
 #include "prep_time/prep_time.h"
+#include "review/review.h"
 #include "store_account/screen.h"
 #include "ui/features.h"
 
@@ -372,7 +373,9 @@ std::vector<ui::StoreCard> homeCards(const StoreCatalog& data) {
         // 備餐時間用店家在後台設定的值（沒設定 15 分鐘），再加上每 100 公尺 1 分鐘
         const int minutes = prep_time::minutesOf(s.id).value_or(prep_time::DEFAULT_MINUTES) + meters / 100;
         const int fee = meters <= 700 ? 15 : 25;    // 700 公尺內外送費 15 元，再遠 25 元
-        cards.push_back({icon(s.category), s.name, 0, 0, minutes, fee, meters, ""});
+        // 評分、評論數跟店家評論頁同一個來源（review 的 summary）；沒有評論時 count 是 0，首頁顯示「尚無評論」
+        const review::Summary rating = review::reviews().summary(s.id);
+        cards.push_back({icon(s.category), s.name, rating.average10, rating.count, minutes, fee, meters, ""});
     }
     return cards;
 }
@@ -382,14 +385,11 @@ void registerMenuFeature(const std::filesystem::path& path) {
         const auto lock = common::FileLock::acquire(path);  // 另一個視窗正在存檔時，等它存完再讀
         catalog().load(path);
     }
-    ui::setRecommended(homeCards(catalog()));
-    // 畫首頁前、直接按 Enter 重新整理時重新讀菜單（後台視窗剛改的價格、庫存），有變才重算推薦店家卡。
+    // 推薦店家卡每次畫首頁時重算：所有 refresher（菜單、評論）都重讀完才呼叫，評分看得到另一個視窗剛寫的評論
+    ui::setRecommendedProvider([] { return homeCards(catalog()); });
+    // 畫首頁前、直接按 Enter 重新整理時重新讀菜單（後台視窗剛改的價格、庫存）。
     // 菜單畫面每次重畫都用編號重新找店家；換下來的舊資料留到回首頁才釋放（common::retire）
-    ui::addDataRefresher([] {
-        if (catalog().refresh()) {
-            ui::setRecommended(homeCards(catalog()));
-        }
-    });
+    ui::addDataRefresher([] { catalog().refresh(); });
     ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) { runMenu(io, catalog(), ui::selectedItem()); });
     ui::registerFeature(ui::Feature::MenuEdit, [](ui::Io& io) { runMenuEditor(io); });
     // 後台「庫存不足」那一行：只看目前登入的店家，每次畫後台時重新算
