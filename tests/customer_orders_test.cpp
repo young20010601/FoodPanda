@@ -1,6 +1,9 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <regex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -14,6 +17,9 @@
 #include "menu/menu.h"
 #include "payment/payment.h"
 #include "schedule/schedule.h"
+#include "customer_orders/screen.h"
+#include "ui/app.h"
+#include "ui/features.h"
 #include "ui/widgets.h"
 
 namespace {
@@ -269,3 +275,186 @@ TEST_F(CustomerOrdersFileTest, EstimatesEveryDeliveringStoreOrderAndReportsUnava
 }
 
 }  // namespace
+
+namespace {
+
+std::string orderAgainPlain(const std::string& text) { return std::regex_replace(text, std::regex("\x1b\\[[0-9;]*m"), ""); }
+
+// 前台首頁「再點一次」那一區（標題到廣告前），去掉顏色碼
+std::string orderAgainSection(const std::string& screen) {
+    const std::string text = orderAgainPlain(screen);
+    const std::size_t start = text.rfind("再點一次");
+    if (start == std::string::npos) {
+        return "";
+    }
+    const std::size_t end = text.find("AD", start);
+    return text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+}
+
+std::string renderHomeText() {
+    ui::Hotkeys keys;
+    std::string text;
+    for (const auto& line : ui::renderFrontend(keys)) {
+        text += line + "\n";
+    }
+    return text;
+}
+
+// 照真的流程跑首頁：第一次畫完後 change（另一個視窗改資料），再直接按 Enter 重新整理；回傳兩次畫面的「再點一次」區
+std::vector<std::string> orderAgainBeforeAndAfterEnter(const std::function<void()>& change) {
+    std::istringstream in("\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    std::vector<std::string> frames;
+    ui::runHome(io, [&](ui::Hotkeys& keys) {
+        ui::Block screen = ui::renderFrontend(keys);
+        std::string text;
+        for (const auto& line : screen) {
+            text += line + "\n";
+        }
+        frames.push_back(orderAgainSection(text));
+        if (frames.size() == 1) {
+            change();
+        }
+        return screen;
+    }, {"首頁", "Home"});
+    return frames;
+}
+
+customer_orders::OrderRecord oneStoreOrder(const std::string& studentId, const std::string& orderedAt, int storeId,
+                                           const std::string& storeName, const std::string& item, int price,
+                                           int quantity) {
+    customer_orders::OrderRecord order;
+    order.studentId = studentId;
+    order.orderedAt = orderedAt;
+    order.paymentMethod = payment::PaymentMethod::Cash;
+    order.itemSubtotal = price * quantity;
+    order.totalPaid = price * quantity;
+    customer_orders::StoreOrder store;
+    store.storeId = storeId;
+    store.storeName = storeName;
+    store.itemSubtotal = price * quantity;
+    store.totalPaid = price * quantity;
+    store.items.push_back({storeId * 100 + 1, item, price, quantity});
+    order.stores.push_back(store);
+    return order;
+}
+
+struct OrderAgainFixture {
+    std::filesystem::path dir;
+    explicit OrderAgainFixture(const std::string& name)
+        : dir(std::filesystem::temp_directory_path() / name) {
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        ui::setLang(ui::Lang::Zh);
+        ui::setAnimationsEnabled(false);
+    }
+    ~OrderAgainFixture() {
+        account::logout();
+        ui::setAnimationsEnabled(true);
+        std::filesystem::remove_all(dir);
+    }
+};
+
+}  // namespace
+
+// 首頁「再點一次」：最近點過的店（同店不重複、最多 4 家），店名、餐點、金額跟「訂單與記帳」明細頁一樣
+TEST(OrderAgainHomeTest, ShowsRecentStoresAndMatchesOrderDetails) {
+    OrderAgainFixture fixture("foodpanda_order_again_data");
+    customer_orders::registerCustomerOrdersFeature(fixture.dir / "customer_orders.txt");
+    std::string error;
+    const std::string alice = "B12902031";
+    auto add = [&](const std::string& at, int storeId, const std::string& store, const std::string& item, int price,
+                   int quantity) {
+        const auto id = customer_orders::orders().add(oneStoreOrder(alice, at, storeId, store, item, price, quantity),
+                                                      error);
+        EXPECT_TRUE(id.has_value()) << error;
+        return id.value_or(0);
+    };
+    add("2026-12-10 12:00", 1, "甲店", "舊的便當", 80, 1);  // 甲店較舊的一筆：不會再出現
+    add("2026-12-11 12:00", 2, "乙店", "乙麵", 60, 1);
+    add("2026-12-12 12:00", 3, "丙店", "丙飯", 70, 1);
+    add("2026-12-13 12:00", 4, "丁店", "丁湯", 40, 1);
+    add("2026-12-14 12:00", 5, "戊店", "戊茶", 30, 1);
+    const int newest = add("2026-12-15 12:00", 1, "甲店", "雞腿便當", 100, 2);
+
+    account::setCurrentUser({alice, "顧客甲", "資工系"});
+    const std::string section = orderAgainSection(renderHomeText());
+    // 由新到舊：甲、戊、丁、丙；乙是第 5 家所以不顯示，甲店舊的那筆也不顯示
+    const std::size_t a = section.find("甲店"), e = section.find("戊店"), d = section.find("丁店"),
+                      c = section.find("丙店");
+    ASSERT_NE(a, std::string::npos) << section;
+    ASSERT_NE(c, std::string::npos) << section;
+    EXPECT_LT(a, e);
+    EXPECT_LT(e, d);
+    EXPECT_LT(d, c);
+    EXPECT_EQ(section.find("乙店"), std::string::npos);
+    EXPECT_EQ(section.find("舊的便當"), std::string::npos);
+    EXPECT_NE(section.find("雞腿便當×2 $200"), std::string::npos) << section;
+    EXPECT_EQ(section.find("還沒有訂單"), std::string::npos);
+
+    // 跟「訂單與記帳」明細頁比對：點進最新那筆，店家實付和餐點一樣
+    std::istringstream listIn("0\n");
+    std::ostringstream listOut;
+    ui::Io listIo{listIn, listOut};
+    ui::openFeature(listIo, ui::Feature::OrderHistory);
+    std::smatch match;
+    const std::string list = orderAgainPlain(listOut.str());
+    ASSERT_TRUE(std::regex_search(list, match, std::regex("(\\d+) #" + std::to_string(newest) + "\\b")));
+    std::istringstream detailIn(match[1].str() + "\n0\n0\n");
+    std::ostringstream detailOut;
+    ui::Io detailIo{detailIn, detailOut};
+    ui::openFeature(detailIo, ui::Feature::OrderHistory);
+    const std::string detail = orderAgainPlain(detailOut.str());
+    EXPECT_NE(detail.find("甲店"), std::string::npos);
+    EXPECT_NE(detail.find("雞腿便當 ×2"), std::string::npos);
+    EXPECT_NE(detail.find("店家實付：$200"), std::string::npos);
+}
+
+// 沒有訂單、沒登入、檔案不存在、檔案有壞行：都顯示「還沒有訂單」，不會當掉；兩個顧客互不影響
+TEST(OrderAgainHomeTest, EmptyMissingBrokenFileAndOtherCustomer) {
+    OrderAgainFixture fixture("foodpanda_order_again_empty");
+    const std::filesystem::path path = fixture.dir / "customer_orders.txt";
+    customer_orders::registerCustomerOrdersFeature(path);  // 檔案不存在：自動建立
+    EXPECT_NE(orderAgainSection(renderHomeText()).find("還沒有訂單"), std::string::npos);  // 沒登入
+    account::setCurrentUser({"B12902032", "新顧客", "資工系"});
+    EXPECT_NE(orderAgainSection(renderHomeText()).find("還沒有訂單"), std::string::npos);  // 新顧客
+
+    std::string error;
+    ASSERT_TRUE(customer_orders::orders()
+                    .add(oneStoreOrder("B12902033", "2026-12-15 12:00", 7, "別人的店", "別人的飯", 90, 1), error)
+                    .has_value())
+        << error;
+    EXPECT_NE(orderAgainSection(renderHomeText()).find("還沒有訂單"), std::string::npos);  // 看不到別人的
+    account::setCurrentUser({"B12902033", "顧客丙", "資工系"});
+    EXPECT_NE(orderAgainSection(renderHomeText()).find("別人的店"), std::string::npos);
+
+    // 檔案有壞行：讀不進來就沿用手上的資料，不會當掉；重新註冊（程式重開）時沒有可用的資料，顯示「還沒有訂單」
+    const std::string good = common::readFile(path).value_or("");
+    ASSERT_TRUE(common::writeFileAtomically(path, good + "這一行壞掉了|||\n"));
+    EXPECT_NE(orderAgainSection(renderHomeText()).find("別人的店"), std::string::npos);
+    customer_orders::registerCustomerOrdersFeature(path);
+    const std::string broken = orderAgainSection(renderHomeText());
+    EXPECT_NE(broken.find("還沒有訂單"), std::string::npos) << broken;
+    EXPECT_EQ(common::readFile(path).value_or(""), good + "這一行壞掉了|||\n");  // 壞掉的檔案不會被覆蓋
+}
+
+// 另一個視窗（另一個程式）下了單，首頁直接按 Enter 就出現在「再點一次」
+TEST(OrderAgainHomeTest, BlankEnterShowsOrderFromOtherWindow) {
+    OrderAgainFixture fixture("foodpanda_order_again_refresh");
+    const std::filesystem::path path = fixture.dir / "customer_orders.txt";
+    customer_orders::registerCustomerOrdersFeature(path);
+    account::setCurrentUser({"B12902034", "顧客丁", "資工系"});
+    const std::vector<std::string> frames = orderAgainBeforeAndAfterEnter([&] {
+        customer_orders::OrderStore otherWindow;
+        std::string error;
+        ASSERT_TRUE(otherWindow.load(path, error)) << error;
+        ASSERT_TRUE(otherWindow.add(oneStoreOrder("B12902034", "2026-12-15 12:00", 9, "新開的店", "招牌麵", 75, 1), error)
+                        .has_value())
+            << error;
+    });
+    ASSERT_EQ(frames.size(), 2u);
+    EXPECT_NE(frames[0].find("還沒有訂單"), std::string::npos);
+    EXPECT_NE(frames[1].find("新開的店"), std::string::npos) << frames[1];
+    EXPECT_NE(frames[1].find("招牌麵×1 $75"), std::string::npos) << frames[1];
+}

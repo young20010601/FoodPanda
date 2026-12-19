@@ -2,6 +2,7 @@
 
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "complaint/complaint.h"
 #include "complaint/screen.h"
 #include "menu/screen.h"
+#include "ui/app.h"
 #include "ui/features.h"
 
 namespace customer_orders {
@@ -327,6 +329,24 @@ void registerCustomerOrdersFeature(const std::filesystem::path& path) {
     ui::addDataRefresher([] {
         std::string refreshError;
         orders().refresh(refreshError);  // 讀失敗時沿用手上的資料
+    });
+    // 前台首頁「再點一次」：目前登入顧客最近點過的店（同一家店只留最新一筆，最多 4 家），
+    // 店名、餐點、金額跟「訂單與記帳」明細頁一樣（店家實付）。上面的 refresher 已經在畫首頁前用 safe_file 重讀，這裡只讀記憶體
+    ui::setOrderAgainProvider([] {
+        std::vector<ui::PastOrder> result;
+        const common::User* user = account::currentUser();
+        if (user == nullptr) {
+            return result;
+        }
+        std::set<int> seen;
+        for (const OrderRecord* order : orders().of(user->studentId)) {
+            for (const StoreOrder& store : order->stores) {
+                if (result.size() < 4 && seen.insert(store.storeId).second) {
+                    result.push_back({store.storeName, itemSummary(store), store.totalPaid});
+                }
+            }
+        }
+        return result;
     });
 }
 
