@@ -350,4 +350,66 @@ TEST_F(CustomerChatTest, BackendScreenBroadcastAsksForConfirmation) {
     EXPECT_NE(out.str().find("已群發給 2 筆訂單"), std::string::npos);
 }
 
+// ── 前台（顧客）──
+
+TEST_F(CustomerChatTest, FrontendScreenListsOwnThreadsAndSendsTypedMessage) {
+    std::string error;
+    ASSERT_TRUE(customer_orders::orders().load(dir_ / "global_orders.txt", error)) << error;
+    const std::optional<int> mine = customer_orders::orders().add(draftOrder(ME, 1), error);
+    ASSERT_TRUE(mine.has_value()) << error;
+    ASSERT_TRUE(customer_orders::orders().add(draftOrder(OTHER, 2), error).has_value()) << error;
+    const int order = customer_orders::orders().find(*mine)->stores.front().id;
+    ASSERT_TRUE(customer_chat::sendFromStore(customer_orders::orders(), order, 1, "請問飯要少一點嗎", error)) << error;
+
+    // 1 進自己唯一的聊天室 → 1 輸入訊息 → 先打錯（含 |）再打對 → 0 返回清單 → 0 離開
+    std::istringstream in("1\n1\n要|少\n要，謝謝\n0\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    customer_chat::runStoreMessagesScreen(io, ME);
+
+    const std::string text = out.str();
+    EXPECT_NE(text.find("📩 店家訊息"), std::string::npos);
+    EXPECT_NE(text.find("未讀 1"), std::string::npos);  // 清單上看得到店家傳來還沒讀的
+    EXPECT_NE(text.find("訊息不能含「|」"), std::string::npos);
+    EXPECT_NE(text.find("已送出"), std::string::npos);
+    const auto messages = all();
+    ASSERT_EQ(messages.size(), 2u);
+    EXPECT_TRUE(messages[0].readByOther);  // 顧客點進去看過店家的訊息
+    EXPECT_EQ(messages[1].text, "要，謝謝");
+    EXPECT_EQ(messages[1].sender, customer_chat::Sender::Customer);
+    EXPECT_EQ(messages[1].storeOrderId, order);
+    EXPECT_EQ(customer_chat::unreadForCustomer(customer_orders::orders(), ME), 0);
+    EXPECT_EQ(customer_chat::unreadForStore(customer_orders::orders(), 1), 1);  // 店家那邊多一則未讀
+}
+
+TEST_F(CustomerChatTest, FrontendScreenCompletedOrderIsReadOnly) {
+    std::string error;
+    ASSERT_TRUE(customer_orders::orders().load(dir_ / "global_orders.txt", error)) << error;
+    const std::optional<int> id = customer_orders::orders().add(draftOrder(ME, 1), error);
+    ASSERT_TRUE(id.has_value()) << error;
+    const int order = customer_orders::orders().find(*id)->stores.front().id;
+    ASSERT_TRUE(customer_chat::sendFromStore(customer_orders::orders(), order, 1, "已出餐", error)) << error;
+    ASSERT_TRUE(customer_orders::orders().markDelivering(order, 1, error)) << error;
+    ASSERT_TRUE(customer_orders::orders().markCompleted(order, ME, error)) << error;
+
+    // 1 進聊天室 → 沒有輸入按鈕，1 不是有效號碼要重輸 → 0 返回 → 0 離開
+    std::istringstream in("1\n1\n0\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    customer_chat::runStoreMessagesScreen(io, ME);
+
+    EXPECT_NE(out.str().find("已出餐"), std::string::npos);
+    EXPECT_NE(out.str().find("這筆訂單已完成，只能看紀錄。"), std::string::npos);
+    EXPECT_EQ(out.str().find("輸入訊息"), std::string::npos);
+    EXPECT_EQ(all().size(), 1u);
+}
+
+TEST_F(CustomerChatTest, FrontendScreenNeedsLoginAndHandlesEof) {
+    std::istringstream in("");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    customer_chat::runStoreMessagesScreen(io, "");  // 沒登入；輸入結束不會卡住
+    EXPECT_NE(out.str().find("請先登入顧客帳號。"), std::string::npos);
+}
+
 }  // namespace

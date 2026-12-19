@@ -196,7 +196,144 @@ void runBroadcastScreen(ui::Io& io, int storeId) {
         BROADCAST_TITLE);
 }
 
+// ── 前台（顧客）──
+
+const ui::PageTitle CUSTOMER_TITLE{"📩 店家訊息", "📩 Messages"};
+
+// 顧客那一端的一筆訂單聊天室：上面是店名、狀態、餐點、自己寫的備註，下面是訊息（自己的靠右、店家的靠左）
+void runCustomerThreadScreen(ui::Io& io, const std::string& studentId, int storeOrderId) {
+    std::string notice;
+    bool noticeOk = true;
+    const std::string id = "#" + std::to_string(storeOrderId);
+    ui::runScreen(
+        io,
+        [&](ui::Hotkeys& keys) {
+            const std::size_t width = ui::screenWidth();
+            ui::Block content;
+            addNotice(content, notice, noticeOk);
+            refreshOrders();  // 店家剛接單（變外送中）、訂單已完成，按 Enter 就看得到
+            const customer_orders::OrderStore& orders = customer_orders::orders();
+            // 每次重畫都用編號重找，不留上一次畫面的指標；不是自己的訂單當作找不到
+            const customer_orders::OrderRecord* order = nullptr;
+            const customer_orders::StoreOrder* store = nullptr;
+            for (const customer_orders::OrderRecord* o : orders.of(studentId)) {
+                for (const customer_orders::StoreOrder& s : o->stores) {
+                    if (s.id == storeOrderId) {
+                        order = o;
+                        store = &s;
+                    }
+                }
+            }
+            if (store == nullptr) {
+                content.push_back(ui::paint(ui::t("找不到這筆訂單。", "Order not found."), ui::color::RED));
+                return ui::box(content, width, ui::color::LINE, id);
+            }
+            std::string error;
+            const std::optional<std::vector<Message>> messages = loadAll(error);
+            if (!messages) {
+                content.push_back(ui::paint(error, ui::color::RED));
+                content.push_back(ui::paint(ui::t("資料檔沒有被改動，請通知店家或稍後再按 Enter 重新整理。",
+                                                  "The data file was not changed. Press Enter to refresh later."),
+                                            ui::color::GRAY));
+                return ui::box(content, width, ui::color::LINE, id);
+            }
+            content.push_back(ui::paint(store->storeName, ui::color::BOLD) + "  " + ui::paint(id, ui::color::GRAY) +
+                              "  " + ui::paint(statusText(store->status), ui::color::BLUE) + "  " + order->orderedAt);
+            const std::string note = order_notes::noteOf(storeOrderId);
+            content.push_back(ui::t("餐點：", "Items: ") + accept_orders::itemSummary(*store));
+            content.push_back(ui::t("我的備註：", "My note: ") + (note.empty() ? ui::t("（無備註）", "(none)") : note));
+            content.push_back(ui::paint(ui::rule(width - 4), ui::color::LINE));
+
+            const ui::Block lines = threadLines(*messages, storeOrderId, Sender::Customer, width - 4);
+            if (lines.empty()) {
+                content.push_back(ui::paint(ui::t("還沒有訊息，可以先問店家問題", "No messages yet. Ask the store anything."),
+                                            ui::color::GRAY));
+            }
+            content.insert(content.end(), lines.begin(), lines.end());
+            // 畫出來之後才把店家的訊息標成已讀：這次畫面上還看得到「●」
+            for (const Message& m : *messages) {
+                if (m.storeOrderId == storeOrderId && m.sender == Sender::Store && !m.readByOther) {
+                    std::string markError;
+                    markReadByCustomer(orders, storeOrderId, studentId, markError);
+                    break;
+                }
+            }
+            content.push_back(ui::paint(ui::rule(width - 4), ui::color::LINE));
+            if (canSend(*store)) {
+                // 顧客沒有範本，只有自己打字；訂單歸屬、能不能傳、字數都由 sendFromCustomer 檢查
+                content.push_back(keys.add([&, storeOrderId](ui::Io& in) {
+                    const std::optional<std::string> text = readMessage(in);
+                    if (!text) {
+                        return;
+                    }
+                    refreshOrders();
+                    std::string sendError;
+                    noticeOk = sendFromCustomer(customer_orders::orders(), storeOrderId, studentId, *text, sendError);
+                    notice = noticeOk ? ui::t("已送出，店家在後台「📩 顧客訊息」看得到。",
+                                              "Sent. The store sees it in its Messages.")
+                                      : sendError;
+                }) + " ✏️ " + ui::t("輸入訊息", "Type a message"));
+            } else {
+                content.push_back(ui::paint(ui::t("這筆訂單已完成，只能看紀錄。", "This order is completed (read only)."),
+                                            ui::color::GRAY));
+            }
+            return ui::box(content, width, ui::color::LINE, id);
+        },
+        {id, id});
+}
+
 }  // namespace
+
+void runStoreMessagesScreen(ui::Io& io, const std::string& studentId) {
+    ui::runScreen(io, [&studentId](ui::Hotkeys& keys) {
+        const std::size_t width = ui::screenWidth();
+        ui::Block content;
+        if (studentId.empty()) {
+            content.push_back(ui::paint(ui::t("請先登入顧客帳號。", "Log in to your customer account first."),
+                                        ui::color::RED));
+            return ui::box(content, width, ui::color::LINE, ui::t(CUSTOMER_TITLE.zh, CUSTOMER_TITLE.en));
+        }
+        refreshOrders();  // 看得到剛下的單、店家剛接的單
+        std::string error;
+        const std::optional<std::vector<Message>> messages = loadAll(error);
+        if (!messages) {
+            content.push_back(ui::paint(error, ui::color::RED));
+            content.push_back(ui::paint(ui::t("資料檔沒有被改動，請稍後再按 Enter 重新整理。",
+                                              "The data file was not changed. Press Enter to refresh later."),
+                                        ui::color::GRAY));
+            return ui::box(content, width, ui::color::LINE, ui::t(CUSTOMER_TITLE.zh, CUSTOMER_TITLE.en));
+        }
+        content.push_back(ui::paint(ui::t("每筆訂單一個聊天室：待接單、外送中可以傳訊息，已完成只能看紀錄",
+                                          "One chat per order: send while waiting or delivering; completed is read only"),
+                                    ui::color::GRAY));
+        content.push_back(ui::paint(ui::rule(width - 4), ui::color::LINE));
+        const std::vector<Thread> threads = threadsOfCustomer(customer_orders::orders(), studentId, *messages);
+        if (threads.empty()) {
+            content.push_back(ui::paint(ui::t("目前沒有進行中或有訊息的訂單", "No active orders or messages"),
+                                        ui::color::GRAY));
+        }
+        for (const Thread& thread : threads) {
+            const int storeOrderId = thread.store->id;  // 按鈕只存編號：orders 重新讀檔後指標就不能用
+            std::string row = keys.add(
+                [&studentId, storeOrderId](ui::Io& in) { runCustomerThreadScreen(in, studentId, storeOrderId); });
+            row += thread.unread > 0 ? " " + ui::paint("●", ui::color::RED) + " " : "   ";
+            row += ui::paint(thread.store->storeName, ui::color::BOLD) + "  " +
+                   ui::paint("#" + std::to_string(storeOrderId), ui::color::GRAY) + "  " +
+                   ui::paint(statusText(thread.store->status), ui::color::BLUE) + "  ";
+            if (thread.unread > 0) {
+                row += ui::paint(ui::t("未讀 ", "Unread ") + std::to_string(thread.unread), ui::color::RED);
+            } else if (thread.last) {
+                const std::string who =
+                    thread.last->sender == Sender::Store ? ui::t("店家：", "Store: ") : ui::t("我：", "Me: ");
+                row += ui::paint("「" + who + thread.last->text + "」", ui::color::GRAY);
+            } else {
+                row += accept_orders::itemSummary(*thread.store);
+            }
+            content.push_back(ui::fitColored(row, width - 4));
+        }
+        return ui::box(content, width, ui::color::LINE, ui::t(CUSTOMER_TITLE.zh, CUSTOMER_TITLE.en));
+    });
+}
 
 void runCustomerChatScreen(ui::Io& io, std::optional<int> storeId) {
     ui::runScreen(io, [storeId](ui::Hotkeys& keys) {
@@ -255,6 +392,15 @@ void registerCustomerChatFeature() {
     ui::setUnreadMessageCounter([] {
         const std::optional<int> storeId = store_account::currentStoreId();
         return storeId ? unreadForStore(customer_orders::orders(), *storeId) : 0;
+    });
+    // 前台：首頁「📩 店家訊息」和它旁邊的未讀數
+    ui::registerFeature(ui::Feature::StoreChat, [](ui::Io& io) {
+        const common::User* user = account::currentUser();
+        runStoreMessagesScreen(io, user != nullptr ? user->studentId : "");
+    });
+    ui::setCustomerUnreadMessageCounter([] {
+        const common::User* user = account::currentUser();
+        return user != nullptr ? unreadForCustomer(customer_orders::orders(), user->studentId) : 0;
     });
 }
 
