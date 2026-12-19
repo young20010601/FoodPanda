@@ -83,6 +83,5 @@ order_notes::registerOrderNotesFeature();
 
 ## 尚未完成
 
-- 前台顧客下單後看不到自己寫的備註（「訂單與記帳」不顯示）
 - 備註下單後不能修改；店家也不能回覆備註
 - 後台訂單歷史（order_history）不顯示備註

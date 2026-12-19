@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -11,7 +13,9 @@
 #include "account/account.h"
 #include "common/safe_file.h"
 #include "customer_orders/customer_orders.h"
+#include "customer_orders/screen.h"
 #include "menu/menu.h"
+#include "order_notes/order_notes.h"
 #include "payment/payment.h"
 #include "schedule/schedule.h"
 #include "ui/widgets.h"
@@ -266,6 +270,44 @@ TEST_F(CustomerOrdersFileTest, EstimatesEveryDeliveringStoreOrderAndReportsUnava
     EXPECT_FALSE(estimates.front().error.empty());
     EXPECT_EQ(estimates.back().eta, at("2026-12-10 12:25"));
     EXPECT_TRUE(estimates.back().error.empty());
+}
+
+TEST_F(CustomerOrdersFileTest, OrderDetailsShowCustomerNotePerStore) {
+    order_notes::setDataPath(dir_ / "order_notes.txt");
+    struct NotesPathReset {
+        ~NotesPathReset() { order_notes::setDataPath(order_notes::DEFAULT_PATH); }
+    } notesPathReset;
+
+    customer_orders::OrderStore store;
+    std::string error;
+    ASSERT_TRUE(store.load(path_, error)) << error;
+    // 一筆交易兩家店：只有第一家寫了備註
+    customer_orders::OrderRecord order = draftOrder("2026-12-10 12:00", 100, 1);
+    customer_orders::OrderRecord second = draftOrder("2026-12-10 12:00", 80, 2);
+    second.stores.front().storeName = "測試麵店";
+    order.stores.push_back(second.stores.front());
+    order.itemSubtotal = order.totalPaid = 180;
+    const std::optional<int> orderId = store.add(order, error);
+    ASSERT_TRUE(orderId.has_value()) << error;
+    const customer_orders::OrderRecord* saved = store.find(*orderId);
+    ASSERT_NE(saved, nullptr);
+    ASSERT_EQ(saved->stores.size(), 2u);
+    ASSERT_TRUE(order_notes::save(saved->stores[0].id, "不要香菜", error)) << error;
+
+    account::setCurrentUser({ME, "小明", "資工系"});
+    // 1 是設定月上限，2 是這筆訂單 → 看明細 → 返回 → 離開
+    std::istringstream in("2\n0\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    customer_orders::runCustomerOrders(io, store, [] { return at("2026-12-10 13:00"); });
+    const std::string text = out.str();
+    EXPECT_NE(text.find("📝 備註：不要香菜"), std::string::npos);
+    // 第二家沒寫備註：明細裡從它的標題到它的「店家實付」之間沒有備註
+    const std::size_t secondStore = text.find("#" + std::to_string(saved->stores[1].id) + "  測試麵店");
+    ASSERT_NE(secondStore, std::string::npos);
+    const std::size_t secondTotal = text.find("店家實付", secondStore);
+    ASSERT_NE(secondTotal, std::string::npos);
+    EXPECT_EQ(text.substr(secondStore, secondTotal - secondStore).find("📝"), std::string::npos);
 }
 
 }  // namespace
