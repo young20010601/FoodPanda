@@ -103,6 +103,13 @@ struct CartSummary {
 // 底列購物車由 provider 提供（每次畫前台首頁時呼叫，包含直接按 Enter 重新整理）；沒設定時沿用 HomeData::cartCount、cartTotal。
 // cart 模組使用；傳空的 function 取消
 void setCartSummaryProvider(std::function<CartSummary()> provider);
+// 以下三個 provider 都在每次畫前台首頁時呼叫（包含直接按 Enter 重新整理），傳空的 function 取消。
+// 「為你推薦」店家卡（最多顯示 3 張）；設定後 setRecommended 的資料不用，之後再呼叫 setRecommended 會取消 provider。menu 模組使用
+void setRecommendedProvider(std::function<std::vector<StoreCard>()> provider);
+// 「再點一次」（最多顯示 4 格）；回傳空的顯示「還沒有訂單」。沒設定時沿用 HomeData::history。customer_orders 模組使用
+void setOrderAgainProvider(std::function<std::vector<PastOrder>()> provider);
+// 左上「📍 位置」的名稱；回傳空字串或沒設定時沿用 HomeData::location。distance 模組使用
+void setLocationProvider(std::function<std::string()> provider);
 
 // 畫出畫面並登記每個號碼的動作（測試和預覽也用這兩個）
 Block renderFrontend(Hotkeys& keys);

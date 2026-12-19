@@ -2180,3 +2180,91 @@ TEST(HomeTest, CartSummaryComesFromProviderOnEveryRedraw) {
     EXPECT_NE(screen.find("🛒 3 件   "), std::string::npos);
     ui::setCartSummaryProvider({});
 }
+
+namespace {
+
+std::string homePlainText() {
+    ui::Hotkeys keys;
+    std::string text;
+    for (const auto& line : ui::renderFrontend(keys)) {
+        text += std::regex_replace(line, std::regex("\x1b\\[[0-9;]*m"), "") + "\n";
+    }
+    return text;
+}
+
+int numberBefore(const std::string& text, const std::string& label) {
+    std::smatch match;
+    if (!std::regex_search(text, match, std::regex("(\\d+) " + label))) {
+        return 0;
+    }
+    return std::stoi(match[1].str());
+}
+
+}  // namespace
+
+// 「再點一次」固定 4 格：0、1、4 筆訂單時，排行榜和購物車的號碼都一樣；沒有訂單顯示「還沒有訂單」
+TEST(HomeTest, OrderAgainKeepsFourSlotsAndStableNumbers) {
+    ui::setLang(ui::Lang::Zh);
+    static std::vector<ui::PastOrder> orders;
+    ui::setOrderAgainProvider([] { return orders; });
+    std::vector<int> rankNumbers;
+    std::vector<int> cartNumbers;
+    for (const std::size_t count : {0u, 1u, 4u}) {
+        orders.clear();
+        for (std::size_t i = 0; i < count; ++i) {
+            orders.push_back({"店" + std::to_string(i), "餐" + std::to_string(i), 50});
+        }
+        const std::string text = homePlainText();
+        rankNumbers.push_back(numberBefore(text, "🏆"));
+        cartNumbers.push_back(numberBefore(text, "🛒"));
+        EXPECT_EQ(text.find("還沒有訂單") != std::string::npos, count == 0) << count;
+        EXPECT_EQ(text.find("（空）") != std::string::npos, count < 4) << count;
+    }
+    ui::setOrderAgainProvider({});
+    EXPECT_GT(rankNumbers[0], 0);
+    EXPECT_EQ(rankNumbers[0], rankNumbers[1]);
+    EXPECT_EQ(rankNumbers[0], rankNumbers[2]);
+    EXPECT_EQ(cartNumbers[0], cartNumbers[2]);
+}
+
+// 📍 位置名稱：provider 給的名字太長也不會超出畫面（100×40、160×45）；給空字串時用原本的名稱
+TEST(HomeTest, LocationFromProviderFitsScreen) {
+    ui::setLang(ui::Lang::Zh);
+    static std::string location;
+    ui::setLocationProvider([] { return location; });
+    location = "公館";
+    EXPECT_NE(homePlainText().find("📍 公館 ▾"), std::string::npos);
+    location = "";
+    EXPECT_NE(homePlainText().find("📍 台大總圖 ▾"), std::string::npos);
+    location = std::string(60, 'x') + "很長很長的地名很長很長的地名";
+    for (const ui::ScreenSize size : {ui::ScreenSize{100, 40}, ui::ScreenSize{160, 45}}) {
+        FullScreenOn fullScreen(size);
+        ui::Hotkeys keys;
+        for (const auto& line : ui::renderFrontend(keys)) {
+            EXPECT_LE(ui::displayWidth(line), ui::screenWidth()) << size.cols << " " << line;
+        }
+    }
+    ui::setLocationProvider({});
+}
+
+// 推薦店家卡：provider 每次重畫都重新問；之後再呼叫 setRecommended 就以它為準
+TEST(HomeTest, RecommendedProviderAndSetRecommended) {
+    ui::setLang(ui::Lang::Zh);
+    static int calls = 0;
+    calls = 0;
+    ui::setRecommendedProvider([] {
+        ++calls;
+        return std::vector<ui::StoreCard>{{"🍱", "提供者的店", 43, 7, 20, 15, 600, ""}};
+    });
+    const std::string first = homePlainText();
+    EXPECT_NE(first.find("提供者的店"), std::string::npos);
+    EXPECT_NE(first.find("⭐ 4.3 (7)"), std::string::npos);
+    homePlainText();
+    EXPECT_EQ(calls, 2);
+    ui::setRecommended({{"🍜", "直接設定的店", 0, 0, 15, 25, 900, ""}});
+    const std::string after = homePlainText();
+    EXPECT_EQ(calls, 2);
+    EXPECT_NE(after.find("直接設定的店"), std::string::npos);
+    EXPECT_NE(after.find("尚無評論"), std::string::npos);
+    ui::setRecommended({});
+}

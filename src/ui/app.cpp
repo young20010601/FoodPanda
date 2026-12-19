@@ -99,6 +99,21 @@ std::function<std::vector<PendingOrder>()>& pendingOrdersProvider() {
     return provider;
 }
 
+std::function<std::vector<StoreCard>()>& recommendedProvider() {
+    static std::function<std::vector<StoreCard>()> provider;
+    return provider;
+}
+
+std::function<std::vector<PastOrder>()>& orderAgainProvider() {
+    static std::function<std::vector<PastOrder>()> provider;
+    return provider;
+}
+
+std::function<std::string()>& locationProvider() {
+    static std::function<std::string()> provider;
+    return provider;
+}
+
 std::function<CartSummary()>& cartSummaryProvider() {
     static std::function<CartSummary()> provider;
     return provider;
@@ -185,7 +200,12 @@ Block topBar(Hotkeys& keys) {
     const int reminders = reminderCounter() ? reminderCounter()() : d.reminders;
     const std::string bell = keys.add(opener(Feature::PickupReminder)) + " 🔔" +
                              (reminders > 0 ? paint(std::to_string(reminders), color::RED) : "");
-    const std::string place = keys.add(opener(Feature::Distance, d.location)) + " 📍 " + d.location + " ▾";
+    std::string location = locationProvider() ? locationProvider()() : d.location;
+    if (location.empty()) {
+        location = d.location;
+    }
+    location = fit(location, 12);  // 左半邊只有 30 格，資料檔裡的名稱再長也不會把搜尋框擠歪
+    const std::string place = keys.add(opener(Feature::Distance, location)) + " 📍 " + location + " ▾";
     const Block left = {"", bell + "   " + place, ""};
     const Block search = card(keys, opener(Feature::Search),
                               {"🔍 " + paint(t("搜尋店家、餐點…", "Search stores or dishes..."), color::GRAY)},
@@ -241,9 +261,10 @@ Block storeCard(Hotkeys& keys, const StoreCard& s, std::size_t width) {
 Block recommended(Hotkeys& keys) {
     Block result = {sectionTitle("⭐ " + t("為你推薦", "Recommended for you"),
                                  keys.add(opener(Feature::Recommend)) + t(" 看全部 →", " See all →"))};
+    const std::vector<StoreCard> stores = recommendedProvider() ? recommendedProvider()() : home().recommended;
     std::vector<Block> cards;
-    for (std::size_t i = 0; i < home().recommended.size() && i < 3; ++i) {
-        cards.push_back(storeCard(keys, home().recommended[i], cardWidth(3, 1, i)));
+    for (std::size_t i = 0; i < stores.size() && i < 3; ++i) {
+        cards.push_back(storeCard(keys, stores[i], cardWidth(3, 1, i)));
     }
     return append(result, beside(cards, 1));
 }
@@ -265,13 +286,24 @@ Block quickActions(Hotkeys& keys) {
 Block history(Hotkeys& keys) {
     Block result = {sectionTitle("🧾 " + t("再點一次", "Order again"),
                                  keys.add(opener(Feature::OrderHistory)) + t(" 訂單與記帳 →", " History →"))};
+    const std::vector<PastOrder> orders = orderAgainProvider() ? orderAgainProvider()() : home().history;
     std::vector<Block> cards;
-    for (std::size_t i = 0; i < home().history.size() && i < 4; ++i) {
-        const PastOrder& o = home().history[i];
-        cards.push_back(card(keys, opener(Feature::Menu, o.store),
-                             {fit(o.store, 14), paint(fit(o.item, 11) + " " + money(o.price), color::GRAY)},
-                             cardWidth(4, 1, i),
-                             color::LINE));
+    // 固定 4 格、各佔一個號碼：訂單少於 4 筆時，後面的號碼（廣告、排行榜、購物車…）也不會跟著變
+    for (std::size_t i = 0; i < 4; ++i) {
+        if (i < orders.size()) {
+            const PastOrder& o = orders[i];
+            cards.push_back(card(keys, opener(Feature::Menu, o.store),
+                                 {fit(o.store, 14), paint(fit(o.item, 11) + " " + money(o.price), color::GRAY)},
+                                 cardWidth(4, 1, i), color::LINE));
+        } else if (orders.empty() && i == 0) {
+            cards.push_back(card(keys, opener(Feature::Menu),
+                                 {t("還沒有訂單", "No orders yet"), paint(t("去逛逛店家 →", "Browse stores →"), color::GRAY)},
+                                 cardWidth(4, 1, i), color::LINE));
+        } else {
+            cards.push_back(card(keys, opener(Feature::Menu),
+                                 {paint(t("（空）", "(empty)"), color::GRAY), paint(t("逛逛店家 →", "Browse →"), color::GRAY)},
+                                 cardWidth(4, 1, i), color::LINE));
+        }
     }
     return append(result, beside(cards, 1));
 }
@@ -406,7 +438,20 @@ void setBackendStoreName(const std::string& name) { backendStoreName() = name; }
 void setRanking(const std::vector<RankEntry>& ranking) { home().ranking = ranking; }
 
 
-void setRecommended(const std::vector<StoreCard>& stores) { home().recommended = stores; }
+void setRecommended(const std::vector<StoreCard>& stores) {
+    home().recommended = stores;
+    recommendedProvider() = nullptr;  // 最後設定的為準
+}
+
+void setRecommendedProvider(std::function<std::vector<StoreCard>()> provider) {
+    recommendedProvider() = std::move(provider);
+}
+
+void setOrderAgainProvider(std::function<std::vector<PastOrder>()> provider) {
+    orderAgainProvider() = std::move(provider);
+}
+
+void setLocationProvider(std::function<std::string()> provider) { locationProvider() = std::move(provider); }
 
 void setReminderCounter(std::function<int()> counter) { reminderCounter() = std::move(counter); }
 
