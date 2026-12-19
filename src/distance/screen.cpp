@@ -11,6 +11,7 @@
 #include "distance/distance.h"
 #include "menu/screen.h"
 #include "schedule/schedule.h"
+#include "ui/app.h"
 #include "ui/features.h"
 
 namespace distance {
@@ -254,6 +255,17 @@ void registerDistanceFeature() {
     });
     ui::registerFeature(ui::Feature::DeliveryMap, [](ui::Io& io) {
         runDistanceScreen(io);
+    });
+    // 前台首頁左上「📍 位置」：跟距離設定頁的起點一樣（存的位置不在位置清單裡就用台大總圖）。
+    // 每次畫首頁都用 loadPreference（safe_file 的 readFile）重讀，另一個視窗剛改的位置按 Enter 就看得到
+    ui::setLocationProvider([] {
+        const std::string name = originName();
+        if (name == "台大總圖") {
+            return name;
+        }
+        DistanceStore store;  // 位置清單只在第一次缺檔時建立，之後只讀
+        store.load();
+        return store.findLocation(name) != nullptr ? name : std::string("台大總圖");
     });
 }
 

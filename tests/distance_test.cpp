@@ -2,6 +2,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <regex>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -13,7 +15,9 @@
 #include "customer_orders/customer_orders.h"
 #include "distance/distance.h"
 #include "distance/screen.h"
+#include "common/safe_file.h"
 #include "payment/payment.h"
+#include "ui/app.h"
 #include "ui/widgets.h"
 
 TEST(DistanceTest, HaversineReturnsZeroForSamePoint) {
@@ -213,4 +217,123 @@ TEST(DistanceTest, MapSeesOrderAcceptedInOtherWindow) {
     EXPECT_NE(out.str().find("外送中的店家"), std::string::npos);
     EXPECT_NE(out.str().find("地圖測試便當店"), std::string::npos);
     std::filesystem::remove_all(dir);
+}
+
+namespace {
+
+std::string locationPlain(const std::string& text) { return std::regex_replace(text, std::regex("\x1b\\[[0-9;]*m"), ""); }
+
+// 首頁左上「📍 名稱 ▾」裡的名稱
+std::string homeLocation(const ui::Block& screen) {
+    for (const auto& line : screen) {
+        const std::string text = locationPlain(line);
+        const std::size_t start = text.find("📍 ");
+        if (start != std::string::npos) {
+            const std::size_t from = start + std::string("📍 ").size();
+            return text.substr(from, text.find(" ▾", from) - from);
+        }
+    }
+    return "";
+}
+
+std::string homeLocation() {
+    ui::Hotkeys keys;
+    return homeLocation(ui::renderFrontend(keys));
+}
+
+// 距離設定頁（外送地圖）上的「起點：名稱」
+std::string distancePageOrigin() {
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    distance::runDistanceScreen(io);
+    const std::string text = locationPlain(out.str());
+    const std::size_t start = text.find("起點：");
+    if (start == std::string::npos) {
+        return "";
+    }
+    const std::size_t from = start + std::string("起點：").size();
+    return text.substr(from, text.find_first_of(" │\n", from) - from);
+}
+
+// 在空的暫存資料夾裡跑：distance 用相對路徑 data/...，不會動到真正的 data/
+struct LocationFixture {
+    std::filesystem::path old;
+    std::filesystem::path dir;
+    explicit LocationFixture(const std::string& name)
+        : old(std::filesystem::current_path()), dir(std::filesystem::temp_directory_path() / name) {
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        std::filesystem::current_path(dir);
+        ui::setLang(ui::Lang::Zh);
+        ui::setAnimationsEnabled(false);
+        distance::registerDistanceFeature();
+    }
+    ~LocationFixture() {
+        account::logout();
+        ui::setLocationProvider({});
+        ui::setAnimationsEnabled(true);
+        std::filesystem::current_path(old);
+        std::filesystem::remove_all(dir);
+    }
+};
+
+}  // namespace
+
+// 首頁 📍：沒設定（檔案不存在）顯示台大總圖；設定後跟距離設定頁的起點一樣；兩個顧客互不影響
+TEST(HomeLocationTest, ShowsSavedLocationLikeDistancePage) {
+    LocationFixture fixture("foodpanda_home_location");
+    EXPECT_EQ(homeLocation(), "台大總圖");  // 沒登入
+    account::setCurrentUser({"B12902041", "顧客甲", "資工系"});
+    EXPECT_FALSE(std::filesystem::exists(distance::PREFERENCE_DEFAULT_PATH));
+    EXPECT_EQ(homeLocation(), "台大總圖");  // 檔案不存在
+    EXPECT_EQ(distancePageOrigin(), "台大總圖");
+
+    distance::savePreference(distance::PREFERENCE_DEFAULT_PATH, "B12902041", "公館");
+    distance::savePreference(distance::PREFERENCE_DEFAULT_PATH, "B12902042", "118巷");
+    EXPECT_EQ(homeLocation(), "公館");
+    EXPECT_EQ(distancePageOrigin(), "公館");
+    account::setCurrentUser({"B12902042", "顧客乙", "資工系"});
+    EXPECT_EQ(homeLocation(), "118巷");
+    EXPECT_EQ(distancePageOrigin(), "118巷");
+    account::setCurrentUser({"B12902043", "顧客丙", "資工系"});  // 沒設定過
+    EXPECT_EQ(homeLocation(), "台大總圖");
+}
+
+// 檔案是空的、有壞行、存的位置不在清單裡：跟距離設定頁一樣退回台大總圖，不會當掉
+TEST(HomeLocationTest, EmptyOrBrokenPreferenceFallsBackToDefault) {
+    LocationFixture fixture("foodpanda_home_location_broken");
+    account::setCurrentUser({"B12902044", "顧客甲", "資工系"});
+    std::filesystem::create_directories("data");
+    ASSERT_TRUE(common::writeFileAtomically(distance::PREFERENCE_DEFAULT_PATH, ""));
+    EXPECT_EQ(homeLocation(), "台大總圖");
+    ASSERT_TRUE(common::writeFileAtomically(distance::PREFERENCE_DEFAULT_PATH,
+                                            "沒有分隔符號的壞行\n|\nB12902044|月球基地\nB12902045|溫州街\n"));
+    EXPECT_EQ(homeLocation(), "台大總圖");
+    EXPECT_EQ(distancePageOrigin(), "台大總圖");
+    account::setCurrentUser({"B12902045", "顧客乙", "資工系"});
+    EXPECT_EQ(homeLocation(), "溫州街");  // 壞行不影響別人的設定
+    EXPECT_EQ(distancePageOrigin(), "溫州街");
+}
+
+// 另一個視窗改了位置，首頁直接按 Enter 就更新
+TEST(HomeLocationTest, BlankEnterShowsLocationChangedInOtherWindow) {
+    LocationFixture fixture("foodpanda_home_location_refresh");
+    account::setCurrentUser({"B12902046", "顧客甲", "資工系"});
+    distance::savePreference(distance::PREFERENCE_DEFAULT_PATH, "B12902046", "公館");
+    std::istringstream in("\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    std::vector<std::string> frames;
+    ui::runHome(io, [&](ui::Hotkeys& keys) {
+        ui::Block screen = ui::renderFrontend(keys);
+        frames.push_back(homeLocation(screen));
+        if (frames.size() == 1) {
+            distance::savePreference(distance::PREFERENCE_DEFAULT_PATH, "B12902046", "溫州街");  // 另一個視窗
+        }
+        return screen;
+    }, {"首頁", "Home"});
+    ASSERT_EQ(frames.size(), 2u);
+    EXPECT_EQ(frames[0], "公館");
+    EXPECT_EQ(frames[1], "溫州街");
 }
