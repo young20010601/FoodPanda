@@ -78,10 +78,11 @@ struct OrderRecord {
     OrderStatus status = OrderStatus::Pending;
     int totalPrice = 0;
     int refunded = 0;
+    std::string note;
 };
 ```
 
-`OrderRecord` 包含逐店訂單編號、顧客學號、暱稱、外送員、餐點文字、訂餐時間、狀態與店家實付金額。`refunded` 是店家已同意的客訴退款（0 代表沒有），讀檔時用 `complaint::complaints().ofOrder(逐店訂單編號)` 查。暱稱由帳號資料依學號即時查詢並直接顯示；查不到時顯示「顧客」。真實資料不保存外送員，因此顯示「未指派」。學號只供內部配對，不在店家畫面顯示。金額單位為新台幣元；時間格式為 `YYYY-MM-DD HH:MM`。
+`OrderRecord` 包含逐店訂單編號、顧客學號、暱稱、外送員、餐點文字、訂餐時間、狀態與店家實付金額。`note` 是顧客下單時寫給這家店的備註（讀檔時用 `order_notes::loadAll` 依逐店訂單編號查，空字串是沒寫）；清單裡有備註的訂單編號後面加「📝」，詳情顯示備註內容。`refunded` 是店家已同意的客訴退款（0 代表沒有），讀檔時用 `complaint::complaints().ofOrder(逐店訂單編號)` 查。暱稱由帳號資料依學號即時查詢並直接顯示；查不到時顯示「顧客」。真實資料不保存外送員，因此顯示「未指派」。學號只供內部配對，不在店家畫面顯示。金額單位為新台幣元；時間格式為 `YYYY-MM-DD HH:MM`。
 
 使用範例：
 
@@ -99,4 +100,5 @@ order_history::registerOrderHistoryFeature();
 - `common/input.h`：解析整數與讀取整行輸入。
 - `ui/features.h`：註冊後台訂單歷史功能。
 - `complaint/complaint.h`：查逐店訂單已同意的客訴退款。
+- `order_notes`：查顧客寫給這家店的備註（`loadAll`），長備註用 `wrapNote` 切行。
 - `ui` 畫面與樣式工具：繪製清單、詳情、分頁及中英文介面。
