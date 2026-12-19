@@ -2268,3 +2268,29 @@ TEST(HomeTest, RecommendedProviderAndSetRecommended) {
     EXPECT_NE(after.find("尚無評論"), std::string::npos);
     ui::setRecommended({});
 }
+
+// 推薦卡距離 0 m 顯示「就在附近」（英文 Nearby），其他距離照原本顯示公尺數
+TEST(HomeTest, ZeroDistanceCardShowsNearby) {
+    ui::setRecommended({{"🍱", "附近的店", 0, 0, 15, 15, 0, ""}, {"🍜", "遠一點的店", 0, 0, 20, 25, 658, ""}});
+    ui::setLang(ui::Lang::Zh);
+    std::string text = homePlainText();
+    EXPECT_NE(text.find("外送 $15 · 就在附近"), std::string::npos);
+    EXPECT_NE(text.find("外送 $25 · 658 m"), std::string::npos);
+    EXPECT_EQ(text.find(" · 0 m"), std::string::npos);
+    ui::setLang(ui::Lang::En);
+    text = homePlainText();
+    EXPECT_NE(text.find("Fee $15 · Nearby"), std::string::npos);
+    EXPECT_NE(text.find("Fee $25 · 658 m"), std::string::npos);
+    ui::setLang(ui::Lang::Zh);
+    for (const ui::ScreenSize size : {ui::ScreenSize{100, 40}, ui::ScreenSize{160, 45}}) {
+        FullScreenOn fullScreen(size);
+        ui::Hotkeys keys;
+        bool found = false;
+        for (const auto& line : ui::renderFrontend(keys)) {
+            found = found || line.find("就在附近") != std::string::npos;
+            EXPECT_LE(ui::displayWidth(line), ui::screenWidth()) << size.cols << " " << line;
+        }
+        EXPECT_TRUE(found) << size.cols;
+    }
+    ui::setRecommended({});
+}

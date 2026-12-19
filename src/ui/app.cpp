@@ -252,7 +252,10 @@ Block storeCard(Hotkeys& keys, const StoreCard& s, std::size_t width) {
         (s.reviews > 0 ? "⭐ " + rating(s.rating10) + paint(" (" + std::to_string(s.reviews) + ")", color::GRAY)
                        : paint(t("尚無評論", "No reviews"), color::GRAY)) +
             "  🛵 " + std::to_string(s.minutes) + t(" 分", " min"),
-        paint(t("外送 ", "Fee ") + money(s.fee) + " · " + std::to_string(s.distanceM) + " m", color::GRAY),
+        // 0 m（店就在顧客設定的那一區）顯示「就在附近」，其他照原本顯示公尺數
+        paint(t("外送 ", "Fee ") + money(s.fee) + " · " +
+                  (s.distanceM == 0 ? t("就在附近", "Nearby") : std::to_string(s.distanceM) + " m"),
+              color::GRAY),
         s.promo.empty() ? "" : paint("🎁 " + fit(s.promo, inner - 3), color::RED),
     };
     return card(keys, opener(Feature::Menu, s.name), content, width, color::LINE);
