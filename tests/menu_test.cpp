@@ -1177,7 +1177,7 @@ TEST(HomeFeeTest, CardFeeMatchesCheckoutPage) {
                                fixture.dir / "abandoned_meals.txt");
     const std::string home = ratingHomeText();
     std::vector<int> fees;
-    const std::regex feePattern("外送 \\$(\\d+) · \\d+ m");
+    const std::regex feePattern("外送 \\$(\\d+) · (就在附近|\\d+ m)");
     for (auto it = std::sregex_iterator(home.begin(), home.end(), feePattern); it != std::sregex_iterator(); ++it) {
         fees.push_back(std::stoi((*it)[1].str()));
     }
