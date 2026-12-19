@@ -10,6 +10,7 @@
 #include "common/safe_file.h"
 #include "customer_orders/customer_orders.h"
 #include "order_notes/order_notes.h"
+#include "order_notes/screen.h"
 #include "payment/payment.h"
 
 namespace {
@@ -196,6 +197,35 @@ TEST_F(ActiveNotesTest, ListsOnlyThisStoresUnfinishedOrdersWithNotesNewestFirst)
     EXPECT_EQ(entries[1].store->id, paid);
     EXPECT_EQ(entries[1].note, "不要香菜");
     EXPECT_EQ(entries[1].order->studentId, "B12902001");
+}
+
+TEST_F(OrderNotesTest, AskNoteRetriesInvalidInputAndTrims) {
+    ui::setLang(ui::Lang::Zh);
+    // 含「|」、超過 50 字都要重打，最後一行去掉前後空白後回傳
+    std::istringstream in("a|b\n" + repeat("字", 51) + "\n  不要香菜  \n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    EXPECT_EQ(order_notes::askNote(io, "備註 > "), std::optional<std::string>{"不要香菜"});
+    EXPECT_NE(out.str().find("備註不能含「|」，請重新輸入。"), std::string::npos);
+    EXPECT_NE(out.str().find("備註最多 50 個字，請重新輸入。"), std::string::npos);
+}
+
+TEST_F(OrderNotesTest, AskNoteEnterMeansNoNoteAndEofReturnsNullopt) {
+    std::istringstream enter("\n");
+    std::ostringstream out;
+    ui::Io enterIo{enter, out};
+    EXPECT_EQ(order_notes::askNote(enterIo, "> "), std::optional<std::string>{""});
+
+    std::istringstream empty("");
+    ui::Io eofIo{empty, out};
+    EXPECT_FALSE(order_notes::askNote(eofIo, "> ").has_value());  // 輸入結束不會卡住
+}
+
+TEST_F(OrderNotesTest, WrapNoteSplitsByDisplayWidth) {
+    // 中文字寬 2：寬度 6 一行放 3 個字
+    EXPECT_EQ(order_notes::wrapNote("不要香菜飯少", 6), (ui::Block{"不要香", "菜飯少"}));
+    EXPECT_EQ(order_notes::wrapNote("abc", 6), (ui::Block{"abc"}));
+    EXPECT_TRUE(order_notes::wrapNote("", 6).empty());
 }
 
 }  // namespace
