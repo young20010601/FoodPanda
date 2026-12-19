@@ -83,6 +83,8 @@ void setRatingCounter(std::function<int()> counter);
 void setPendingReviewCounter(std::function<int()> counter);
 // 後台「💵 客訴退款」卡片的「N 件待審核」由 counter 即時提供；沒設定時沿用 StoreDashboard::pendingRefunds
 void setPendingRefundCounter(std::function<int()> counter);
+// 後台「📩 顧客訊息」卡片的「N 則未讀」由 counter 即時提供；沒設定時沿用 StoreDashboard::unreadMessages（customer_chat 模組使用）
+void setUnreadMessageCounter(std::function<int()> counter);
 // 後台「📦 今日訂單」的單數由 counter 即時提供；沒設定時沿用 StoreDashboard::todayOrders（accept_orders 模組使用）
 void setOrderCountCounter(std::function<int()> counter);
 // 後台「📥 待接訂單」由 provider 即時提供（每次畫後台時呼叫，最多畫前 3 筆、標題顯示總筆數）；

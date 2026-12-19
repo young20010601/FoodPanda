@@ -86,6 +86,11 @@ std::function<int()>& pendingRefundCounter() {
     return counter;
 }
 
+std::function<int()>& unreadMessageCounter() {
+    static std::function<int()> counter;
+    return counter;
+}
+
 std::function<int()>& orderCountCounter() {
     static std::function<int()> counter;
     return counter;
@@ -365,8 +370,9 @@ Block pendingOrders(Hotkeys& keys) {
 Block inbox(Hotkeys& keys) {
     const StoreDashboard& d = dashboard();
     const int pendingRefunds = pendingRefundCounter() ? pendingRefundCounter()() : d.pendingRefunds;
+    const int unreadMessages = unreadMessageCounter() ? unreadMessageCounter()() : d.unreadMessages;
     const Block messages = card(keys, opener(Feature::CustomerChat),
-                                {paint(std::to_string(d.unreadMessages) + t(" 則未讀", " unread"), color::BOLD)}, 33,
+                                {paint(std::to_string(unreadMessages) + t(" 則未讀", " unread"), color::BOLD)}, 33,
                                 color::LINE, "📩 " + t("顧客訊息", "Messages"));
     const Block refunds = card(keys, opener(Feature::RefundReview),
                                {paint(std::to_string(pendingRefunds) + t(" 件待審核", " to review"), color::BOLD)},
@@ -401,6 +407,7 @@ void setRatingCounter(std::function<int()> counter) { ratingCounter() = std::mov
 void setPendingReviewCounter(std::function<int()> counter) { pendingReviewCounter() = std::move(counter); }
 
 void setPendingRefundCounter(std::function<int()> counter) { pendingRefundCounter() = std::move(counter); }
+void setUnreadMessageCounter(std::function<int()> counter) { unreadMessageCounter() = std::move(counter); }
 
 void setOrderCountCounter(std::function<int()> counter) { orderCountCounter() = std::move(counter); }
 
