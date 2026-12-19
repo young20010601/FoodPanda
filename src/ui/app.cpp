@@ -86,6 +86,11 @@ std::function<int()>& pendingRefundCounter() {
     return counter;
 }
 
+std::function<int()>& customerUnreadMessageCounter() {
+    static std::function<int()> counter;
+    return counter;
+}
+
 std::function<int()>& unreadMessageCounter() {
     static std::function<int()> counter;
     return counter;
@@ -246,6 +251,9 @@ Block recommended(Hotkeys& keys) {
 }
 
 Block quickActions(Hotkeys& keys) {
+    // 店家訊息的未讀數跟 🔔 一樣用紅字接在圖示後面；沒有未讀或沒設定 counter 時只顯示圖示
+    const int unread = customerUnreadMessageCounter() ? customerUnreadMessageCounter()() : 0;
+    const std::string messageIcon = "📩" + (unread > 0 ? paint(std::to_string(unread), color::RED) : "");
     return iconRow(keys, {
                              {"🎰", "轉盤", "Roulette", opener(Feature::Roulette)},
                              {"🔥", "8折棄單", "Deals", opener(Feature::AbandonedDeals)},
@@ -256,6 +264,7 @@ Block quickActions(Hotkeys& keys) {
                              {"💬", "評論", "Reviews", opener(Feature::Reviews)},
                              {"💳", "付款", "Payment", opener(Feature::Payment)},
                              {"📢", "客訴", "Help", opener(Feature::Complaint)},
+                             {messageIcon, "店家訊息", "Messages", opener(Feature::StoreChat)},
                          });
 }
 
@@ -408,6 +417,9 @@ void setPendingReviewCounter(std::function<int()> counter) { pendingReviewCounte
 
 void setPendingRefundCounter(std::function<int()> counter) { pendingRefundCounter() = std::move(counter); }
 void setUnreadMessageCounter(std::function<int()> counter) { unreadMessageCounter() = std::move(counter); }
+void setCustomerUnreadMessageCounter(std::function<int()> counter) {
+    customerUnreadMessageCounter() = std::move(counter);
+}
 
 void setOrderCountCounter(std::function<int()> counter) { orderCountCounter() = std::move(counter); }
 

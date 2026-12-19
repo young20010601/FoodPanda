@@ -216,7 +216,7 @@ TEST(FrontendTest, EveryFrontFeatureIsOnTheHomeScreen) {
         ui::Feature::Cart,           ui::Feature::MergeOrder,   ui::Feature::Discount,
         ui::Feature::Payment,        ui::Feature::PlaceOrder,   ui::Feature::OrderHistory,
         ui::Feature::DeliveryMap,    ui::Feature::PickupReminder, ui::Feature::ScheduledOrder,
-        ui::Feature::Complaint,
+        ui::Feature::Complaint,      ui::Feature::StoreChat,
     };
     EXPECT_EQ(pressAll(ui::renderFrontend, front).size(), front.size());
 }
@@ -317,6 +317,26 @@ TEST(BackendTest, MessageCardUsesCounter) {
     EXPECT_NE(screenText().find("5 則未讀"), std::string::npos);
     ui::setUnreadMessageCounter({});
     EXPECT_NE(screenText().find("2 則未讀"), std::string::npos);
+}
+
+TEST(FrontendTest, StoreMessageButtonShowsCustomerUnreadCount) {
+    ui::setLang(ui::Lang::Zh);
+    const auto screenText = [] {
+        ui::Hotkeys keys;
+        std::string text;
+        for (const auto& line : ui::renderFrontend(keys)) {
+            text += line + '\n';
+        }
+        return text;
+    };
+    // 沒設定 counter 或沒有未讀：只有圖示，沒有紅字數字
+    EXPECT_NE(screenText().find("店家訊息"), std::string::npos);
+    EXPECT_EQ(screenText().find("📩" + std::string(ui::color::RED)), std::string::npos);
+    ui::setCustomerUnreadMessageCounter([] { return 0; });
+    EXPECT_EQ(screenText().find("📩" + std::string(ui::color::RED)), std::string::npos);
+    ui::setCustomerUnreadMessageCounter([] { return 3; });
+    EXPECT_NE(screenText().find("📩" + std::string(ui::color::RED) + "3"), std::string::npos);
+    ui::setCustomerUnreadMessageCounter({});
 }
 
 TEST(BackendTest, PendingOrdersOrderCountAndLowStockUseProviders) {

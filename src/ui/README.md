@@ -50,6 +50,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `app.h` | `setRatingCounter(counter)`、`setPendingReviewCounter(counter)` | 後台「⭐ 店家評分」卡片的評分（×10，0 顯示「尚無評論」）和「N 則評論待回覆」改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::rating10`、`newReviews`（review_reply 模組使用） |
 | `app.h` | `setPendingRefundCounter(counter)` | 後台「💵 客訴退款」卡片的「N 件待審核」改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::pendingRefunds`（complaint_review 模組使用） |
 | `app.h` | `setUnreadMessageCounter(counter)` | 後台「📩 顧客訊息」卡片的「N 則未讀」改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::unreadMessages`（customer_chat 模組使用） |
+| `app.h` | `setCustomerUnreadMessageCounter(counter)` | 前台快速功能列「📩 店家訊息」圖示後面的紅色未讀數改由 `counter()` 即時提供（0 不顯示）；沒設定時不顯示數字（customer_chat 模組使用） |
 | `app.h` | `setPendingOrdersProvider(provider)` | 後台「📥 待接訂單」改由 `provider()` 即時提供，每次畫後台時呼叫；最多畫前 3 筆，標題括號顯示總筆數；沒設定時沿用 `StoreDashboard::pending`（accept_orders 模組使用） |
 | `app.h` | `setOrderCountCounter(counter)` | 後台「📦 今日訂單」的單數改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::todayOrders`（accept_orders 模組使用） |
 | `app.h` | `setLowStockProvider(provider)` | 後台「庫存不足」那一行的項目改由 `provider()` 即時提供（例如 `"滷蛋 剩 3"`），回傳空的就不顯示那一行；沒設定時沿用 `StoreDashboard::lowStock`（menu 模組使用） |

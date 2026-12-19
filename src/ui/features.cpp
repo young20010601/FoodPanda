@@ -128,6 +128,7 @@ FeatureName featureName(Feature feature) {
         case Feature::PickupReminder: return {"取餐提醒", "Pickup alerts"};
         case Feature::ScheduledOrder: return {"預約訂餐", "Schedule"};
         case Feature::Complaint: return {"客訴", "Complain"};
+        case Feature::StoreChat: return {"店家訊息", "Messages"};
         case Feature::AcceptOrders: return {"接單", "New orders"};
         case Feature::StoreOrders: return {"訂單紀錄", "Order records"};
         case Feature::PrepTime: return {"備餐時間", "Prep time"};

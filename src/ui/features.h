@@ -34,6 +34,7 @@ enum class Feature {
     PickupReminder,  // 取餐提醒
     ScheduledOrder,  // 訂餐提醒（指定時間）
     Complaint,       // 客訴
+    StoreChat,       // 店家訊息（顧客跟店家的訂單聊天室，customer_chat 模組）
     // ── 後台（店家）──
     AcceptOrders,    // 接單系統
     StoreOrders,     // 訂單歷史紀錄
