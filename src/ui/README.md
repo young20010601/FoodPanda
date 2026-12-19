@@ -49,6 +49,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `app.h` | `setRevenueCounter(counter)` | 後台「今日營收」卡片的數字改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::todayRevenue`（finance_report 模組使用） |
 | `app.h` | `setRatingCounter(counter)`、`setPendingReviewCounter(counter)` | 後台「⭐ 店家評分」卡片的評分（×10，0 顯示「尚無評論」）和「N 則評論待回覆」改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::rating10`、`newReviews`（review_reply 模組使用） |
 | `app.h` | `setPendingRefundCounter(counter)` | 後台「💵 客訴退款」卡片的「N 件待審核」改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::pendingRefunds`（complaint_review 模組使用） |
+| `app.h` | `setUnreadMessageCounter(counter)` | 後台「📩 顧客訊息」卡片的「N 則未讀」改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::unreadMessages`（customer_chat 模組使用） |
 | `app.h` | `setPendingOrdersProvider(provider)` | 後台「📥 待接訂單」改由 `provider()` 即時提供，每次畫後台時呼叫；最多畫前 3 筆，標題括號顯示總筆數；沒設定時沿用 `StoreDashboard::pending`（accept_orders 模組使用） |
 | `app.h` | `setOrderCountCounter(counter)` | 後台「📦 今日訂單」的單數改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::todayOrders`（accept_orders 模組使用） |
 | `app.h` | `setCartSummaryProvider(provider)` | 前台首頁底列「🛒 N 件 $金額」改由 `provider()` 提供 `CartSummary{件數, 餐點小計}`，每次畫首頁（含直接按 Enter）都重新呼叫；件數 0 顯示「購物車是空的」，金額是 `nullopt` 時只顯示件數；沒設定時沿用 `HomeData::cartCount`、`cartTotal`（預設 0，不再寫死「2 件 $230」）。cart 模組使用 |

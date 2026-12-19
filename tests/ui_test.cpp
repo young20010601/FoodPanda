@@ -302,6 +302,23 @@ TEST(BackendTest, RefundCardUsesCounter) {
     EXPECT_NE(screenText().find("1 件待審核"), std::string::npos);
 }
 
+TEST(BackendTest, MessageCardUsesCounter) {
+    ui::setLang(ui::Lang::Zh);
+    const auto screenText = [] {
+        ui::Hotkeys keys;
+        std::string text;
+        for (const auto& line : ui::renderBackend(keys)) {
+            text += line + '\n';
+        }
+        return text;
+    };
+    EXPECT_NE(screenText().find("2 則未讀"), std::string::npos);  // 沒設定時沿用示範資料
+    ui::setUnreadMessageCounter([] { return 5; });
+    EXPECT_NE(screenText().find("5 則未讀"), std::string::npos);
+    ui::setUnreadMessageCounter({});
+    EXPECT_NE(screenText().find("2 則未讀"), std::string::npos);
+}
+
 TEST(BackendTest, PendingOrdersOrderCountAndLowStockUseProviders) {
     ui::setLang(ui::Lang::Zh);
     const auto screenText = [] {

@@ -9,12 +9,14 @@
 #include "cart/screen.h"
 #include "complaint/screen.h"
 #include "complaint_review/screen.h"
+#include "customer_chat/screen.h"
 #include "customer_orders/screen.h"
 #include "distance/screen.h"
 #include "filter/screen.h"
 #include "finance_report/screen.h"
 #include "menu/screen.h"
 #include "order_history/order_history.h"
+#include "order_notes/screen.h"
 #include "payment/screen.h"
 #include "partners/screen.h"
 #include "pickup/screen.h"
@@ -46,6 +48,8 @@ int main() {
     complaint_review::registerComplaintReviewFeature();  // 要在 complaint 之後：客訴要先讀檔
     customer_orders::registerCustomerOrdersFeature();
     accept_orders::registerAcceptOrdersFeature();  // 要在 customer_orders 之後：待接訂單要讀顧客訂單
+    order_notes::registerOrderNotesFeature();  // 要在 customer_orders 之後：備註頁要讀顧客訂單
+    customer_chat::registerCustomerChatFeature();  // 要在 customer_orders、pickup 之後：聊天室要讀訂單、發 🔔 通知
     prep_time::registerPrepTimeFeature();  // 要在 menu、customer_orders 之後：外送倒數要查店家和訂單
     review::registerReviewFeature();  // 要在 menu 之後：看評論要選店家
     review_reply::registerReviewReplyFeature();  // 要在 review 之後：評論要先讀檔

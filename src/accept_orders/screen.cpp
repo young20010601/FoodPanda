@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "account/account.h"
+#include "order_notes/order_notes.h"
 #include "pickup/pickup.h"
 #include "store_account/screen.h"
 #include "ui/app.h"
@@ -105,9 +106,9 @@ void registerAcceptOrdersFeature() {
         std::string refreshError;
         customer_orders::orders().refresh(refreshError);
         for (const PendingEntry& entry : pendingOrders(customer_orders::orders(), *storeId)) {
-            // 目前的訂單都是外送、沒有備註欄位
+            // 目前的訂單都是外送；備註由 order_notes 依逐店訂單編號查
             rows.push_back({"#" + std::to_string(entry.store->id), itemSummary(*entry.store), entry.store->totalPaid,
-                            true, ""});
+                            true, order_notes::noteOf(entry.store->id)});
         }
         return rows;
     });
