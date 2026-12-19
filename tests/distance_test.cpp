@@ -343,6 +343,15 @@ TEST(HomeLocationTest, BlankEnterShowsLocationChangedInOtherWindow) {
 
 namespace {
 
+// 一段首頁文字裡第一張推薦卡的距離：「外送 $15 · 658 m」是 658，「外送 $15 · 就在附近」是 0，找不到是 -1
+int cardMetersIn(const std::string& text) {
+    std::smatch match;
+    if (!std::regex_search(text, match, std::regex("外送 \\$\\d+ · (就在附近|(\\d+) m)"))) {
+        return -1;
+    }
+    return match[2].matched ? std::stoi(match[2].str()) : 0;
+}
+
 // 首頁第一張推薦卡（便當類第一家）的距離：「外送 $15 · 658 m」裡的 658
 int firstCardMeters() {
     ui::Hotkeys keys;
@@ -350,8 +359,7 @@ int firstCardMeters() {
     for (const auto& line : ui::renderFrontend(keys)) {
         text += locationPlain(line) + "\n";
     }
-    std::smatch match;
-    return std::regex_search(text, match, std::regex("外送 \\$\\d+ · (\\d+) m")) ? std::stoi(match[1].str()) : -1;
+    return cardMetersIn(text);
 }
 
 // 距離設定頁（沒有外送中的訂單時）列出便當類第一家店：「店名：658 m｜步行…」
@@ -429,9 +437,7 @@ TEST(HomeDistanceTest, BlankEnterUpdatesCardDistance) {
         for (const auto& line : screen) {
             text += locationPlain(line) + "\n";
         }
-        std::smatch match;
-        frames.push_back(std::regex_search(text, match, std::regex("外送 \\$\\d+ · (\\d+) m")) ? std::stoi(match[1].str())
-                                                                                            : -1);
+        frames.push_back(cardMetersIn(text));
         if (frames.size() == 1) {
             distance::savePreference(distance::PREFERENCE_DEFAULT_PATH, "B12902064", "118巷");  // 另一個視窗
         }
@@ -440,4 +446,22 @@ TEST(HomeDistanceTest, BlankEnterUpdatesCardDistance) {
     ASSERT_EQ(frames.size(), 2u);
     EXPECT_EQ(frames[0], before);
     EXPECT_EQ(frames[1], expectedAfter);
+}
+
+// 顧客設定的位置就是店家那一區（距離 0 m）：推薦卡顯示「就在附近」，距離設定頁照樣顯示「0 m」（只改首頁的顯示）
+TEST(HomeDistanceTest, ZeroMetersShowsNearbyOnlyOnHomeCard) {
+    LocationFixture fixture("foodpanda_home_distance_nearby");
+    const common::Store& store = firstBento();
+    distance::savePreference(distance::PREFERENCE_DEFAULT_PATH, "B12902065", store.area);
+    account::setCurrentUser({"B12902065", "顧客甲", "資工系"});
+    ui::Hotkeys keys;
+    std::string home;
+    for (const auto& line : ui::renderFrontend(keys)) {
+        home += locationPlain(line) + "\n";
+    }
+    EXPECT_NE(home.find("外送 $15 · 就在附近"), std::string::npos) << home;
+    EXPECT_EQ(home.find(" · 0 m"), std::string::npos);
+    EXPECT_EQ(distancePageMeters(store.name), 0);  // 距離設定頁沒變：還是「0 m」
+    account::logout();                              // 台大總圖：不是 0，照原本顯示公尺
+    EXPECT_GT(firstCardMeters(), 0);
 }
