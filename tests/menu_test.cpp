@@ -15,6 +15,9 @@
 
 #include "menu/menu.h"
 #include "account/account.h"
+#include "cart/screen.h"
+#include "customer_orders/screen.h"
+#include "payment/screen.h"
 #include "common/safe_file.h"
 #include "menu/screen.h"
 #include "review/review.h"
@@ -1163,4 +1166,37 @@ TEST(HomeRatingTest, BlankEnterShowsReviewFromOtherWindow) {
     ASSERT_EQ(frames.size(), 2u);
     EXPECT_EQ(frames[0], "⭐ 2.0 (1)");
     EXPECT_EQ(frames[1], "⭐ 3.5 (2)");
+}
+
+// 推薦卡的外送費跟結帳頁的運費一樣（依商圈固定收）：三張卡各用一位顧客，把那家店的餐點放進購物車再打開結帳頁比對
+TEST(HomeFeeTest, CardFeeMatchesCheckoutPage) {
+    RatingFixture fixture("foodpanda_home_fee");  // 店家檔不存在：自動建立預設店家
+    payment::registerPaymentFeature(fixture.dir / "payment_cards.txt");
+    customer_orders::registerCustomerOrdersFeature(fixture.dir / "customer_orders.txt");
+    cart::registerCartFeatures(fixture.dir / "cart_data.txt", fixture.dir / "group_orders.txt",
+                               fixture.dir / "abandoned_meals.txt");
+    const std::string home = ratingHomeText();
+    std::vector<int> fees;
+    const std::regex feePattern("外送 \\$(\\d+) · \\d+ m");
+    for (auto it = std::sregex_iterator(home.begin(), home.end(), feePattern); it != std::sregex_iterator(); ++it) {
+        fees.push_back(std::stoi((*it)[1].str()));
+    }
+    const std::vector<std::string> categories = {"便當", "麵食", "飲料"};
+    ASSERT_EQ(fees.size(), categories.size()) << home;
+    for (std::size_t i = 0; i < categories.size(); ++i) {
+        const common::Store& store = *menu::catalog().storesIn(categories[i]).front();
+        account::setCurrentUser({"B1290207" + std::to_string(i), "顧客", "資工系"});
+        std::istringstream addIn("0\n");
+        std::ostringstream addOut;
+        ui::Io addIo{addIn, addOut};
+        ui::openFeature(addIo, ui::Feature::Cart, store.name + "｜" + store.items.front().name);
+        std::istringstream in("0\n");
+        std::ostringstream out;
+        ui::Io io{in, out};
+        ui::openFeature(io, ui::Feature::Discount);  // 結帳頁
+        std::smatch match;
+        const std::string checkout = ratingPlain(out.str());
+        ASSERT_TRUE(std::regex_search(checkout, match, std::regex("運費 \\$(\\d+)"))) << store.name;
+        EXPECT_EQ(fees[i], std::stoi(match[1].str())) << store.name << "（" << store.area << "）";
+    }
 }

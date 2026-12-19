@@ -6,9 +6,11 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "common/input.h"
+#include "cart/screen.h"
 #include "common/safe_file.h"
 #include "prep_time/prep_time.h"
 #include "review/review.h"
@@ -372,12 +374,25 @@ std::vector<ui::StoreCard> homeCards(const StoreCatalog& data) {
         }
         // 備餐時間用店家在後台設定的值（沒設定 15 分鐘），再加上每 100 公尺 1 分鐘
         const int minutes = prep_time::minutesOf(s.id).value_or(prep_time::DEFAULT_MINUTES) + meters / 100;
-        const int fee = meters <= 700 ? 15 : 25;    // 700 公尺內外送費 15 元，再遠 25 元
+        // 外送費用結帳頁同一個函式（依商圈固定收）；目錄裡找不到這家店時沿用原本的估算
+        cart::CartLine line;
+        line.storeId = s.id;
+        const std::vector<cart::DeliveryCharge> charges = cart::checkoutDeliveryCharges({line});
+        const int fee = charges.empty() ? (meters <= 700 ? 15 : 25) : charges.front().amount;
         // 評分、評論數跟店家評論頁同一個來源（review 的 summary）；沒有評論時 count 是 0，首頁顯示「尚無評論」
         const review::Summary rating = review::reviews().summary(s.id);
         cards.push_back({icon(s.category), s.name, rating.average10, rating.count, minutes, fee, meters, ""});
     }
     return cards;
+}
+
+std::function<std::optional<int>(const common::Store&)>& homeDistanceProvider() {
+    static std::function<std::optional<int>(const common::Store&)> provider;
+    return provider;
+}
+
+void setHomeDistanceProvider(std::function<std::optional<int>(const common::Store&)> provider) {
+    homeDistanceProvider() = std::move(provider);
 }
 
 void registerMenuFeature(const std::filesystem::path& path) {
@@ -386,7 +401,19 @@ void registerMenuFeature(const std::filesystem::path& path) {
         catalog().load(path);
     }
     // 推薦店家卡每次畫首頁時重算：所有 refresher（菜單、評論）都重讀完才呼叫，評分看得到另一個視窗剛寫的評論
-    ui::setRecommendedProvider([] { return homeCards(catalog()); });
+    ui::setRecommendedProvider([] {
+        std::vector<ui::StoreCard> cards = homeCards(catalog());
+        if (homeDistanceProvider()) {
+            for (ui::StoreCard& card : cards) {
+                const common::Store* store = catalog().findStore(card.name);
+                const std::optional<int> meters = store == nullptr ? std::nullopt : homeDistanceProvider()(*store);
+                if (meters && *meters >= 0) {
+                    card.distanceM = *meters;  // 算不出來（nullopt）就保留商圈估算的距離；0 m 是店就在起點那一區
+                }
+            }
+        }
+        return cards;
+    });
     // 畫首頁前、直接按 Enter 重新整理時重新讀菜單（後台視窗剛改的價格、庫存）。
     // 菜單畫面每次重畫都用編號重新找店家；換下來的舊資料留到回首頁才釋放（common::retire）
     ui::addDataRefresher([] { catalog().refresh(); });
