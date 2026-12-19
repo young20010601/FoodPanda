@@ -1204,3 +1204,66 @@ TEST(CartScreenTest, HomeCartSummaryFollowsCartForEachCustomer) {
     account::setCurrentUser(bob);
     EXPECT_EQ(homeCartText(), "🛒 1 件 $" + std::to_string(second.price));
 }
+
+// 購物車檔有壞行、另一個視窗改了檔案：首頁跟購物車頁一致、不會當掉；
+// 另一個視窗替別的顧客存的購物車，直接按 Enter 後換那位顧客登入就看得到（自己的購物車照購物車模組的設計留在記憶體）
+TEST(CartScreenTest, HomeCartSummaryWithBrokenFileAndOtherWindow) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "foodpanda_home_cart_broken_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            account::logout();
+            ui::setLang(ui::Lang::Zh);
+            std::filesystem::remove_all(path);
+        }
+    } cleanup{dir};
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    const std::filesystem::path cartPath = dir / "cart_data.txt";
+    menu::registerMenuFeature(dir / "stores.txt");
+    payment::registerPaymentFeature(dir / "payment_cards.txt");
+    customer_orders::registerCustomerOrdersFeature(dir / "customer_orders.txt");
+    cart::registerCartFeatures(cartPath, dir / "group_orders.txt", dir / "abandoned_meals.txt");
+
+    const common::Store& store = menu::catalog().stores().front();
+    const common::MenuItem& item = store.items.front();
+    account::setCurrentUser({"B12902021", "顧客甲", "資工系"});
+    addToCart(store.name + "｜" + item.name);
+    addToCart(store.name + "｜" + item.name);
+    const std::string price = "$" + std::to_string(item.price * 2);
+    ASSERT_EQ(homeCartText(), "🛒 2 件 " + price);
+
+    // 另一個視窗：把甲那一行複製成乙的購物車，再加一行壞掉的
+    const std::string saved = common::readFile(cartPath).value_or("");
+    const std::size_t row = saved.find("B12902021");
+    ASSERT_NE(row, std::string::npos);
+    std::string bobRow = saved.substr(saved.rfind('\n', row) + 1);
+    bobRow = bobRow.substr(0, bobRow.find('\n') + 1);
+    bobRow.replace(bobRow.find("B12902021"), 9, "B12902022");
+    ASSERT_TRUE(common::writeFileAtomically(cartPath, saved + bobRow + "壞掉的一行|x|y\n"));
+
+    std::istringstream in("\n0\n");  // 首頁直接按 Enter 重新整理
+    std::ostringstream out;
+    ui::Io io{in, out};
+    std::vector<std::string> frames;
+    ui::runHome(io, [&](ui::Hotkeys& keys) {
+        ui::Block screen = ui::renderFrontend(keys);
+        frames.push_back(homeCartText());
+        return screen;
+    }, {"首頁", "Home"});
+    ASSERT_EQ(frames.size(), 2u);
+    EXPECT_EQ(frames[1], "🛒 2 件 " + price);  // 甲自己的購物車不變
+    EXPECT_EQ(cartPageSubtotal(), price);
+    account::setCurrentUser({"B12902022", "顧客乙", "資工系"});
+    EXPECT_EQ(homeCartText(), "🛒 2 件 " + price);  // 乙的購物車是另一個視窗剛存的
+    EXPECT_EQ(cartPageSubtotal(), price);
+
+    // 程式重開時讀到有壞行的檔：壞行略過、不會當掉，首頁跟購物車頁一致
+    cart::registerCartFeatures(cartPath, dir / "group_orders.txt", dir / "abandoned_meals.txt");
+    account::setCurrentUser({"B12902021", "顧客甲", "資工系"});
+    EXPECT_EQ(homeCartText(), "🛒 2 件 " + price);
+    EXPECT_EQ(cartPageSubtotal(), price);
+    account::setCurrentUser({"B12902023", "沒加過的人", "資工系"});
+    EXPECT_EQ(homeCartText(), "🛒 購物車是空的");
+}
