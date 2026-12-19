@@ -16,6 +16,7 @@
 #include "distance/distance.h"
 #include "distance/screen.h"
 #include "common/safe_file.h"
+#include "menu/screen.h"
 #include "payment/payment.h"
 #include "ui/app.h"
 #include "ui/widgets.h"
@@ -267,11 +268,13 @@ struct LocationFixture {
         std::filesystem::current_path(dir);
         ui::setLang(ui::Lang::Zh);
         ui::setAnimationsEnabled(false);
+        menu::registerMenuFeature();  // 暫存資料夾裡的 data/stores.txt（預設店家）
         distance::registerDistanceFeature();
     }
     ~LocationFixture() {
         account::logout();
         ui::setLocationProvider({});
+        menu::setHomeDistanceProvider({});
         ui::setAnimationsEnabled(true);
         std::filesystem::current_path(old);
         std::filesystem::remove_all(dir);
@@ -336,4 +339,105 @@ TEST(HomeLocationTest, BlankEnterShowsLocationChangedInOtherWindow) {
     ASSERT_EQ(frames.size(), 2u);
     EXPECT_EQ(frames[0], "公館");
     EXPECT_EQ(frames[1], "溫州街");
+}
+
+namespace {
+
+// 首頁第一張推薦卡（便當類第一家）的距離：「外送 $15 · 658 m」裡的 658
+int firstCardMeters() {
+    ui::Hotkeys keys;
+    std::string text;
+    for (const auto& line : ui::renderFrontend(keys)) {
+        text += locationPlain(line) + "\n";
+    }
+    std::smatch match;
+    return std::regex_search(text, match, std::regex("外送 \\$\\d+ · (\\d+) m")) ? std::stoi(match[1].str()) : -1;
+}
+
+// 距離設定頁（沒有外送中的訂單時）列出便當類第一家店：「店名：658 m｜步行…」
+int distancePageMeters(const std::string& storeName) {
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    distance::runDistanceScreen(io);
+    std::smatch match;
+    const std::string text = locationPlain(out.str());
+    return std::regex_search(text, match, std::regex(storeName + "：(\\d+) m")) ? std::stoi(match[1].str()) : -1;
+}
+
+const common::Store& firstBento() { return *menu::catalog().storesIn("便當").front(); }
+
+}  // namespace
+
+// 推薦卡的距離跟距離設定頁一樣（同一個起點、同一家店）；換位置、換顧客各算各的
+TEST(HomeDistanceTest, CardDistanceMatchesDistancePage) {
+    LocationFixture fixture("foodpanda_home_distance");
+    const std::string store = firstBento().name;
+    const int fromLibrary = firstCardMeters();
+    EXPECT_GT(fromLibrary, 0);
+    EXPECT_EQ(fromLibrary, distancePageMeters(store));  // 沒登入：台大總圖
+
+    distance::savePreference(distance::PREFERENCE_DEFAULT_PATH, "B12902061", "公館");
+    distance::savePreference(distance::PREFERENCE_DEFAULT_PATH, "B12902062", "118巷");
+    account::setCurrentUser({"B12902061", "顧客甲", "資工系"});
+    const int fromGongguan = firstCardMeters();
+    EXPECT_EQ(fromGongguan, distancePageMeters(store));
+    EXPECT_NE(fromGongguan, fromLibrary);
+    account::setCurrentUser({"B12902062", "顧客乙", "資工系"});
+    const int fromLane = firstCardMeters();
+    EXPECT_EQ(fromLane, distancePageMeters(store));
+    EXPECT_NE(fromLane, fromGongguan);
+    account::setCurrentUser({"B12902061", "顧客甲", "資工系"});
+    EXPECT_EQ(firstCardMeters(), fromGongguan);  // 乙的設定不影響甲
+}
+
+// 位置清單檔是空的或全是壞行：算不出距離，推薦卡沿用原本依商圈估算的距離，不會當掉
+TEST(HomeDistanceTest, BrokenOrEmptyLocationFileFallsBackToAreaEstimate) {
+    LocationFixture fixture("foodpanda_home_distance_broken");
+    const int areaEstimate = menu::homeCards(menu::catalog()).front().distanceM;  // 原本的顯示方式
+    std::filesystem::create_directories("data");
+    ASSERT_TRUE(common::writeFileAtomically(distance::LOCATION_DEFAULT_PATH, ""));
+    EXPECT_EQ(firstCardMeters(), areaEstimate);
+    ASSERT_TRUE(common::writeFileAtomically(distance::LOCATION_DEFAULT_PATH,
+                                            "壞掉的一行\nL|台大總圖|不是數字|121.5\nX|奇怪|1|2\n"));
+    ASSERT_TRUE(common::writeFileAtomically(distance::RULE_DEFAULT_PATH, "R|壞|掉\n"));
+    account::setCurrentUser({"B12902063", "顧客甲", "資工系"});
+    EXPECT_EQ(firstCardMeters(), areaEstimate);
+    // 位置檔被刪掉：distance 會重建預設檔，又算得出距離
+    std::filesystem::remove(distance::LOCATION_DEFAULT_PATH);
+    EXPECT_EQ(firstCardMeters(), distancePageMeters(firstBento().name));
+}
+
+// 另一個視窗改了位置，首頁直接按 Enter，推薦卡的距離跟著變
+TEST(HomeDistanceTest, BlankEnterUpdatesCardDistance) {
+    LocationFixture fixture("foodpanda_home_distance_refresh");
+    account::setCurrentUser({"B12902064", "顧客甲", "資工系"});
+    distance::savePreference(distance::PREFERENCE_DEFAULT_PATH, "B12902064", "公館");
+    const int before = firstCardMeters();
+    distance::savePreference(distance::PREFERENCE_DEFAULT_PATH, "B12902064", "118巷");
+    const int expectedAfter = firstCardMeters();
+    distance::savePreference(distance::PREFERENCE_DEFAULT_PATH, "B12902064", "公館");
+    ASSERT_NE(before, expectedAfter);
+
+    std::istringstream in("\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    std::vector<int> frames;
+    ui::runHome(io, [&](ui::Hotkeys& keys) {
+        ui::Block screen = ui::renderFrontend(keys);
+        std::string text;
+        for (const auto& line : screen) {
+            text += locationPlain(line) + "\n";
+        }
+        std::smatch match;
+        frames.push_back(std::regex_search(text, match, std::regex("外送 \\$\\d+ · (\\d+) m")) ? std::stoi(match[1].str())
+                                                                                            : -1);
+        if (frames.size() == 1) {
+            distance::savePreference(distance::PREFERENCE_DEFAULT_PATH, "B12902064", "118巷");  // 另一個視窗
+        }
+        return screen;
+    }, {"首頁", "Home"});
+    ASSERT_EQ(frames.size(), 2u);
+    EXPECT_EQ(frames[0], before);
+    EXPECT_EQ(frames[1], expectedAfter);
 }

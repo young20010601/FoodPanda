@@ -30,7 +30,7 @@ distance::registerDistanceFeature();
 | `distance.h` | `DistanceStore::findStoreLocation(...)` | 依精確店家座標、商圈座標順序取得地圖目的地 |
 | `distance.h` | `formatMapDiagram(origin, destination)` | 依座標產生北朝上的文字方格圖 |
 | `distance.h` | `savePreference/loadPreference` | 依學號保存已知起點名稱 |
-| `screen.h` | `registerDistanceFeature()` | 接上距離與外送地圖功能，並用 `ui::setLocationProvider` 提供首頁左上「📍 位置」 |
+| `screen.h` | `registerDistanceFeature()` | 接上距離與外送地圖功能，並用 `ui::setLocationProvider` 提供首頁左上「📍 位置」、用 `menu::setHomeDistanceProvider` 提供首頁推薦卡的距離 |
 | `screen.h` | `runDistanceScreen(io)` | 顯示文字距離與區域路線畫面 |
 
 ## 資料檔

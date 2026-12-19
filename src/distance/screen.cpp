@@ -267,6 +267,20 @@ void registerDistanceFeature() {
         store.load();
         return store.findLocation(name) != nullptr ? name : std::string("台大總圖");
     });
+    // 首頁推薦卡的距離：跟距離設定頁同一個起點（存的位置找不到就用台大總圖）、同一個 estimate；
+    // 起點或店家位置都找不到時回傳 nullopt，menu 會沿用原本的商圈估算
+    menu::setHomeDistanceProvider([](const common::Store& shop) -> std::optional<int> {
+        DistanceStore store;
+        store.load();
+        const Location* origin = store.findLocation(originName());
+        if (origin == nullptr) {
+            origin = store.findLocation("台大總圖");
+        }
+        if (origin == nullptr || store.findStoreLocation(shop.area, shop.id) == nullptr) {
+            return std::nullopt;
+        }
+        return store.estimate(*origin, shop.area, shop.id).distanceM;
+    });
 }
 
 }  // namespace distance

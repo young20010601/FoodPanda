@@ -58,3 +58,8 @@
 
 - `registerDistanceFeature` 用 `ui::setLocationProvider` 註冊：名稱跟距離設定頁的起點一樣，用 `loadPreference`（safe_file 的 `readFile`）讀目前登入顧客存的位置；沒登入、沒設定、檔案不存在或是空的、存的名稱不在位置清單裡，都顯示「台大總圖」。
 - 每次畫首頁（包含直接按 Enter）都重讀，另一個視窗剛改的位置馬上看得到。存的位置不是台大總圖時才用 `DistanceStore::load` 讀位置清單來檢查名稱（跟距離設定頁同一個函式）。原本的功能沒有改。
+
+## 首頁推薦卡的距離
+
+- `registerDistanceFeature` 用 `menu::setHomeDistanceProvider` 註冊：起點跟距離設定頁一樣（顧客存的位置，找不到就用台大總圖），用 `estimate` 算到店家的距離（公尺），跟距離設定頁顯示的一樣。
+- 位置清單讀不到可用的起點或店家位置時回傳 nullopt，首頁沿用 menu 原本的商圈估算；不會當掉。外送費不用這裡的估算，首頁跟結帳頁一樣依商圈固定收。
