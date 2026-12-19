@@ -26,6 +26,7 @@ struct OrderRecord {
     OrderStatus status = OrderStatus::Pending;
     int totalPrice = 0;
     int refunded = 0;  // 店家已同意的客訴退款（0 代表沒有）
+    std::string note{};  // 顧客下單時寫給這家店的備註（讀檔時用 order_notes 依逐店訂單編號查；空字串是沒寫）
 };
 
 // 載入單一店家的歷史訂單；檔案不存在時建立預設範例資料。

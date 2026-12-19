@@ -8,6 +8,7 @@
 
 #include "complaint/complaint.h"
 #include "order_history/order_history.h"
+#include "order_notes/order_notes.h"
 
 namespace {
 
@@ -154,4 +155,36 @@ TEST(OrderHistoryTest, ShowsAcceptedComplaintRefundOnly) {
 
     complaint::complaints() = complaint::ComplaintStore{};  // 不影響其他測試
     std::filesystem::remove(complaintPath);
+}
+
+TEST(OrderHistoryTest, LoadsCustomerNoteByStoreOrderId) {
+    TemporaryOrderFile file;
+    writeFile(file.path(),
+              "CUSTOMER_ORDERS|1|20\n"
+              "O|1|B12902001|2026-12-11 12:30|CASH|200|20|0|0|0|220|2\n"
+              "S|1|2|10|椰林雞腿便當|100|10|10|0|0|110|PAID\n"
+              "L|2|101|雞腿便當|100|1\n"
+              "S|1|3|10|椰林雞腿便當|100|10|10|0|0|110|COMPLETED\n"
+              "L|3|101|雞腿便當|100|1\n");
+    // 備註存到暫存檔，測試結束換回預設位置
+    const std::filesystem::path notesPath =
+        std::filesystem::temp_directory_path() / "foodpanda_order_history_notes.txt";
+    std::filesystem::remove(notesPath);
+    order_notes::setDataPath(notesPath);
+    struct NotesPathReset {
+        std::filesystem::path path;
+        ~NotesPathReset() {
+            order_notes::setDataPath(order_notes::DEFAULT_PATH);
+            std::filesystem::remove(path);
+        }
+    } notesPathReset{notesPath};
+    std::string error;
+    ASSERT_TRUE(order_notes::save(3, "放一樓警衛室", error)) << error;
+
+    std::vector<order_history::OrderRecord> orders;
+    ASSERT_TRUE(order_history::loadOrders(file.path(), 10, orders, error)) << error;
+    ASSERT_EQ(orders.size(), 2u);
+    for (const auto& order : orders) {
+        EXPECT_EQ(order.note, order.id == "#3" ? "放一樓警衛室" : "") << order.id;
+    }
 }
