@@ -128,7 +128,7 @@
 │   ├── order_history/   店家後台訂單歷史紀錄
 │   ├── order_notes/     訂單備註（後台待接訂單、📝 訂單備註顯示顧客備註；前台存備註用的函式）
 │   └── （模組資料夾）    一個模組一個資料夾，例如 cart/、menu/
-├── tests/               gtest 測試，一個模組一個檔案，例如 common_test.cpp、order_history_test.cpp
+├── tests/               gtest 測試，一個模組一個檔案，例如 common_test.cpp、order_history_test.cpp；test_environment.cpp 讓整個測試在暫存資料夾執行，不會改到 data/
 └── data/                程式執行時讀寫的資料，不進版控，程式會自動建立
 ```
 
