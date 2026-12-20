@@ -93,6 +93,8 @@ public:
     std::optional<int> add(OrderRecord order, std::string& error);
     bool markDelivering(int storeOrderId, int storeId, std::string& error);
     bool markCompleted(int storeOrderId, const std::string& studentId, std::string& error);
+    // 店家送達後在後台標記：外送中（DELIVERING）的單改成 COMPLETED，顧客沒按確認收餐訂單也會結束
+    bool markDeliveredByStore(int storeOrderId, int storeId, std::string& error);
     // 店家接單前（PAID）才能取消：顧客取消自己的訂單，或店家拒單；成功後改成 CANCELLED，支出統計不再算這家店的金額
     bool cancelByCustomer(int storeOrderId, const std::string& studentId, std::string& error);
     bool rejectByStore(int storeOrderId, int storeId, std::string& error);
@@ -113,6 +115,8 @@ private:
     bool reloadLocked(std::string& error);
     // studentId 不是空字串時檢查是這位顧客的訂單，storeId 不是 0 時檢查是這家店的訂單
     bool cancelStoreOrder(int storeOrderId, const std::string& studentId, int storeId, std::string& error);
+    // 同上的檢查方式，把外送中的單改成 COMPLETED（顧客確認收餐或店家標記送達）
+    bool completeStoreOrder(int storeOrderId, const std::string& studentId, int storeId, std::string& error);
 
     std::filesystem::path path_;
     // 上次讀到或寫出的檔案內容：重新讀檔時內容一樣就不動資料，呼叫端手上的指標不會失效

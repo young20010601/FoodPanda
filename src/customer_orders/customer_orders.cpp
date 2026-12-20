@@ -515,6 +515,15 @@ std::optional<int> OrderStore::add(OrderRecord order, std::string& error) {
 }
 
 bool OrderStore::markCompleted(int storeOrderId, const std::string& studentId, std::string& error) {
+    return !studentId.empty() && completeStoreOrder(storeOrderId, studentId, 0, error);
+}
+
+bool OrderStore::markDeliveredByStore(int storeOrderId, int storeId, std::string& error) {
+    return storeId > 0 && completeStoreOrder(storeOrderId, "", storeId, error);
+}
+
+bool OrderStore::completeStoreOrder(int storeOrderId, const std::string& studentId, int storeId,
+                                    std::string& error) {
     error.clear();
     if (!ready_) {
         error = "顧客訂單資料尚未成功載入。";
@@ -530,12 +539,17 @@ bool OrderStore::markCompleted(int storeOrderId, const std::string& studentId, s
         return false;
     }
     for (OrderRecord& order : orders_) {
-        if (order.studentId != studentId) {
-            continue;
-        }
         for (StoreOrder& store : order.stores) {
             if (store.id != storeOrderId) {
                 continue;
+            }
+            if ((!studentId.empty() && order.studentId != studentId) || (storeId != 0 && store.storeId != storeId)) {
+                error = "找不到這筆顧客訂單。";
+                return false;
+            }
+            if (store.status == OrderStatus::Cancelled) {
+                error = "這筆訂單已經取消。";
+                return false;
             }
             if (store.status == OrderStatus::Completed) {
                 error = "這筆店家訂單已確認完成。";

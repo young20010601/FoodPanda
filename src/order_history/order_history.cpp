@@ -11,11 +11,13 @@
 
 #include "common/input.h"
 #include "complaint/complaint.h"
+#include "customer_orders/customer_orders.h"
 #include "blacklist/screen.h"
 #include "blacklist/blacklist.h"
 #include "account/account.h"
 #include "order_notes/order_notes.h"
 #include "order_notes/screen.h"
+#include "pickup/pickup.h"
 #include "store_account/screen.h"
 #include "ui/features.h"
 
@@ -56,7 +58,8 @@ std::string money(int amount) {
     return "$" + digits;
 }
 
-void showOrderDetails(ui::Io& io, const OrderRecord& order) {
+void showOrderDetails(ui::Io& io, OrderRecord order, int storeId) {
+    std::string notice;
     ui::runScreen(io, [&](ui::Hotkeys& keys) {
         const std::vector<blacklist::BehaviorRecord> records =
             blacklist::store().recordsOf(order.studentId);
@@ -100,6 +103,25 @@ void showOrderDetails(ui::Io& io, const OrderRecord& order) {
                     actionIo, order.studentId, order.nickname, order.orderedAt);
             }) + " " + ui::t("查看／新增奧客紀錄", "View/add blacklist record"),
         });
+        // 外送中的單由店家標記送達，顧客沒按「確認收餐」訂單也會結束
+        if (order.status == OrderStatus::Delivering) {
+            lines.push_back(keys.add([&order, &notice, storeId](ui::Io&) {
+                const std::optional<int> storeOrderId = common::parseInt(order.id.substr(1));
+                std::string error;
+                if (storeOrderId && customer_orders::orders().markDeliveredByStore(*storeOrderId, storeId, error)) {
+                    order.status = OrderStatus::Completed;
+                    notice = ui::t("已標記送達，訂單完成。", "Marked as delivered. Order completed.");
+                    if (const auto* store = customer_orders::orders().findStoreOrder(*storeOrderId)) {
+                        pickup::notify(order.studentId, store->storeName, "餐點已送達，訂單完成");
+                    }
+                } else {
+                    notice = error.empty() ? ui::t("找不到這筆訂單。", "Order not found.") : error;
+                }
+            }) + " " + ui::t("標記已送達", "Mark as delivered"));
+        }
+        if (!notice.empty()) {
+            lines.push_back(ui::paint(notice, order.status == OrderStatus::Completed ? ui::color::GREEN : ui::color::RED));
+        }
         std::size_t width = ui::screenWidth();  // 跟畫面一樣寬，內容更寬時再加寬
         for (const auto& line : lines) {
             width = std::max(width, ui::displayWidth(line) + 4);
@@ -138,7 +160,7 @@ void showHistory(ui::Io& io, const std::filesystem::path& path, int storeId, std
         for (std::size_t i = begin; i < end; ++i) {
             const OrderRecord order = orders[i];
             rows.push_back({
-                keys.add([order](ui::Io& actionIo) { showOrderDetails(actionIo, order); }) + " 詳情",
+                keys.add([order, storeId](ui::Io& actionIo) { showOrderDetails(actionIo, order, storeId); }) + " 詳情",
                 order.id + (order.note.empty() ? "" : " 📝"),  // 有顧客備註的訂單加 📝，詳情裡看內容
                 order.nickname,
                 std::to_string(blacklist::store().recordCount(order.studentId)),
