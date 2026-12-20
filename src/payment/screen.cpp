@@ -1,5 +1,6 @@
 #include "payment/screen.h"
 
+#include <algorithm>
 #include <iomanip>
 #include <limits>
 #include <optional>
@@ -114,7 +115,7 @@ std::optional<int> chooseTip(ui::Io& io, int amountDue) {
         io.out << ui::paint(paymentErrorMessage(PaymentError::InvalidAmount), ui::color::RED) << '\n';
         return std::nullopt;
     }
-    const int maximumTip = std::numeric_limits<int>::max() - amountDue;
+    const int maximumTip = std::min(MAX_TIP, std::numeric_limits<int>::max() - amountDue);
     while (true) {
         const auto line = ui::readLine(
             io, ui::t("輸入小費整數金額（0 表示不給）> ", "Enter a whole-dollar tip (0 for none) > "));

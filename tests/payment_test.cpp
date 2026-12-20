@@ -197,6 +197,8 @@ TEST(PaymentTest, AddsOnlyNonnegativeTipsWithoutIntegerOverflow) {
     EXPECT_FALSE(payment::totalWithTip(-1, 0).has_value());
     EXPECT_FALSE(payment::totalWithTip(100, -1).has_value());
     EXPECT_FALSE(payment::totalWithTip(std::numeric_limits<int>::max(), 1).has_value());
+    EXPECT_TRUE(payment::totalWithTip(100, payment::MAX_TIP).has_value());
+    EXPECT_FALSE(payment::totalWithTip(100, payment::MAX_TIP + 1).has_value());
 }
 
 TEST(PaymentScreenTest, RepeatsTipPromptUntilAValidNonnegativeIntegerIsEntered) {
@@ -210,7 +212,7 @@ TEST(PaymentScreenTest, RepeatsTipPromptUntilAValidNonnegativeIntegerIsEntered) 
     ASSERT_TRUE(tip.has_value());
     EXPECT_EQ(*tip, 18);
     const std::string expectedRange =
-        "小費請輸入 0 到 " + std::to_string(std::numeric_limits<int>::max() - 100) + " 的整數";
+        "小費請輸入 0 到 " + std::to_string(payment::MAX_TIP) + " 的整數";
     EXPECT_NE(output.str().find(expectedRange), std::string::npos);
 }
 
