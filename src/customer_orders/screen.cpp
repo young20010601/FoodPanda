@@ -1,6 +1,8 @@
 #include "customer_orders/screen.h"
 
+#include <cstddef>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -14,6 +16,8 @@
 #include "complaint/complaint.h"
 #include "complaint/screen.h"
 #include "menu/screen.h"
+#include "order_notes/order_notes.h"
+#include "order_notes/screen.h"
 #include "ui/app.h"
 #include "ui/features.h"
 
@@ -141,12 +145,25 @@ void runOrderDetails(ui::Io& io, OrderStore& store, int orderId, const std::stri
                                     ui::color::BOLD));
         content.push_back("");
 
+        // 顧客下單時寫給店家的備註（存在 order_notes，依逐店訂單編號查）。每次重畫讀一次整個檔；
+        // 備註檔讀不到或格式錯誤時當作沒有備註，不影響訂單明細
+        std::string notesError;
+        const std::map<int, std::string> notes = order_notes::loadAll(notesError).value_or(std::map<int, std::string>{});
+        const std::size_t noteWidth = ui::screenWidth() > 16 ? ui::screenWidth() - 16 : 1;
+
         for (const StoreOrder& storeOrder : order->stores) {
             content.push_back(ui::paint("#" + std::to_string(storeOrder.id) + "  " + storeOrder.storeName,
                                         ui::color::BOLD));
             for (const OrderLine& item : storeOrder.items) {
                 content.push_back("  " + item.itemName + " ×" + std::to_string(item.quantity) + "  " +
                                   money(item.unitPrice) + ui::t("／份", " each"));
+            }
+            if (const auto note = notes.find(storeOrder.id); note != notes.end()) {
+                const ui::Block noteLines = order_notes::wrapNote(note->second, noteWidth);
+                for (std::size_t i = 0; i < noteLines.size(); ++i) {
+                    content.push_back((i == 0 ? "  📝 " + ui::t("備註：", "Note: ") : std::string(11, ' ')) +
+                                      noteLines[i]);
+                }
             }
             content.push_back("  " + ui::t("店家實付：", "Store total: ") + money(storeOrder.totalPaid) + "  " +
                               storeOrderStatusName(storeOrder.status));

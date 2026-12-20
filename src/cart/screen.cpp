@@ -21,6 +21,8 @@
 #include "common/input.h"
 #include "common/safe_file.h"
 #include "menu/screen.h"
+#include "order_notes/order_notes.h"
+#include "order_notes/screen.h"
 #include "payment/screen.h"
 #include "ranking/ranking.h"
 #include "customer_orders/customer_orders.h"
@@ -624,8 +626,10 @@ std::vector<int> allocateProportionally(int amount, const std::vector<int>& weig
     return allocations;
 }
 
+// notes：店家編號 → 給那家店的備註（結帳畫面每家店分開問），訂單存好後依逐店訂單編號存進 order_notes
 void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
-                             payment::PaymentMethod method, int tipAmount, std::string& notice) {
+                             payment::PaymentMethod method, int tipAmount,
+                             const std::map<int, std::string>& notes, std::string& notice) {
     const common::User* user = account::currentUser();
     if (user == nullptr) {
         notice = ui::t("請先登入顧客帳號。", "Log in to your customer account first.");
@@ -727,7 +731,8 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
     }
 
     std::string orderError;
-    if (!customer_orders::orders().add(std::move(order), orderError)) {
+    const std::optional<int> orderId = customer_orders::orders().add(std::move(order), orderError);
+    if (!orderId) {
         notice = ui::t("模擬付款成功，但訂單紀錄無法保存；購物車保留。請先確認資料檔，不要再次結帳。",
                        "The simulated payment succeeded, but the order could not be saved. The cart was kept; "
                        "check the data file and do not check out again.") +
@@ -735,12 +740,31 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         return;
     }
 
+    // 訂單已經成立，才存備註：add 回傳的是交易編號，備註要用每家店的逐店訂單編號。
+    // 備註存失敗不影響訂單，只在結果裡提醒，不要讓顧客重新結帳
+    std::string noteNotice;
+    if (const customer_orders::OrderRecord* saved = customer_orders::orders().find(*orderId)) {
+        for (const customer_orders::StoreOrder& store : saved->stores) {
+            const auto note = notes.find(store.storeId);
+            if (note == notes.end() || note->second.empty()) {
+                continue;
+            }
+            std::string noteError;
+            if (!order_notes::save(store.id, note->second, noteError)) {
+                noteNotice += " " + ui::t("但「", "The note for ") + store.storeName +
+                              ui::t("」的備註沒有存到。", " was not saved.");
+            }
+        }
+    } else if (std::any_of(notes.begin(), notes.end(), [](const auto& entry) { return !entry.second.empty(); })) {
+        noteNotice = " " + ui::t("但備註沒有存到。", "The notes were not saved.");
+    }
+
     const bool rankingUpdated = ranking::recordOrder(*user);
     std::string lockNotice;
     const auto locks = lockCartFiles(lockNotice);  // 搶不到鎖時跟存檔失敗一樣，提醒不要重複結帳
     customerCart.cart.clear();
     const bool cartSaved = locks && saveCustomerCarts();
-    notice = payment::paymentErrorMessage(payment::PaymentError::None);
+    notice = payment::paymentErrorMessage(payment::PaymentError::None) + noteNotice;
     const std::string budgetNotice = customer_orders::budgetAlert(user->studentId, schedule::nowTaipei());
     if (!budgetNotice.empty()) {
         notice += " " + budgetNotice;
@@ -923,7 +947,7 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
 }
 
 ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::string& notice,
-                         int& tipAmount, bool& tipSelected) {
+                         int& tipAmount, bool& tipSelected, std::map<int, std::string>& notes) {
     ui::Block content;
     if (!notice.empty()) {
         content.push_back(ui::paint(notice, ui::color::GRAY));
@@ -951,6 +975,15 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
                                ? ui::paint(" → " + money(store.deliveryPayable) + ui::t("（免運）", " (free)"),
                                            ui::color::GREEN)
                                : ""));
+        // 給這家店的備註（每家店分開寫），長備註切成好幾行才不會撐破框
+        const auto note = notes.find(store.storeId);
+        if (note != notes.end() && !note->second.empty()) {
+            const std::size_t noteWidth = ui::screenWidth() > 16 ? ui::screenWidth() - 16 : 1;
+            const ui::Block noteLines = order_notes::wrapNote(note->second, noteWidth);
+            for (std::size_t i = 0; i < noteLines.size(); ++i) {
+                content.push_back((i == 0 ? "  📝 " : "     ") + noteLines[i]);
+            }
+        }
     }
     content.push_back("");
     content.push_back(ui::t("原價（餐點＋運費）：", "Original (items + delivery): ") +
@@ -997,16 +1030,36 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
                           }
                       }) +
                       " " + ui::t("選擇／修改小費", "Choose / change tip"));
+    // 每家店一個備註選項（可以不寫）；直接按 Enter 清掉原本的備註，輸入結束（EOF）保留原本的
+    for (const StoreQuote& store : quote.stores) {
+        const bool hasNote = notes.count(store.storeId) > 0 && !notes.at(store.storeId).empty();
+        content.push_back(keys.add([&notes, storeId = store.storeId, storeName = store.storeName](ui::Io& io) {
+                              io.out << ui::paint(ui::t("給「", "Note for ") + storeName +
+                                                      ui::t("」的備註，最多 ", ", up to ") +
+                                                      std::to_string(order_notes::MAX_CHARS) +
+                                                      ui::t(" 個字；直接按 Enter 表示不寫",
+                                                            " characters; press Enter for no note"),
+                                                  ui::color::GRAY)
+                                     << '\n';
+                              const std::optional<std::string> note =
+                                  order_notes::askNote(io, ui::t("備註 > ", "Note > "));
+                              if (note) {
+                                  notes[storeId] = *note;
+                              }
+                          }) +
+                          " " + (hasNote ? ui::t("修改給「", "Change note for ") : ui::t("寫備註給「", "Add a note for ")) +
+                          store.storeName + ui::t("」", ""));
+    }
     if (tipSelected) {
-        content.push_back(keys.add([&customerCart, tipAmount, &notice](ui::Io& io) {
+        content.push_back(keys.add([&customerCart, tipAmount, &notes, &notice](ui::Io& io) {
                               completeCheckoutPayment(io, customerCart, payment::PaymentMethod::Cash,
-                                                      tipAmount, notice);
+                                                      tipAmount, notes, notice);
                           }) +
                           " " + ui::t("現金付款", "Pay with cash"));
-        content.push_back(keys.add([&customerCart, tipAmount, &notice](ui::Io& io) {
+        content.push_back(keys.add([&customerCart, tipAmount, &notes, &notice](ui::Io& io) {
                               completeCheckoutPayment(io, customerCart,
                                                       payment::PaymentMethod::CreditCard,
-                                                      tipAmount, notice);
+                                                      tipAmount, notes, notice);
                           }) +
                           " " + ui::t("信用卡付款", "Pay with credit card"));
     }
@@ -1354,6 +1407,7 @@ void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notic
 
     int tipAmount = 0;
     bool tipSelected = false;
+    std::map<int, std::string> notes;  // 店家編號 → 給那家店的備註，離開結帳畫面就不留
     // 用共用的畫面迴圈：直接按 Enter 重新整理、輸入 ~ 回首頁都跟其他畫面一樣；
     // 付款完成後（購物車清空）同一頁改顯示付款結果，按 0 離開
     ui::runScreen(io, [&](ui::Hotkeys& keys) {
@@ -1366,7 +1420,7 @@ void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notic
             content.push_back(ui::t("本次結帳已完成。", "Checkout is complete."));
             return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("付款結果", "Payment result"));
         }
-        ui::Block screen = renderCheckout(customerCart, keys, notice, tipAmount, tipSelected);
+        ui::Block screen = renderCheckout(customerCart, keys, notice, tipAmount, tipSelected, notes);
         notice.clear();
         return screen;
     });

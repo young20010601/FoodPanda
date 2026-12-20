@@ -58,6 +58,7 @@ struct Reservation {
     int itemDiscount = 0;     // 餐點折扣（例如合作店 9 折）
     int tip = 0;              // 小費（付款前顧客自己選，0 表示不給）
     std::string storeName{};  // 付款時的店名
+    std::string note{};       // 給店家的備註（order_notes::validate 檢查過；空字串是沒寫），送出成訂單時存進 order_notes
 };
 
 // 依目前菜單算總價；找不到的餐點（已下架）不算錢。store 是 nullptr 時回傳 0

@@ -1,7 +1,9 @@
 #include "order_history/order_history.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <system_error>
@@ -12,6 +14,8 @@
 #include "blacklist/screen.h"
 #include "blacklist/blacklist.h"
 #include "account/account.h"
+#include "order_notes/order_notes.h"
+#include "order_notes/screen.h"
 #include "store_account/screen.h"
 #include "ui/features.h"
 
@@ -66,13 +70,25 @@ void showOrderDetails(ui::Io& io, const OrderRecord& order) {
                 }
             }
         }
-        const ui::Block lines = {
+        ui::Block lines = {
             ui::t("顧客：", "Customer: ") + order.nickname,
             ui::t("奧客名：", "Blacklist names: ") + aliasSummary,
             ui::t("奧客紀錄：", "Blacklist records: ") +
                 std::to_string(records.size()) + ui::t(" 筆", " records"),
             ui::t("外送員：", "Courier: ") + order.courier,
             ui::t("餐點：", "Items: ") + order.items,
+        };
+        // 顧客備註：長備註切成好幾行（續行對齊在「備註：」後面），框不會被撐寬
+        if (order.note.empty()) {
+            lines.push_back(ui::t("備註：", "Note: ") + ui::paint(ui::t("（無備註）", "(none)"), ui::color::GRAY));
+        } else {
+            const std::size_t noteWidth = ui::screenWidth() > 16 ? ui::screenWidth() - 16 : 1;
+            const ui::Block noteLines = order_notes::wrapNote(order.note, noteWidth);
+            for (std::size_t i = 0; i < noteLines.size(); ++i) {
+                lines.push_back((i == 0 ? ui::t("備註：", "Note: ") : std::string(6, ' ')) + noteLines[i]);
+            }
+        }
+        lines.insert(lines.end(), {
             ui::t("訂餐時間：", "Ordered at: ") + order.orderedAt,
             ui::t("狀態：", "Status: ") + statusLabel(order.status),
             ui::t("總金額：", "Total: ") + money(order.totalPrice) +
@@ -83,7 +99,7 @@ void showOrderDetails(ui::Io& io, const OrderRecord& order) {
                 blacklist::runCustomerRecordScreen(
                     actionIo, order.studentId, order.nickname, order.orderedAt);
             }) + " " + ui::t("查看／新增奧客紀錄", "View/add blacklist record"),
-        };
+        });
         std::size_t width = ui::screenWidth();  // 跟畫面一樣寬，內容更寬時再加寬
         for (const auto& line : lines) {
             width = std::max(width, ui::displayWidth(line) + 4);
@@ -123,7 +139,7 @@ void showHistory(ui::Io& io, const std::filesystem::path& path, int storeId, std
             const OrderRecord order = orders[i];
             rows.push_back({
                 keys.add([order](ui::Io& actionIo) { showOrderDetails(actionIo, order); }) + " 詳情",
-                order.id,
+                order.id + (order.note.empty() ? "" : " 📝"),  // 有顧客備註的訂單加 📝，詳情裡看內容
                 order.nickname,
                 std::to_string(blacklist::store().recordCount(order.studentId)),
                 order.orderedAt,
@@ -141,6 +157,8 @@ void showHistory(ui::Io& io, const std::filesystem::path& path, int storeId, std
         while (std::getline(table, line)) {
             screen.push_back(std::move(line));
         }
+        screen.push_back(ui::paint(ui::t("📝 表示顧客有寫備註，開啟詳情查看", "📝 = the customer left a note; open details to read it"),
+                                   ui::color::GRAY));
         screen.push_back(ui::t("第 ", "Page ") + std::to_string(page + 1) + "/" + std::to_string(pageCount));
         if (page > 0) {
             screen.push_back(keys.add([&page](ui::Io&) { --page; }) + " " + ui::t("上一頁", "Previous page"));
@@ -198,6 +216,11 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
         return fail("資料檔第 1 行標題格式錯誤。");
     }
 
+    // 顧客備註存在 order_notes 自己的檔案，整份讀一次再依逐店訂單編號對應；
+    // 備註檔讀不到或格式錯誤時當作沒有備註，不影響訂單歷史
+    std::string notesError;
+    const std::map<int, std::string> notes = order_notes::loadAll(notesError).value_or(std::map<int, std::string>{});
+
     std::string studentId;
     std::string orderedAt;
     int currentStoreId = 0;
@@ -229,6 +252,9 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
         order.totalPrice = currentStoreTotal;
         const complaint::Complaint* refund = complaint::complaints().ofOrder(currentStoreOrderId);
         order.refunded = refund && refund->status == complaint::Status::Accepted ? refund->refund : 0;
+        if (const auto note = notes.find(currentStoreOrderId); note != notes.end()) {
+            order.note = note->second;
+        }
         orders.push_back(std::move(order));
         pendingStore = false;
         currentItemSummary.clear();

@@ -22,8 +22,10 @@ std::string statusText(customer_orders::OrderStatus status) {
                                                               : ui::t("待接單", "Waiting");
 }
 
+}  // namespace
+
 // 把備註切成每行不超過 width 個顯示寬度（中文字寬 2），框線不會被長備註撐破
-ui::Block wrap(const std::string& text, std::size_t width) {
+ui::Block wrapNote(const std::string& text, std::size_t width) {
     ui::Block lines;
     std::string current;
     std::size_t i = 0;
@@ -50,8 +52,6 @@ ui::Block wrap(const std::string& text, std::size_t width) {
     }
     return lines;
 }
-
-}  // namespace
 
 void runOrderNotesScreen(ui::Io& io, std::optional<int> storeId) {
     ui::runScreen(io, [storeId](ui::Hotkeys&) {
@@ -86,7 +86,7 @@ void runOrderNotesScreen(ui::Io& io, std::optional<int> storeId) {
             content.push_back(ui::paint("#" + std::to_string(entry.store->id), ui::color::BOLD) + "  " +
                               ui::paint(statusText(entry.store->status), ui::color::BLUE) + "  " +
                               entry.order->orderedAt + "  " + accept_orders::itemSummary(*entry.store));
-            const ui::Block noteLines = wrap(entry.note, noteWidth);
+            const ui::Block noteLines = wrapNote(entry.note, noteWidth);
             for (std::size_t i = 0; i < noteLines.size(); ++i) {
                 content.push_back((i == 0 ? "    📝 " : "       ") + noteLines[i]);
             }
@@ -102,6 +102,20 @@ void registerOrderNotesFeature() {
     }
     ui::registerFeature(ui::Feature::OrderNotes,
                         [](ui::Io& io) { runOrderNotesScreen(io, store_account::currentStoreId()); });
+}
+
+std::optional<std::string> askNote(ui::Io& io, const std::string& prompt) {
+    while (true) {
+        const std::optional<std::string> line = ui::readLine(io, prompt);
+        if (!line) {
+            return std::nullopt;  // 輸入結束：交給呼叫的人當作取消
+        }
+        std::string error;
+        if (const std::optional<std::string> note = validate(*line, error)) {
+            return note;  // 已去掉前後空白；空字串代表不寫備註
+        }
+        io.out << ui::paint(error + ui::t("，請重新輸入。", ". Please try again."), ui::color::RED) << '\n';
+    }
 }
 
 }  // namespace order_notes

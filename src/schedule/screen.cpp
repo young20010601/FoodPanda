@@ -13,6 +13,8 @@
 #include "common/input.h"
 #include "common/safe_file.h"
 #include "menu/screen.h"
+#include "order_notes/order_notes.h"
+#include "order_notes/screen.h"
 #include "payment/payment.h"
 #include "payment/screen.h"
 #include "pickup/pickup.h"
@@ -387,10 +389,27 @@ void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog,
         return;
     }
 
-    // 第 7 步：小費（跟購物車結帳一樣用 payment::chooseTip，輸入 0 表示不給）。
+    // 第 7 步：給店家的備註（order_notes::askNote 會檢查字數和禁止字元，不合規定請顧客重打）。
+    // 這一步直接按 Enter 是「不寫備註」，不是取消；輸入結束（EOF）才取消。
+    // 備註先存在預約裡，時間到了送出成訂單時才存進 order_notes（那時才有逐店訂單編號）
+    ui::clearScreen(io.out);
+    printBlock(io, ui::box({ui::t("第 7 步：要給店家的備註嗎？", "Step 7: a note for the store?"), "",
+                            ui::t("例如「不要香菜」「放一樓警衛室」，最多 ", "e.g. \"No cilantro\", up to ") +
+                                std::to_string(order_notes::MAX_CHARS) + ui::t(" 個字", " characters"),
+                            ui::paint(ui::t("（直接按 Enter 表示不寫備註）", "(Press Enter for no note)"),
+                                      ui::color::GRAY)},
+                           boxWidth(), ui::color::LINE, "⏰ " + title));
+    const std::optional<std::string> note = order_notes::askNote(io, ui::t("備註 > ", "Note > "));
+    if (!note) {
+        notice = cancelled;
+        return;
+    }
+    draft.note = *note;
+
+    // 第 8 步：小費（跟購物車結帳一樣用 payment::chooseTip，輸入 0 表示不給）。
     // 先清畫面、獨立一步顯示，提示和錯誤訊息不會跟上一步的確認提示擠在同一行
     ui::clearScreen(io.out);
-    printBlock(io, ui::box({ui::t("第 7 步：要給外送員小費嗎？", "Step 7: add a tip?"), "",
+    printBlock(io, ui::box({ui::t("第 8 步：要給外送員小費嗎？", "Step 8: add a tip?"), "",
                             ui::t("預約金額 ", "Booking total ") + money(draft.paid) +
                                 ui::t("，加上小費後用信用卡付款", "; the tip is added before paying by card")},
                            boxWidth(), ui::color::LINE, "⏰ " + title));
@@ -402,7 +421,7 @@ void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog,
     draft.tip = *tip;
     draft.paid += *tip;
 
-    // 第 8 步：付款
+    // 第 9 步：付款
     std::string payNotice;
     if (!payer(io, user.studentId, draft.paid, payNotice)) {
         // 付款失敗的原因用紅字，下一行說明沒有新增預約（notice 用 '\n' 分行顯示）
@@ -436,6 +455,12 @@ void showDetail(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& cata
     }
     if (r->paid > 0) {
         content.push_back(ui::paint(ui::t("已用信用卡付款 ", "Paid by card ") + money(r->paid), ui::color::GREEN));
+    }
+    // 備註最長 50 個中文字（100 欄），切成好幾行才不會撐破框
+    const ui::Block noteLines = order_notes::wrapNote(r->note, innerWidth() - 7);
+    for (std::size_t i = 0; i < noteLines.size(); ++i) {
+        content.push_back((i == 0 ? ui::paint(ui::t("備註   ", "Note   "), ui::color::GRAY) : std::string(7, ' ')) +
+                          noteLines[i]);
     }
     content.push_back("");
     content.push_back(ui::paint("1", ui::color::KEY) + " " +
@@ -578,15 +603,26 @@ bool submitAsOrder(const Reservation& r, std::string& error) {
         error = ui::t("這筆預約沒有付款明細。", "This booking has no payment record.");
         return false;
     }
-    if (!customer_orders::orders().add(std::move(*order), error)) {
+    const std::optional<int> orderId = customer_orders::orders().add(std::move(*order), error);
+    if (!orderId) {
         return false;
     }
-    // 訂單已經存好；排行榜和通知失敗不影響訂單，不重送（重送會變成兩筆訂單）
+    // 訂單已經存好；備註、排行榜和通知失敗不影響訂單，不重送（重送會變成兩筆訂單）
+    // 備註要用逐店訂單編號存（add 回傳的是交易編號），預約只有一家店
+    bool noteSaved = true;
+    if (!r.note.empty()) {
+        const customer_orders::OrderRecord* saved = customer_orders::orders().find(*orderId);
+        std::string noteError;
+        noteSaved = saved != nullptr && !saved->stores.empty() &&
+                    order_notes::save(saved->stores.front().id, r.note, noteError);
+    }
     if (const auto user = account::findUser(account::DEFAULT_PATH, r.studentId)) {
         ranking::recordOrder(*user);
     }
     pickup::notify(r.studentId, r.storeName,
-                   ui::t("預約的訂單已送出，到「訂單與記帳」查看", "Your booked order was sent. See Orders."));
+                   noteSaved ? ui::t("預約的訂單已送出，到「訂單與記帳」查看", "Your booked order was sent. See Orders.")
+                             : ui::t("預約的訂單已送出，但備註沒有存到，到「訂單與記帳」查看",
+                                     "Your booked order was sent, but the note was not saved. See Orders."));
     return true;
 }
 
