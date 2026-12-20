@@ -14,6 +14,7 @@
 #include "account/account.h"
 #include "common/input.h"
 #include "common/safe_file.h"
+#include "schedule/schedule.h"
 
 namespace cart {
 
@@ -21,7 +22,8 @@ namespace {
 
 constexpr char GROUP_SEPARATOR = '|';
 constexpr const char* GROUP_FILE_HEADER = "GROUP_ORDERS|1";
-constexpr const char* ABANDONED_MEAL_FILE_HEADER = "ABANDONED_MEALS|1";
+// 版本 2 的刊登列多了最後一欄「刊登時間」；版本 1（加上每月次數限制前）的檔案照樣讀得懂
+constexpr const char* ABANDONED_MEAL_FILE_HEADER = "ABANDONED_MEALS|2";
 
 bool validLine(const CartLine& line) {
     return line.storeId > 0 && !line.storeName.empty() && line.itemId > 0 && !line.itemName.empty() &&
@@ -388,10 +390,12 @@ bool AbandonedMealStore::load(const std::filesystem::path& path, std::string& er
         line.pop_back();
     }
     const std::vector<std::string> header = splitFields(line);
-    if (header.size() != 3 || header[0] != "ABANDONED_MEALS" || header[1] != "1") {
+    if (header.size() != 3 || header[0] != "ABANDONED_MEALS" || (header[1] != "1" && header[1] != "2")) {
         error = "棄單餐點資料檔格式無法辨識，原檔未覆寫。";
         return false;
     }
+    // 版本 1 每列 9 欄（沒有刊登時間）；版本 2 每列 10 欄，最後一欄是刊登時間（舊刊登存回去時是空的）
+    const std::size_t offerFields = header[1] == "1" ? 9 : 10;
     const auto parsedNextOfferId = common::parseInt(header[2]);
     if (!parsedNextOfferId || *parsedNextOfferId < 1) {
         error = "棄單餐點資料檔的編號無效，原檔未覆寫。";
@@ -410,7 +414,7 @@ bool AbandonedMealStore::load(const std::filesystem::path& path, std::string& er
         }
 
         const std::vector<std::string> fields = splitFields(line);
-        if (fields.size() != 9 || fields[0] != "M") {
+        if (fields.size() != offerFields || fields[0] != "M") {
             error = "棄單餐點資料列無效，原檔未覆寫。";
             return false;
         }
@@ -426,8 +430,13 @@ bool AbandonedMealStore::load(const std::filesystem::path& path, std::string& er
             error = "棄單餐點資料列無效，原檔未覆寫。";
             return false;
         }
+        const std::string publishedAt = offerFields == 10 ? fields[9] : "";
+        if (!publishedAt.empty() && !schedule::parseTime(publishedAt)) {
+            error = "棄單餐點的刊登時間無效，原檔未覆寫。";
+            return false;
+        }
         loadedOffers.push_back({*id, fields[2], fields[3], *storeId, fields[7], *itemId, fields[8],
-                                *originalPrice});
+                                *originalPrice, publishedAt});
         maximumId = std::max(maximumId, *id);
     }
     if (file.bad()) {
@@ -482,7 +491,8 @@ bool AbandonedMealStore::save() const {
         file << "M" << GROUP_SEPARATOR << offer.id << GROUP_SEPARATOR << offer.sellerStudentId
              << GROUP_SEPARATOR << offer.buyerStudentId << GROUP_SEPARATOR << offer.storeId
              << GROUP_SEPARATOR << offer.itemId << GROUP_SEPARATOR << offer.originalPrice
-             << GROUP_SEPARATOR << offer.storeName << GROUP_SEPARATOR << offer.itemName << '\n';
+             << GROUP_SEPARATOR << offer.storeName << GROUP_SEPARATOR << offer.itemName << GROUP_SEPARATOR
+             << offer.publishedAt << '\n';
     }
     if (!common::writeFileAtomically(path_, file.str())) {
         return false;
@@ -493,15 +503,28 @@ bool AbandonedMealStore::save() const {
 
 std::optional<int> AbandonedMealStore::publish(const std::string& sellerStudentId, int storeId,
                                                const std::string& storeName, int itemId,
-                                               const std::string& itemName, int originalPrice) {
+                                               const std::string& itemName, int originalPrice,
+                                               const std::string& publishedAt) {
     if (!storageReady_ || !account::isValidStudentId(sellerStudentId) || storeId <= 0 || itemId <= 0 ||
         !validAbandonedMealText(storeName) || !validAbandonedMealText(itemName) || originalPrice <= 0 ||
-        nextOfferId_ == std::numeric_limits<int>::max()) {
+        !schedule::parseTime(publishedAt) || nextOfferId_ == std::numeric_limits<int>::max()) {
+        return std::nullopt;
+    }
+    // 每月次數限制放在這裡（不只在畫面檢查）：兩個視窗同時刊登時，鎖內重讀後再算一次才準
+    if (publishedInMonth(sellerStudentId, publishedAt.substr(0, 7)) >= MAX_ABANDONED_MEALS_PER_MONTH) {
         return std::nullopt;
     }
     const int id = nextOfferId_++;
-    offers_.push_back({id, sellerStudentId, "", storeId, storeName, itemId, itemName, originalPrice});
+    offers_.push_back({id, sellerStudentId, "", storeId, storeName, itemId, itemName, originalPrice, publishedAt});
     return id;
+}
+
+int AbandonedMealStore::publishedInMonth(const std::string& sellerStudentId, const std::string& yearMonth) const {
+    // 「YYYY-MM-DD HH:MM」的前 7 個字就是「YYYY-MM」；舊刊登沒有時間，不算
+    return static_cast<int>(std::count_if(offers_.begin(), offers_.end(), [&](const AbandonedMealOffer& offer) {
+        return offer.sellerStudentId == sellerStudentId && offer.publishedAt.size() >= 7 &&
+               offer.publishedAt.compare(0, 7, yearMonth) == 0;
+    }));
 }
 
 AbandonedMealResult AbandonedMealStore::purchase(int offerId, const std::string& buyerStudentId) {

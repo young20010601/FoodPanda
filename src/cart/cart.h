@@ -10,6 +10,7 @@
 namespace cart {
 
 constexpr int FREE_SHIPPING_THRESHOLD = 179;
+constexpr int MAX_ABANDONED_MEALS_PER_MONTH = 3;  // 每位顧客每個月（台灣時間的日曆月）最多刊登幾份棄單餐點
 
 struct CartLine {
     int storeId = 0;
@@ -135,6 +136,8 @@ struct AbandonedMealOffer {
     int itemId = 0;
     std::string itemName;
     int originalPrice = 0;
+    // 刊登時間（台灣時間「YYYY-MM-DD HH:MM」），用來算每月刊登次數；加上次數限制前的舊刊登是空字串、不算次數
+    std::string publishedAt{};
 
     bool available() const { return buyerStudentId.empty(); }
 };
@@ -158,8 +161,13 @@ public:
     // 有重新讀回傳 true（之前拿到的 AbandonedMealOffer 指標會失效）
     bool reload();
 
+    // 刊登一份棄單餐點；publishedAt 是台灣時間「YYYY-MM-DD HH:MM」。
+    // 這位顧客在 publishedAt 那個月已經刊登 MAX_ABANDONED_MEALS_PER_MONTH 份時不刊登，回傳 nullopt
     std::optional<int> publish(const std::string& sellerStudentId, int storeId, const std::string& storeName,
-                               int itemId, const std::string& itemName, int originalPrice);
+                               int itemId, const std::string& itemName, int originalPrice,
+                               const std::string& publishedAt);
+    // 這位顧客在 yearMonth（「YYYY-MM」）刊登了幾份（已被買走的也算）
+    int publishedInMonth(const std::string& sellerStudentId, const std::string& yearMonth) const;
     AbandonedMealResult purchase(int offerId, const std::string& buyerStudentId);
     AbandonedMealResult cancelPurchase(int offerId, const std::string& buyerStudentId);
     AbandonedMealResult remove(int offerId, const std::string& sellerStudentId);
