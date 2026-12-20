@@ -65,8 +65,9 @@ public:
     bool removeRecord(int recordId, int storeId);
 
 private:
-    // 呼叫前要先拿到鎖：檔案內容跟上次讀到／寫出的不一樣才重新讀；讀成功才換掉記憶體資料
-    void reloadLocked();
+    // 呼叫前要先拿到鎖：檔案內容跟上次讀到／寫出的不一樣才重新讀；讀成功才換掉記憶體資料。
+    // 檔案有內容卻讀不懂（格式錯誤）時回傳 false，呼叫端不能存檔，否則會用手上不完整的資料蓋掉原檔
+    bool reloadLocked();
 
     std::filesystem::path path_;
     mutable std::string snapshot_;
