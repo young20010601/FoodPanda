@@ -1,5 +1,6 @@
 #include "cart/cart.h"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -13,6 +14,8 @@
 #include "account/account.h"
 #include "cart/screen.h"
 #include "common/safe_file.h"
+#include "complaint/complaint.h"
+#include "complaint/screen.h"
 #include "customer_orders/customer_orders.h"
 #include "customer_orders/screen.h"
 #include "menu/screen.h"
@@ -50,6 +53,64 @@ cart::CartLine tea(int quantity, int price = 50) {
     return {2, "測試飲料店", 201, "紅茶", price, quantity};
 }
 
+namespace {
+
+// 棄單畫面測試共用：暫存資料夾、菜單、購物車、訂單、客訴都指到暫存檔
+struct AbandonedScreenFixture {
+    std::filesystem::path dir;
+    explicit AbandonedScreenFixture(const std::string& name)
+        : dir(std::filesystem::temp_directory_path() / name) {
+        std::filesystem::remove_all(dir);
+        ui::setLang(ui::Lang::Zh);
+        menu::registerMenuFeature(dir / "stores.txt");
+        cart::registerCartFeatures(dir / "cart_data.txt", dir / "group_orders.txt", dir / "abandoned_meals.txt");
+        customer_orders::registerCustomerOrdersFeature(dir / "customer_orders.txt");
+        complaint::registerComplaintFeature(dir / "complaints.txt");
+    }
+    ~AbandonedScreenFixture() {
+        account::logout();
+        std::filesystem::remove_all(dir);
+        ui::setLang(ui::Lang::Zh);
+    }
+};
+
+// 幫 studentId 下一筆單：第一家店的第一個餐點 quantity 份，回傳逐店訂單編號；accepted 時店家已接單
+int placeOrder(const std::string& studentId, const std::string& orderedAt, int quantity, bool accepted) {
+    const common::Store& store = menu::catalog().stores().front();
+    const common::MenuItem& item = store.items.front();
+    customer_orders::OrderRecord order;
+    order.studentId = studentId;
+    order.orderedAt = orderedAt;
+    order.itemSubtotal = item.price * quantity;
+    order.totalPaid = item.price * quantity;
+    customer_orders::StoreOrder storeOrder;
+    storeOrder.storeId = store.id;
+    storeOrder.storeName = store.name;
+    storeOrder.itemSubtotal = item.price * quantity;
+    storeOrder.totalPaid = item.price * quantity;
+    storeOrder.items.push_back({item.id, item.name, item.price, quantity});
+    order.stores.push_back(storeOrder);
+    std::string error;
+    const auto id = customer_orders::orders().add(order, error);
+    EXPECT_TRUE(id.has_value()) << error;
+    const int storeOrderId = customer_orders::orders().find(*id)->stores.front().id;
+    if (accepted) {
+        EXPECT_TRUE(customer_orders::orders().markDelivering(storeOrderId, store.id, error)) << error;
+    }
+    return storeOrderId;
+}
+
+std::string runAbandonedScreen(const std::string& input) {
+    std::istringstream in(input);
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::openFeature(io, ui::Feature::AbandonedDeals);
+    return out.str();
+}
+
+std::string today() { return schedule::formatTime(schedule::nowTaipei()); }
+
+}  // namespace
 TEST(CartScreenTest, PublishesAndPurchasesPreparedMealAtEightyPercent) {
     const std::filesystem::path dir =
         std::filesystem::temp_directory_path() / "foodpanda_abandoned_meal_screen_test";
@@ -69,13 +130,17 @@ TEST(CartScreenTest, PublishesAndPurchasesPreparedMealAtEightyPercent) {
     const std::filesystem::path groupPath = dir / "group_orders.txt";
     const std::filesystem::path offersPath = dir / "abandoned_meals.txt";
     cart::registerCartFeatures(cartPath, groupPath, offersPath);
+    customer_orders::registerCustomerOrdersFeature(dir / "customer_orders.txt");
+    complaint::registerComplaintFeature(dir / "complaints.txt");
     ASSERT_FALSE(menu::catalog().stores().empty());
     const common::Store& selectedStore = menu::catalog().stores().front();
     ASSERT_FALSE(selectedStore.items.empty());
     const common::MenuItem& selectedItem = selectedStore.items.front();
 
+    // 甲今天訂了這份餐點、店家已接單，才能刊登成棄單（刊登、選餐點、確認）
     account::setCurrentUser({"B12902001", "顧客甲", "資工系"});
-    std::istringstream sellerInput("1\n1\n1\n1\n0\n");
+    placeOrder("B12902001", today(), 1, true);
+    std::istringstream sellerInput("1\n1\n1\n0\n");
     std::ostringstream sellerOutput;
     ui::Io sellerIo{sellerInput, sellerOutput};
     ui::openFeature(sellerIo, ui::Feature::AbandonedDeals);
@@ -601,7 +666,7 @@ TEST(AbandonedMealStoreTest, PublishesAtEightyPercentAndPreventsDuplicatePurchas
     cart::AbandonedMealStore store;
     std::string error;
     ASSERT_TRUE(store.load(dir / "abandoned_meals.txt", error)) << error;
-    const auto offerId = store.publish("B12902001", 1, "測試便當店", 101, "招牌便當", 100, "2026-12-20 12:00");
+    const auto offerId = store.publish("B12902001", 1, "測試便當店", 101, "招牌便當", 100, "2026-12-20 12:00", 1, 1);
     ASSERT_TRUE(offerId.has_value());
     EXPECT_EQ(cart::abandonedMealPrice(100), 80);
     EXPECT_EQ(store.purchase(*offerId, "B12902001"), cart::AbandonedMealResult::OwnOffer);
@@ -1025,7 +1090,7 @@ TEST(CartScreenTest, OtherWindowsCartGroupAndMealsAreKeptAndVisible) {
     cart::AbandonedMealStore otherMeals;
     ASSERT_TRUE(otherMeals.load(mealsPath, error)) << error;
     ASSERT_TRUE(otherMeals.publish("B12902002", store->id, store->name, items[1]->id, "乙的棄單餐點", 100,
-                                   schedule::formatTime(schedule::nowTaipei())));
+                                   schedule::formatTime(schedule::nowTaipei()), 1, 1));
     ASSERT_TRUE(otherMeals.save());
 
     // 甲再加一道：存檔前先重新讀檔，乙的購物車還在
@@ -1314,8 +1379,9 @@ TEST(AbandonedMealStoreTest, LimitsThreeListingsPerSellerPerCalendarMonth) {
     cart::AbandonedMealStore store;
     std::string error;
     ASSERT_TRUE(store.load(dir / "abandoned_meals.txt", error)) << error;
-    const auto publishAt = [&store](const std::string& seller, const std::string& time) {
-        return store.publish(seller, 1, "測試便當店", 101, "招牌便當", 100, time);
+    int nextSourceOrder = 1;  // 每次用不同的來源訂單，只測每月次數
+    const auto publishAt = [&store, &nextSourceOrder](const std::string& seller, const std::string& time) {
+        return store.publish(seller, 1, "測試便當店", 101, "招牌便當", 100, time, nextSourceOrder++, 1);
     };
     const auto first = publishAt("B12902001", "2026-12-01 00:00");
     ASSERT_TRUE(first.has_value());
@@ -1333,8 +1399,8 @@ TEST(AbandonedMealStoreTest, LimitsThreeListingsPerSellerPerCalendarMonth) {
     // 刊登時間存檔讀回不變，次數也一樣
     ASSERT_TRUE(store.save());
     const std::string contents = common::readFile(dir / "abandoned_meals.txt").value_or("");
-    EXPECT_EQ(contents.rfind("ABANDONED_MEALS|2|", 0), 0u);
-    EXPECT_NE(contents.find("|測試便當店|招牌便當|2026-12-01 00:00\n"), std::string::npos);
+    EXPECT_EQ(contents.rfind("ABANDONED_MEALS|3|", 0), 0u);
+    EXPECT_NE(contents.find("|測試便當店|招牌便當|2026-12-01 00:00|1\n"), std::string::npos);
     cart::AbandonedMealStore reloaded;
     ASSERT_TRUE(reloaded.load(dir / "abandoned_meals.txt", error)) << error;
     EXPECT_EQ(reloaded.publishedInMonth("B12902001", "2026-12"), 3);
@@ -1360,9 +1426,22 @@ TEST(AbandonedMealStoreTest, ReadsVersionOneFileAndRejectsBadPublishTime) {
     ASSERT_NE(store.find(1), nullptr);
     EXPECT_EQ(store.find(1)->publishedAt, "");
     EXPECT_EQ(store.publishedInMonth("B12902001", "2026-12"), 0);
-    ASSERT_TRUE(store.save());  // 存回去變版本 2，舊刊登的時間欄是空的
+    EXPECT_EQ(store.find(1)->sourceStoreOrderId, 0);
+    ASSERT_TRUE(store.save());  // 存回去變版本 3，舊刊登的時間欄是空的、來源訂單是 0
     EXPECT_EQ(common::readFile(path).value_or(""),
-              "ABANDONED_MEALS|2|2\nM|1|B12902001||1|101|100|測試店|招牌便當|\n");
+              "ABANDONED_MEALS|3|2\nM|1|B12902001||1|101|100|測試店|招牌便當||0\n");
+
+    // 版本 2（有刊登時間、沒有來源訂單）也讀得懂
+    std::ofstream(path, std::ios::trunc) << "ABANDONED_MEALS|2|2\nM|1|B12902001||1|101|100|測試店|招牌便當|2026-12-20 12:00\n";
+    cart::AbandonedMealStore versionTwo;
+    ASSERT_TRUE(versionTwo.load(path, error)) << error;
+    EXPECT_EQ(versionTwo.find(1)->publishedAt, "2026-12-20 12:00");
+    EXPECT_EQ(versionTwo.find(1)->sourceStoreOrderId, 0);
+
+    // 來源訂單編號不是非負整數：整份拒絕載入
+    std::ofstream(path, std::ios::trunc) << "ABANDONED_MEALS|3|2\nM|1|B12902001||1|101|100|測試店|招牌便當||-1\n";
+    cart::AbandonedMealStore badSource;
+    EXPECT_FALSE(badSource.load(path, error));
 
     // 刊登時間格式不對：整份拒絕載入、不覆寫原檔
     const std::string broken = "ABANDONED_MEALS|2|2\nM|1|B12902001||1|101|100|測試店|招牌便當|12月20日\n";
@@ -1373,31 +1452,106 @@ TEST(AbandonedMealStoreTest, ReadsVersionOneFileAndRejectsBadPublishTime) {
     EXPECT_EQ(common::readFile(path).value_or(""), broken);
 }
 
-TEST(CartScreenTest, FourthListingInAMonthIsBlockedAndOwnListingCannotBeBought) {
+// 每份訂過的餐點只能刊登一次：同一筆訂單訂 2 份最多刊登 2 次，別的餐點、別的訂單各自計算；沒有來源訂單不能刊登
+TEST(AbandonedMealStoreTest, ListsEachOrderedPortionOnlyOnce) {
     const std::filesystem::path dir =
-        std::filesystem::temp_directory_path() / "foodpanda_abandoned_meal_limit_screen_test";
+        std::filesystem::temp_directory_path() / "foodpanda_abandoned_meal_source_test";
     std::filesystem::remove_all(dir);
     struct Cleanup {
         std::filesystem::path path;
-        ~Cleanup() {
-            account::logout();
-            std::filesystem::remove_all(path);
-            ui::setLang(ui::Lang::Zh);
-        }
+        ~Cleanup() { std::filesystem::remove_all(path); }
     } cleanup{dir};
 
-    ui::setLang(ui::Lang::Zh);
-    menu::registerMenuFeature(dir / "stores.txt");
-    cart::registerCartFeatures(dir / "cart_data.txt", dir / "group_orders.txt", dir / "abandoned_meals.txt");
-    ASSERT_FALSE(menu::catalog().stores().empty());
+    cart::AbandonedMealStore store;
+    std::string error;
+    ASSERT_TRUE(store.load(dir / "abandoned_meals.txt", error)) << error;
+    const std::string now = "2026-12-20 12:00";
+    EXPECT_TRUE(store.publish("B12902001", 1, "測試便當店", 101, "招牌便當", 100, now, 5, 2).has_value());
+    const auto second = store.publish("B12902001", 1, "測試便當店", 101, "招牌便當", 100, now, 5, 2);
+    ASSERT_TRUE(second.has_value());
+    EXPECT_EQ(store.listedFromOrder(5, 101), 2);
+    EXPECT_FALSE(store.publish("B12902001", 1, "測試便當店", 101, "招牌便當", 100, now, 5, 2).has_value());
+    EXPECT_TRUE(store.publish("B12902001", 1, "測試便當店", 102, "排骨便當", 110, now, 5, 1).has_value());
+    EXPECT_FALSE(store.publish("B12902001", 1, "測試便當店", 101, "招牌便當", 100, now, 0, 1).has_value());
+    EXPECT_FALSE(store.publish("B12902001", 1, "測試便當店", 101, "招牌便當", 100, now, 6, 0).has_value());
+    // 存檔失敗時撤回的刊登不算：撤回後那一份可以再刊登
+    ASSERT_EQ(store.remove(*second, "B12902001"), cart::AbandonedMealResult::Ok);
+    EXPECT_EQ(store.listedFromOrder(5, 101), 1);
 
-    // 自己的刊登沒有購買按鈕，所以刊登一直是 1 號：連續刊登 3 次 → 第 4 次按刊登被擋 → 離開
+    ASSERT_TRUE(store.save());
+    cart::AbandonedMealStore reloaded;
+    ASSERT_TRUE(reloaded.load(dir / "abandoned_meals.txt", error)) << error;
+    EXPECT_EQ(reloaded.listedFromOrder(5, 101), 1);
+    EXPECT_EQ(reloaded.listedFromOrder(5, 102), 1);
+}
+
+
+// 只能刊登自己今天的訂單裡、店家已接單、沒有客訴的餐點，每份一次；不能從菜單隨便挑
+TEST(CartScreenTest, ListsOnlyOwnAcceptedMealsFromToday) {
+    AbandonedScreenFixture fixture("foodpanda_abandoned_meal_source_screen_test");
+    ASSERT_FALSE(menu::catalog().stores().empty());
+    const std::string me = "B12902001";
+    const std::string noMeals = "目前沒有可以刊登的餐點";
+    account::setCurrentUser({me, "顧客甲", "資工系"});
+
+    // 沒有訂單；別人的訂單；店家還沒接單；昨天的訂單：都不能刊登
+    EXPECT_NE(runAbandonedScreen("1\n0\n").find(noMeals), std::string::npos);
+    placeOrder("B12902002", today(), 1, true);
+    const int waiting = placeOrder(me, today(), 1, false);
+    const auto yesterday = schedule::formatTime(schedule::nowTaipei() - std::chrono::hours{24});
+    placeOrder(me, yesterday, 1, true);
+    EXPECT_NE(runAbandonedScreen("1\n0\n").find(noMeals), std::string::npos);
+
+    // 店家接單後：列出這份餐點，訂 2 份可以刊登 2 次，第 3 次就沒有可刊登的了
+    std::string error;
+    ASSERT_TRUE(customer_orders::orders().markDelivering(waiting, menu::catalog().stores().front().id, error));
+    const int twoPortions = placeOrder(me, today(), 2, true);
+    // 清單順序不寫死：先看清單，用訂單編號找出那一列的號碼
+    const std::string listing = runAbandonedScreen("1\n0\n0\n");
+    std::smatch row;
+    ASSERT_TRUE(std::regex_search(listing, row,
+                                  std::regex("(\\d+)\\. [^\\n]*（訂單 #" + std::to_string(twoPortions) +
+                                             "，還可以刊登 2 份）")))
+        << listing;
+    const std::string pick = row[1].str();
+    const std::string listed = runAbandonedScreen("1\n" + pick + "\n1\n1\n" + pick + "\n1\n0\n");
+    EXPECT_NE(listed.find("還可以刊登 1 份"), std::string::npos);
+    EXPECT_NE(listed.find("餐點已刊登"), std::string::npos);
+    // 2 份都刊登了：清單裡不會再出現這筆訂單（另一筆訂單的餐點還在）
+    const std::string after = runAbandonedScreen("1\n0\n0\n");
+    EXPECT_EQ(after.find("訂單 #" + std::to_string(twoPortions)), std::string::npos);
+    EXPECT_NE(after.find("訂單 #" + std::to_string(waiting)), std::string::npos);
+    cart::AbandonedMealStore saved;
+    ASSERT_TRUE(saved.load(fixture.dir / "abandoned_meals.txt", error)) << error;
+    EXPECT_EQ(saved.listedFromOrder(twoPortions, menu::catalog().stores().front().items.front().id), 2);
+    EXPECT_EQ(saved.offers().front().sourceStoreOrderId, twoPortions);
+    EXPECT_EQ(saved.offers().front().originalPrice, menu::catalog().stores().front().items.front().price);
+
+    // 已經申請客訴的訂單不能刊登（不能拿了退款又把餐點賣掉）
+    AbandonedScreenFixture fresh("foodpanda_abandoned_meal_complaint_screen_test");
+    account::setCurrentUser({me, "顧客甲", "資工系"});
+    const int complained = placeOrder(me, today(), 1, true);
+    complaint::Complaint draft;
+    draft.studentId = me;
+    draft.orderId = complained;
+    draft.storeId = menu::catalog().stores().front().id;
+    draft.time = schedule::nowTaipei();
+    draft.category = complaint::Category::Food;
+    draft.description = "餐點不新鮮";
+    draft.refund = 0;
+    ASSERT_NE(complaint::complaints().add(draft), 0);
+    EXPECT_NE(runAbandonedScreen("1\n0\n").find(noMeals), std::string::npos);
+}
+
+TEST(CartScreenTest, FourthListingInAMonthIsBlockedAndOwnListingCannotBeBought) {
+    AbandonedScreenFixture fixture("foodpanda_abandoned_meal_limit_screen_test");
+    ASSERT_FALSE(menu::catalog().stores().empty());
+    // 今天訂了 4 份、店家已接單：份數夠，只測每月次數
     account::setCurrentUser({"B12902001", "顧客甲", "資工系"});
-    std::istringstream in("1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n0\n");
-    std::ostringstream out;
-    ui::Io io{in, out};
-    ui::openFeature(io, ui::Feature::AbandonedDeals);
-    const std::string text = out.str();
+    placeOrder("B12902001", today(), 4, true);
+
+    // 自己的刊登沒有購買按鈕，所以刊登一直是 1 號：連續刊登 3 次（刊登、選餐點、確認）→ 第 4 次按刊登被擋 → 離開
+    const std::string text = runAbandonedScreen("1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n0\n");
     EXPECT_NE(text.find("本月還可以刊登 3 次"), std::string::npos);
     EXPECT_NE(text.find("本月還可以刊登 0 次"), std::string::npos);
     EXPECT_NE(text.find("本月已刊登 3 次棄單餐點，下個月 1 日才能再刊登。"), std::string::npos);
@@ -1405,7 +1559,7 @@ TEST(CartScreenTest, FourthListingInAMonthIsBlockedAndOwnListingCannotBeBought) 
 
     std::string error;
     cart::AbandonedMealStore saved;
-    ASSERT_TRUE(saved.load(dir / "abandoned_meals.txt", error)) << error;
+    ASSERT_TRUE(saved.load(fixture.dir / "abandoned_meals.txt", error)) << error;
     EXPECT_EQ(saved.offers().size(), 3u);
-    EXPECT_EQ(saved.publishedInMonth("B12902001", schedule::formatTime(schedule::nowTaipei()).substr(0, 7)), 3);
+    EXPECT_EQ(saved.publishedInMonth("B12902001", today().substr(0, 7)), 3);
 }
