@@ -13,6 +13,7 @@
 #include "account/account.h"
 #include "common/input.h"
 #include "common/safe_file.h"
+#include "complaint/complaint.h"
 #include "menu/menu.h"
 
 namespace customer_orders {
@@ -781,11 +782,13 @@ bool OrderStore::spendingSummary(const std::string& studentId, schedule::Minutes
             return false;
         }
         const std::chrono::local_days orderDay = std::chrono::floor<std::chrono::days>(*orderedAt);
-        // 取消或拒單的店家金額已退回，不算支出
+        // 取消或拒單的店家金額已退回，不算支出；店家同意的客訴退款也扣掉（跟財務報表同一筆退款）
         int paid = order.totalPaid;
         for (const StoreOrder& store : order.stores) {
             if (store.status == OrderStatus::Cancelled) {
                 paid -= store.totalPaid;
+            } else {
+                paid -= approvedRefund(store);
             }
         }
         if (orderDay == today && !addAmount(paid, summary.today)) {
@@ -858,6 +861,12 @@ std::vector<DeliveryEstimate> deliveryEstimates(
         return left.storeOrderId < right.storeOrderId;
     });
     return result;
+}
+
+int approvedRefund(const StoreOrder& store) {
+    const complaint::Complaint* c = complaint::complaints().ofOrder(store.id);
+    const int refund = c != nullptr && c->status == complaint::Status::Accepted ? c->refund : 0;
+    return std::clamp(refund, 0, std::max(store.itemSubtotal - store.itemDiscount, 0));
 }
 
 }  // namespace customer_orders

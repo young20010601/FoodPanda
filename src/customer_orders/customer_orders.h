@@ -133,6 +133,10 @@ std::vector<DeliveryEstimate> deliveryEstimates(
 
 OrderStore& orders();
 
+// 這筆逐店訂單店家已同意的客訴退款；最多退到餐點淨額（不含運費、小費）。
+// 財務報表、店家訂單紀錄、顧客記帳都用它，三邊的退款金額才會一樣
+int approvedRefund(const StoreOrder& store);
+
 }  // namespace customer_orders
 
 #endif

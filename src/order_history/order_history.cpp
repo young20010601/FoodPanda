@@ -251,6 +251,8 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
     bool currentStoreDelivering = false;
     bool currentStoreCancelled = false;
     int currentStoreTotal = 0;
+    int currentItemSubtotal = 0;
+    int currentItemDiscount = 0;
     std::string currentItemSummary;
     bool pendingStore = false;
 
@@ -274,8 +276,11 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
                        : currentStoreDelivering ? OrderStatus::Delivering
                                                 : OrderStatus::Pending;
         order.totalPrice = currentStoreTotal;
-        const complaint::Complaint* refund = complaint::complaints().ofOrder(currentStoreOrderId);
-        order.refunded = refund && refund->status == complaint::Status::Accepted ? refund->refund : 0;
+        customer_orders::StoreOrder shop;  // 退款上限跟財務報表、顧客記帳用同一個算法
+        shop.id = currentStoreOrderId;
+        shop.itemSubtotal = currentItemSubtotal;
+        shop.itemDiscount = currentItemDiscount;
+        order.refunded = customer_orders::approvedRefund(shop);
         if (const auto note = notes.find(currentStoreOrderId); note != notes.end()) {
             order.note = note->second;
         }
@@ -313,8 +318,10 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
             const std::optional<int> storeOrderId = common::parseInt(fields[2]);
             const std::optional<int> parsedStoreId = common::parseInt(fields[3]);
             const std::optional<int> totalPaid = common::parseInt(fields[10]);
+            const std::optional<int> itemSubtotal = common::parseInt(fields[5]);
+            const std::optional<int> itemDiscount = common::parseInt(fields[8]);
             if (!storeOrderId || *storeOrderId <= 0 || !parsedStoreId || *parsedStoreId <= 0 ||
-                !totalPaid || *totalPaid < 0 ||
+                !totalPaid || *totalPaid < 0 || !itemSubtotal || !itemDiscount ||
                 (fields[11] != "PAID" && fields[11] != "DELIVERING" && fields[11] != "COMPLETED" &&
                  fields[11] != "CANCELLED")) {
                 return fail("資料檔第 " + std::to_string(lineNumber) + " 行欄位資料錯誤。");
@@ -325,6 +332,8 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
             currentStoreDelivering = fields[11] == "DELIVERING";
             currentStoreCancelled = fields[11] == "CANCELLED";
             currentStoreTotal = *totalPaid;
+            currentItemSubtotal = *itemSubtotal;
+            currentItemDiscount = *itemDiscount;
             currentItemSummary.clear();
             pendingStore = true;
         } else if (fields[0] == "L") {

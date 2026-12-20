@@ -6,7 +6,7 @@
 
 ## 資料來源
 
-讀取 `customer_orders::OrderStore`（`data/customer_orders.txt`），店家只依 `StoreOrder.storeId` 篩選；退款用 `complaint::complaints().ofOrder(StoreOrder.id)` 查（`data/complaints.txt`），只算狀態是 Accepted 的。不另外存資料；customer_orders 提供逐店狀態，報表只讀取。
+讀取 `customer_orders::OrderStore`（`data/customer_orders.txt`），店家只依 `StoreOrder.storeId` 篩選；退款用 `customer_orders::approvedRefund(StoreOrder)` 查（內部讀 `data/complaints.txt`），只算狀態是 Accepted 的，最多到餐點淨額。不另外存資料；customer_orders 提供逐店狀態，報表只讀取。
 
 ## 計算規格
 

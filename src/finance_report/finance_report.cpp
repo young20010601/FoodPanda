@@ -60,13 +60,6 @@ bool addAmount(int amount, int& total) {
     return true;
 }
 
-// 這筆逐店訂單已同意的客訴退款，最多扣到淨額 0（運費、小費不在報表內）
-int refundOf(const customer_orders::StoreOrder& shop, int net) {
-    const complaint::Complaint* c = complaint::complaints().ofOrder(shop.id);
-    const int refund = c && c->status == complaint::Status::Accepted ? c->refund : 0;
-    return std::clamp(refund, 0, std::max(net, 0));
-}
-
 void collect(const customer_orders::OrderStore& store, int storeId, PeriodType type,
              const PeriodRange& range, std::map<int, PeriodRow>& rows,
              std::map<ItemKey, HotItem>& items) {
@@ -95,7 +88,7 @@ void collect(const customer_orders::OrderStore& store, int storeId, PeriodType t
                            : year * 16 + part;
             PeriodRow& row = rows[key];
             const int net = shop.itemSubtotal - shop.itemDiscount;
-            const int refund = refundOf(shop, net);
+            const int refund = customer_orders::approvedRefund(shop);
             if (net >= 0) {
                 addAmount(net - refund, row.netSales);
             }
@@ -240,7 +233,7 @@ int todayRevenue(const customer_orders::OrderStore& store, int storeId, schedule
                  shop.status == customer_orders::OrderStatus::Delivering ||
                  shop.status == customer_orders::OrderStatus::Completed)) {
                 const int net = shop.itemSubtotal - shop.itemDiscount;
-                addAmount(net - refundOf(shop, net), result);
+                addAmount(net - customer_orders::approvedRefund(shop), result);
             }
         }
     }

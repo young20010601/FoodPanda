@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,8 @@ struct OrderChoice {
     std::string storeName;  // 畫面顯示用
     std::string time;       // 下單時間，例如 "2026-12-09 12:05"
     std::string items;      // 餐點摘要，例如 "雞腿便當×2、滷蛋×1"
-    int total = 0;          // 訂單金額（新台幣元），也是申請退款的上限
+    int total = 0;          // 訂單金額（新台幣元），畫面顯示用；沒給 refundLimit 時也是申請退款的上限
+    int refundLimit = std::numeric_limits<int>::max();  // 申請退款的上限，例如只退餐點、不退運費和小費
 };
 // 給學號，回傳這位顧客的訂單（由新到舊，畫面只列前 10 筆）
 using OrderSource = std::function<std::vector<OrderChoice>(const std::string& studentId)>;
