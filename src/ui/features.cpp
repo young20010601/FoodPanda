@@ -53,7 +53,6 @@ bool isBackendFeature(Feature feature) {
         case Feature::Blacklist:
         case Feature::Ads:
         case Feature::FinanceReport:
-        case Feature::UserLog:
             return true;
         default:
             return false;
@@ -140,7 +139,6 @@ FeatureName featureName(Feature feature) {
         case Feature::Blacklist: return {"奧客紀錄", "Blacklist"};
         case Feature::Ads: return {"廣告投放", "Advertising"};
         case Feature::FinanceReport: return {"財務報表", "Finance"};
-        case Feature::UserLog: return {"使用者紀錄", "User logs"};
     }
     return {"未知功能", "Unknown feature"};
 }

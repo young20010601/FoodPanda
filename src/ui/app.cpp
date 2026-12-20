@@ -389,7 +389,7 @@ Block bottomBar(Hotkeys& keys) {
 
 Block statCard(Hotkeys& keys, Feature feature, const std::string& title, const std::string& value,
                const std::string& sub, std::size_t index) {
-    return card(keys, opener(feature), {paint(value, color::BOLD), paint(sub, color::GRAY)}, cardWidth(4, 1, index),
+    return card(keys, opener(feature), {paint(value, color::BOLD), paint(sub, color::GRAY)}, cardWidth(3, 1, index),
                 color::LINE, title);
 }
 
@@ -535,8 +535,6 @@ Block renderBackend(Hotkeys& keys) {
                                 statCard(keys, Feature::ReplyReviews, "⭐ " + t("店家評分", "Rating"),
                                          rating10 > 0 ? rating(rating10) : t("尚無評論", "No reviews"),
                                          std::to_string(pendingReviews) + t(" 則評論待回覆", " to reply"), 2),
-                                statCard(keys, Feature::UserLog, "📈 " + t("使用者紀錄", "User logs"),
-                                         t("顧客行為", "Customers"), t("查看分析 →", "Analysis →"), 3),
                             }));
     screen = append(screen, beside({pendingOrders(keys), inbox(keys)}));
     std::string stock;
