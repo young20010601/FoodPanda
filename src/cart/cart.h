@@ -138,6 +138,8 @@ struct AbandonedMealOffer {
     int originalPrice = 0;
     // 刊登時間（台灣時間「YYYY-MM-DD HH:MM」），用來算每月刊登次數；加上次數限制前的舊刊登是空字串、不算次數
     std::string publishedAt{};
+    // 從哪一筆店家訂單（customer_orders 的逐店訂單編號）刊登出來；改成只能刊登自己訂過的餐點之前的舊刊登是 0
+    int sourceStoreOrderId = 0;
 
     bool available() const { return buyerStudentId.empty(); }
 };
@@ -162,10 +164,15 @@ public:
     bool reload();
 
     // 刊登一份棄單餐點；publishedAt 是台灣時間「YYYY-MM-DD HH:MM」。
-    // 這位顧客在 publishedAt 那個月已經刊登 MAX_ABANDONED_MEALS_PER_MONTH 份時不刊登，回傳 nullopt
+    // sourceStoreOrderId 是這份餐點來自的店家訂單編號，sourceQuantity 是那筆訂單裡這個餐點的份數
+    // （呼叫端要先確認訂單是這位顧客的、店家已接單）。以下情況不刊登，回傳 nullopt：
+    // 這位顧客在 publishedAt 那個月已經刊登 MAX_ABANDONED_MEALS_PER_MONTH 份；
+    // 同一筆訂單的這個餐點已經刊登 sourceQuantity 份（每份訂過的餐點只能刊登一次）
     std::optional<int> publish(const std::string& sellerStudentId, int storeId, const std::string& storeName,
                                int itemId, const std::string& itemName, int originalPrice,
-                               const std::string& publishedAt);
+                               const std::string& publishedAt, int sourceStoreOrderId, int sourceQuantity);
+    // 某筆店家訂單的某個餐點已經刊登幾份（已被買走的也算）
+    int listedFromOrder(int storeOrderId, int itemId) const;
     // 這位顧客在 yearMonth（「YYYY-MM」）刊登了幾份（已被買走的也算）
     int publishedInMonth(const std::string& sellerStudentId, const std::string& yearMonth) const;
     AbandonedMealResult purchase(int offerId, const std::string& buyerStudentId);

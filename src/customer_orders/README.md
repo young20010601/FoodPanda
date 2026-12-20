@@ -7,7 +7,7 @@
 - 成功付款後保存訂單、實付金額、折扣、運費與小費。
 - 計算今日、本週、本月支出並保存每位顧客的月餐費上限。
 - 顯示月上限 80% 提醒及達到或超過上限提醒。
-- 顧客確認收餐後開放售後與客訴／退款申請。
+- 店家接單（外送中）後，顧客才能確認收餐；還沒接單的訂單顯示「已付款，等待店家接單」，不顯示確認收餐按鈕。確認收餐後開放售後與客訴／退款申請。
 - 選取歷史訂單可把仍可購買、仍有庫存的品項加入購物車重訂。
 
 ## 編譯與執行
@@ -20,7 +20,7 @@
 - `customer_orders::registerCustomerOrdersFeature()`：載入資料並註冊首頁「訂單與記帳」畫面及客訴訂單來源，也用 `ui::setOrderAgainProvider` 提供首頁「再點一次」。
 - `customer_orders::OrderStore::add()`：保存一筆成功付款訂單。
 - `customer_orders::OrderStore::markDelivering()`：店家開始外送時，將自己的已付款訂單改成外送中並保存。
-- `customer_orders::OrderStore::markCompleted()`：確認某筆店家訂單已收餐。
+- `customer_orders::OrderStore::markCompleted()`：確認某筆店家訂單已收餐；只接受外送中（店家已接單）的訂單，還沒接單回傳錯誤「店家還沒接單，不能確認收餐。」。
 - `customer_orders::deliveryEstimates()`：依傳入的使用者訂單和各店備餐／外送分鐘，回傳每筆外送中店家訂單的 ETA；無法估算時回傳明確原因。
 - `customer_orders::OrderStore::spendingSummary()`：取得日、週、月支出。
 - `customer_orders::OrderStore::setMonthlyBudget()`／`monthlyBudgetOf()`：設定或查詢顧客月上限。
