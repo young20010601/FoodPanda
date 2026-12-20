@@ -196,6 +196,10 @@ TEST(FinanceReportTest, DeductsAcceptedComplaintRefunds) {
     EXPECT_EQ(rows[0].netSales, 180 * 4 - 50 - 180);
     EXPECT_EQ(rows[0].orderCount, 4);
     EXPECT_EQ(finance_report::todayRevenue(store, 1, *schedule::parseTime("2026-12-10 18:00")), 180 * 4 - 50 - 180);
+    // 顧客記帳扣掉同樣的退款（999 一樣只算到餐點淨額 180）
+    customer_orders::SpendingSummary spending;
+    ASSERT_TRUE(store.spendingSummary("B12902001", *schedule::parseTime("2026-12-10 18:00"), spending, error)) << error;
+    EXPECT_EQ(spending.today, 180 * 4 - 50 - 180);
     // 熱門餐點不扣退款
     const auto items = finance_report::hotItems(store, 1, finance_report::PeriodType::Month, {2026, 12, 2026, 12});
     ASSERT_FALSE(items.empty());

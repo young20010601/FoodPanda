@@ -68,6 +68,7 @@ S 行可以多一欄（第 13 欄）「開始外送時間」`YYYY-MM-DD HH:MM`�
 - 無效交易不會寫入。
 - 日、週、月支出及月上限狀態。
 - 店家收餐確認只允許對應顧客操作，而且要店家接單（`DELIVERING`）後才能確認；`PAID` 直接跳到 `COMPLETED` 的話，後台「待接訂單」只列 `PAID`，店家永遠看不到這筆，餐點根本沒做卻算進營收、也能評論。畫面和 `markCompleted` 兩層都擋。
+- 店家送達後可用 `markDeliveredByStore` 把自己店外送中的單改成 `COMPLETED`（2026-12-20 新增，回答「顧客不按確認收餐怎麼辦」）；跟 `markCompleted` 共用 `completeStoreOrder`，同樣在鎖內重讀，`PAID`、`CANCELLED`、`COMPLETED` 都不能再完成。
 - 外送狀態保存、重新載入，以及逐店 ETA 和不可估算的原因。
 - 兩個 `OrderStore` 模擬兩個視窗：兩邊各自新增，訂單都在、編號不同；店家視窗接單後顧客視窗 `refresh()` 看到外送中，之後顧客存檔也不會蓋回已付款；4 個執行緒同時各下 10 筆，40 筆都在、編號不重複、沒有留下 `.lock`、`.tmp`。
 

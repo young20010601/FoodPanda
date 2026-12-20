@@ -37,4 +37,4 @@ g++ -std=c++23 -Wall -Wextra -pedantic-errors -Isrc -o food_order src/main.cpp s
 - `store_account::currentStore()`：取得目前登入店家。
 - `schedule::nowTaipei()`／`parseTime()`：取得與解析台灣時間。
 - `ui::setRevenueCounter()`：讓後台今日營收卡片即時取值。
-- `complaint::complaints().ofOrder(逐店訂單編號)`：查這筆訂單已同意的客訴退款。
+- `customer_orders::approvedRefund(storeOrder)`：查這筆訂單已同意的客訴退款（最多到餐點淨額），跟訂單紀錄、顧客記帳同一個算法。

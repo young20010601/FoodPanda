@@ -29,7 +29,7 @@ if(TARGET GTest::gtest_main)
     file(GLOB TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
     add_executable(run_tests ${TEST_SOURCES})
     target_link_libraries(run_tests PRIVATE food_modules GTest::gtest_main)
-    # 在 repo 根目錄執行測試，跟正式流程一樣，data/ 的相對路徑才會對
+    # 在 repo 根目錄執行測試，跟正式流程一樣；tests/test_environment.cpp 會先切到暫存資料夾，不會改到 data/
     add_test(NAME run_tests COMMAND run_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 else()
     message(STATUS "找不到 gtest，只建置產品 food_order，跳過 run_tests")

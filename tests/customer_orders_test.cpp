@@ -591,3 +591,27 @@ TEST_F(CustomerOrdersFileTest, CancelOrRejectOnlyBeforeAcceptedAndExcludesFromSp
     ASSERT_TRUE(reloaded.spendingSummary(ME, at("2026-12-10 18:00"), summary, error)) << error;
     EXPECT_EQ(summary.today, reloaded.find(*third)->totalPaid);
 }
+
+TEST_F(CustomerOrdersFileTest, StoreMarksOnlyItsDeliveringOrderAsDelivered) {
+    customer_orders::OrderStore store;
+    std::string error;
+    ASSERT_TRUE(store.load(path_, error)) << error;
+    const std::optional<int> paid = store.add(draftOrder("2026-12-10 12:00", 180, 1), error);
+    const std::optional<int> delivering = store.add(draftOrder("2026-12-10 12:30", 100, 1), error);
+    ASSERT_TRUE(paid && delivering) << error;
+    const int paidStore = store.find(*paid)->stores.front().id;
+    const int deliveringStore = store.find(*delivering)->stores.front().id;
+    ASSERT_TRUE(store.markDelivering(deliveringStore, 1, error)) << error;
+
+    EXPECT_FALSE(store.markDeliveredByStore(paidStore, 1, error));        // 還沒接單
+    EXPECT_FALSE(store.markDeliveredByStore(deliveringStore, 2, error));  // 不是這家店的單
+    EXPECT_TRUE(store.markDeliveredByStore(deliveringStore, 1, error)) << error;
+    EXPECT_FALSE(store.markDeliveredByStore(deliveringStore, 1, error));  // 已經完成
+    ASSERT_TRUE(store.cancelByCustomer(paidStore, ME, error)) << error;
+    EXPECT_FALSE(store.markCompleted(paidStore, ME, error));              // 取消的單不能變成完成
+
+    customer_orders::OrderStore reloaded;
+    ASSERT_TRUE(reloaded.load(path_, error)) << error;
+    EXPECT_EQ(reloaded.findStoreOrder(deliveringStore)->status, customer_orders::OrderStatus::Completed);
+    EXPECT_EQ(reloaded.findStoreOrder(paidStore)->status, customer_orders::OrderStatus::Cancelled);
+}

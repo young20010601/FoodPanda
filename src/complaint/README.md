@@ -38,7 +38,7 @@ complaint::setOrderSource([](const std::string& studentId) {
 });
 ```
 
-`OrderChoice` 的欄位：`orderId`（大於 0、不重複）、`storeId`（`menu::catalog()` 的店家編號）、`storeName`、`time`（例如 `"2026-12-09 12:05"`）、`items`（餐點摘要）、`total`（訂單金額，新台幣元）。`orderId` 或 `storeId` 不大於 0、`total` 是負數的訂單會被略過。
+`OrderChoice` 的欄位：`orderId`（大於 0、不重複）、`storeId`（`menu::catalog()` 的店家編號）、`storeName`、`time`（例如 `"2026-12-09 12:05"`）、`items`（餐點摘要）、`total`（訂單金額，新台幣元）、`refundLimit`（申請退款上限，沒給時以 `total` 為準；customer_orders 填餐點淨額，不含運費、小費）。`orderId` 或 `storeId` 不大於 0、`total` 或 `refundLimit` 是負數的訂單會被略過。
 
 ### 後台「💵 客訴退款」
 

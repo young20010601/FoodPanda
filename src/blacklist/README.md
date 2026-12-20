@@ -1,10 +1,10 @@
 # blacklist 模組：匿名奧客紀錄
 
-店家可在訂單詳情查看顧客暱稱遮罩、各店奧客名及奧客行為紀錄，只能新增、修改或刪除自己店家建立的紀錄。
+店家可在訂單詳情查看顧客暱稱、各店奧客名及奧客行為紀錄，只能新增、修改或刪除自己店家建立的紀錄。
 
 ## 資料規則
 
-- 顧客暱稱只遮罩顯示，例如「張無忌」顯示為「張O忌」；店家學號與原暱稱不出現在畫面。
+- 店家畫面顯示顧客的完整暱稱（跟接單、訂單紀錄、顧客訊息、客訴退款、評論回覆一致），方便店家認人；學號只供內部配對，不出現在畫面。`maskedNickname`（例如「張無忌」→「張O忌」）用在顧客看得到的評論列表，保護評論者。
 - 店家取的奧客名不遮罩；每位顧客全平台最多 5 個奧客名。
 - 奧客名去首尾空白、大小寫不分後全域唯一；沿用暱稱的格式與顯示寬度限制。
 - 行為描述最多 120 位元，不可空白或包含 `|`、換行、控制字元。
@@ -30,7 +30,7 @@ blacklist::registerBlacklistFeature();
 | `blacklist.h` | `aliasesOf/recordsOf/recordCount` | 查詢顧客的奧客名與行為 |
 | `blacklist.h` | `recordsOfStore` | 查詢指定店家建立的奧客行為紀錄 |
 | `blacklist.h` | `addAlias/addRecord/updateRecord/removeRecord` | 新增及維護奧客資料 |
-| `blacklist.h` | `maskedNickname` | 回傳店家可見的暱稱遮罩 |
+| `blacklist.h` | `maskedNickname` | 回傳遮罩後的暱稱（例如「張O忌」），review 模組在顧客看得到的評論列表使用 |
 | `screen.h` | `registerBlacklistFeature` | 接上後台奧客紀錄入口 |
 | `screen.h` | `runCustomerRecordScreen` | 顯示及維護指定顧客的紀錄 |
 

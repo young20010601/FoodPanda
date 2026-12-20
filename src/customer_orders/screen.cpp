@@ -1,5 +1,6 @@
 #include "customer_orders/screen.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <limits>
 #include <map>
@@ -121,8 +122,9 @@ std::vector<complaint::OrderChoice> complaintOrders(const std::string& studentId
             if (store.status != OrderStatus::Completed) {
                 continue;
             }
+            // 退款上限是餐點淨額（不含運費、小費），跟財務報表扣退款的算法一樣
             result.push_back({store.id, store.storeId, store.storeName, order->orderedAt, itemSummary(store),
-                              store.totalPaid});
+                              store.totalPaid, std::max(store.itemSubtotal - store.itemDiscount, 0)});
         }
     }
     return result;

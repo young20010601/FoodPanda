@@ -386,12 +386,12 @@ std::vector<ui::StoreCard> homeCards(const StoreCatalog& data) {
     return cards;
 }
 
-std::function<std::optional<int>(const common::Store&)>& homeDistanceProvider() {
-    static std::function<std::optional<int>(const common::Store&)> provider;
+std::function<std::optional<HomeDistance>(const common::Store&)>& homeDistanceProvider() {
+    static std::function<std::optional<HomeDistance>(const common::Store&)> provider;
     return provider;
 }
 
-void setHomeDistanceProvider(std::function<std::optional<int>(const common::Store&)> provider) {
+void setHomeDistanceProvider(std::function<std::optional<HomeDistance>(const common::Store&)> provider) {
     homeDistanceProvider() = std::move(provider);
 }
 
@@ -406,9 +406,12 @@ void registerMenuFeature(const std::filesystem::path& path) {
         if (homeDistanceProvider()) {
             for (ui::StoreCard& card : cards) {
                 const common::Store* store = catalog().findStore(card.name);
-                const std::optional<int> meters = store == nullptr ? std::nullopt : homeDistanceProvider()(*store);
-                if (meters && *meters >= 0) {
-                    card.distanceM = *meters;  // 算不出來（nullopt）就保留商圈估算的距離；0 m 是店就在起點那一區
+                const std::optional<HomeDistance> estimate =
+                    store == nullptr ? std::nullopt : homeDistanceProvider()(*store);
+                if (estimate && estimate->meters >= 0 && estimate->minutes > 0) {
+                    // 算不出來（nullopt）就保留商圈估算；0 m 是店就在起點那一區
+                    card.distanceM = estimate->meters;
+                    card.minutes = estimate->minutes;
                 }
             }
         }

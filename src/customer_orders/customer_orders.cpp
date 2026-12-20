@@ -13,6 +13,7 @@
 #include "account/account.h"
 #include "common/input.h"
 #include "common/safe_file.h"
+#include "complaint/complaint.h"
 #include "menu/menu.h"
 
 namespace customer_orders {
@@ -515,6 +516,15 @@ std::optional<int> OrderStore::add(OrderRecord order, std::string& error) {
 }
 
 bool OrderStore::markCompleted(int storeOrderId, const std::string& studentId, std::string& error) {
+    return !studentId.empty() && completeStoreOrder(storeOrderId, studentId, 0, error);
+}
+
+bool OrderStore::markDeliveredByStore(int storeOrderId, int storeId, std::string& error) {
+    return storeId > 0 && completeStoreOrder(storeOrderId, "", storeId, error);
+}
+
+bool OrderStore::completeStoreOrder(int storeOrderId, const std::string& studentId, int storeId,
+                                    std::string& error) {
     error.clear();
     if (!ready_) {
         error = "顧客訂單資料尚未成功載入。";
@@ -530,12 +540,17 @@ bool OrderStore::markCompleted(int storeOrderId, const std::string& studentId, s
         return false;
     }
     for (OrderRecord& order : orders_) {
-        if (order.studentId != studentId) {
-            continue;
-        }
         for (StoreOrder& store : order.stores) {
             if (store.id != storeOrderId) {
                 continue;
+            }
+            if ((!studentId.empty() && order.studentId != studentId) || (storeId != 0 && store.storeId != storeId)) {
+                error = "找不到這筆顧客訂單。";
+                return false;
+            }
+            if (store.status == OrderStatus::Cancelled) {
+                error = "這筆訂單已經取消。";
+                return false;
             }
             if (store.status == OrderStatus::Completed) {
                 error = "這筆店家訂單已確認完成。";
@@ -767,11 +782,13 @@ bool OrderStore::spendingSummary(const std::string& studentId, schedule::Minutes
             return false;
         }
         const std::chrono::local_days orderDay = std::chrono::floor<std::chrono::days>(*orderedAt);
-        // 取消或拒單的店家金額已退回，不算支出
+        // 取消或拒單的店家金額已退回，不算支出；店家同意的客訴退款也扣掉（跟財務報表同一筆退款）
         int paid = order.totalPaid;
         for (const StoreOrder& store : order.stores) {
             if (store.status == OrderStatus::Cancelled) {
                 paid -= store.totalPaid;
+            } else {
+                paid -= approvedRefund(store);
             }
         }
         if (orderDay == today && !addAmount(paid, summary.today)) {
@@ -844,6 +861,12 @@ std::vector<DeliveryEstimate> deliveryEstimates(
         return left.storeOrderId < right.storeOrderId;
     });
     return result;
+}
+
+int approvedRefund(const StoreOrder& store) {
+    const complaint::Complaint* c = complaint::complaints().ofOrder(store.id);
+    const int refund = c != nullptr && c->status == complaint::Status::Accepted ? c->refund : 0;
+    return std::clamp(refund, 0, std::max(store.itemSubtotal - store.itemDiscount, 0));
 }
 
 }  // namespace customer_orders

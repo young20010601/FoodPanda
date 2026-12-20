@@ -11,11 +11,13 @@
 
 #include "common/input.h"
 #include "complaint/complaint.h"
+#include "customer_orders/customer_orders.h"
 #include "blacklist/screen.h"
 #include "blacklist/blacklist.h"
 #include "account/account.h"
 #include "order_notes/order_notes.h"
 #include "order_notes/screen.h"
+#include "pickup/pickup.h"
 #include "store_account/screen.h"
 #include "ui/features.h"
 
@@ -56,7 +58,8 @@ std::string money(int amount) {
     return "$" + digits;
 }
 
-void showOrderDetails(ui::Io& io, const OrderRecord& order) {
+void showOrderDetails(ui::Io& io, OrderRecord order, int storeId) {
+    std::string notice;
     ui::runScreen(io, [&](ui::Hotkeys& keys) {
         const std::vector<blacklist::BehaviorRecord> records =
             blacklist::store().recordsOf(order.studentId);
@@ -100,6 +103,25 @@ void showOrderDetails(ui::Io& io, const OrderRecord& order) {
                     actionIo, order.studentId, order.nickname, order.orderedAt);
             }) + " " + ui::t("查看／新增奧客紀錄", "View/add blacklist record"),
         });
+        // 外送中的單由店家標記送達，顧客沒按「確認收餐」訂單也會結束
+        if (order.status == OrderStatus::Delivering) {
+            lines.push_back(keys.add([&order, &notice, storeId](ui::Io&) {
+                const std::optional<int> storeOrderId = common::parseInt(order.id.substr(1));
+                std::string error;
+                if (storeOrderId && customer_orders::orders().markDeliveredByStore(*storeOrderId, storeId, error)) {
+                    order.status = OrderStatus::Completed;
+                    notice = ui::t("已標記送達，訂單完成。", "Marked as delivered. Order completed.");
+                    if (const auto* store = customer_orders::orders().findStoreOrder(*storeOrderId)) {
+                        pickup::notify(order.studentId, store->storeName, "餐點已送達，訂單完成");
+                    }
+                } else {
+                    notice = error.empty() ? ui::t("找不到這筆訂單。", "Order not found.") : error;
+                }
+            }) + " " + ui::t("標記已送達", "Mark as delivered"));
+        }
+        if (!notice.empty()) {
+            lines.push_back(ui::paint(notice, order.status == OrderStatus::Completed ? ui::color::GREEN : ui::color::RED));
+        }
         std::size_t width = ui::screenWidth();  // 跟畫面一樣寬，內容更寬時再加寬
         for (const auto& line : lines) {
             width = std::max(width, ui::displayWidth(line) + 4);
@@ -138,7 +160,7 @@ void showHistory(ui::Io& io, const std::filesystem::path& path, int storeId, std
         for (std::size_t i = begin; i < end; ++i) {
             const OrderRecord order = orders[i];
             rows.push_back({
-                keys.add([order](ui::Io& actionIo) { showOrderDetails(actionIo, order); }) + " 詳情",
+                keys.add([order, storeId](ui::Io& actionIo) { showOrderDetails(actionIo, order, storeId); }) + " 詳情",
                 order.id + (order.note.empty() ? "" : " 📝"),  // 有顧客備註的訂單加 📝，詳情裡看內容
                 order.nickname,
                 std::to_string(blacklist::store().recordCount(order.studentId)),
@@ -229,6 +251,8 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
     bool currentStoreDelivering = false;
     bool currentStoreCancelled = false;
     int currentStoreTotal = 0;
+    int currentItemSubtotal = 0;
+    int currentItemDiscount = 0;
     std::string currentItemSummary;
     bool pendingStore = false;
 
@@ -252,8 +276,11 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
                        : currentStoreDelivering ? OrderStatus::Delivering
                                                 : OrderStatus::Pending;
         order.totalPrice = currentStoreTotal;
-        const complaint::Complaint* refund = complaint::complaints().ofOrder(currentStoreOrderId);
-        order.refunded = refund && refund->status == complaint::Status::Accepted ? refund->refund : 0;
+        customer_orders::StoreOrder shop;  // 退款上限跟財務報表、顧客記帳用同一個算法
+        shop.id = currentStoreOrderId;
+        shop.itemSubtotal = currentItemSubtotal;
+        shop.itemDiscount = currentItemDiscount;
+        order.refunded = customer_orders::approvedRefund(shop);
         if (const auto note = notes.find(currentStoreOrderId); note != notes.end()) {
             order.note = note->second;
         }
@@ -291,8 +318,10 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
             const std::optional<int> storeOrderId = common::parseInt(fields[2]);
             const std::optional<int> parsedStoreId = common::parseInt(fields[3]);
             const std::optional<int> totalPaid = common::parseInt(fields[10]);
+            const std::optional<int> itemSubtotal = common::parseInt(fields[5]);
+            const std::optional<int> itemDiscount = common::parseInt(fields[8]);
             if (!storeOrderId || *storeOrderId <= 0 || !parsedStoreId || *parsedStoreId <= 0 ||
-                !totalPaid || *totalPaid < 0 ||
+                !totalPaid || *totalPaid < 0 || !itemSubtotal || !itemDiscount ||
                 (fields[11] != "PAID" && fields[11] != "DELIVERING" && fields[11] != "COMPLETED" &&
                  fields[11] != "CANCELLED")) {
                 return fail("資料檔第 " + std::to_string(lineNumber) + " 行欄位資料錯誤。");
@@ -303,6 +332,8 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
             currentStoreDelivering = fields[11] == "DELIVERING";
             currentStoreCancelled = fields[11] == "CANCELLED";
             currentStoreTotal = *totalPaid;
+            currentItemSubtotal = *itemSubtotal;
+            currentItemDiscount = *itemDiscount;
             currentItemSummary.clear();
             pendingStore = true;
         } else if (fields[0] == "L") {

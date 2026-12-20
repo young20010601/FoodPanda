@@ -188,7 +188,7 @@ bool pickOrder(ui::Io& io, const ComplaintStore& store, Complaint& draft, int& m
                const std::string& cancelled) {
     std::vector<OrderChoice> orders;
     for (const auto& o : orderSource()(draft.studentId)) {
-        if (o.orderId > 0 && o.storeId > 0 && o.total >= 0 && orders.size() < SHOW_ORDERS) {
+        if (o.orderId > 0 && o.storeId > 0 && o.total >= 0 && o.refundLimit >= 0 && orders.size() < SHOW_ORDERS) {
             orders.push_back(o);  // 訂單模組給錯的資料直接略過，不讓它進到客訴
         }
     }
@@ -222,7 +222,7 @@ bool pickOrder(ui::Io& io, const ComplaintStore& store, Complaint& draft, int& m
         }
         draft.orderId = o.orderId;
         draft.storeId = o.storeId;
-        maxRefund = o.total;
+        maxRefund = std::min(o.total, o.refundLimit);
         return true;
     }
 }
@@ -270,6 +270,7 @@ void doComplain(ui::Io& io, ComplaintStore& store, const menu::StoreCatalog& cat
     content = {stepTitle(step, "要申請退款嗎？", "request a refund?"), "",
                ui::t("輸入申請退款的金額；不需要退款請輸入 0。", "Enter the refund amount, or 0 for no refund."),
                ui::paint(ui::t("最多 ", "Up to ") + money(maxRefund) +
+                             (orderSource() ? ui::t("（餐點金額，不含運費、小費）", " (food only, no delivery fee or tip)") : "") +
                              ui::t("，店家同意後才會退款。", ". The store decides whether to refund."),
                          ui::color::GRAY)};
     showStep(io, content);

@@ -26,11 +26,11 @@ distance::registerDistanceFeature();
 | --- | --- | --- |
 | `distance.h` | `haversineMeters(...)` | 計算兩組座標的直線距離（公尺） |
 | `distance.h` | `DistanceStore::load()` | 建立或讀取座標資料與規則檔 |
-| `distance.h` | `DistanceStore::estimate(...)` | 回傳距離、三種交通時間與建議運費 |
+| `distance.h` | `DistanceStore::estimate(...)` | 回傳距離、三種交通時間與依公尺數的運費（`deliveryFee` 只剩測試用；畫面顯示的運費用 `cart::checkoutDeliveryCharges`，跟結帳一樣） |
 | `distance.h` | `DistanceStore::findStoreLocation(...)` | 依精確店家座標、商圈座標順序取得地圖目的地 |
 | `distance.h` | `formatMapDiagram(origin, destination)` | 依座標產生北朝上的文字方格圖 |
 | `distance.h` | `savePreference/loadPreference` | 依學號保存已知起點名稱 |
-| `screen.h` | `registerDistanceFeature()` | 接上距離與外送地圖功能，並用 `ui::setLocationProvider` 提供首頁左上「📍 位置」、用 `menu::setHomeDistanceProvider` 提供首頁推薦卡的距離 |
+| `screen.h` | `registerDistanceFeature()` | 接上距離與外送地圖功能，並用 `ui::setLocationProvider` 提供首頁左上「📍 位置」、用 `menu::setHomeDistanceProvider` 提供首頁推薦卡的距離和送達時間 |
 | `screen.h` | `runDistanceScreen(io)` | 顯示文字距離與區域路線畫面 |
 
 ## 資料檔

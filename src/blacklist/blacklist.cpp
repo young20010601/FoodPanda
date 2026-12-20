@@ -11,6 +11,7 @@
 #include "account/account.h"
 #include "common/input.h"
 #include "common/safe_file.h"
+#include "schedule/schedule.h"
 
 namespace blacklist {
 
@@ -64,27 +65,6 @@ bool parseDigits(const std::string& value, std::size_t start, std::size_t length
     const char* end = begin + length;
     const auto [ptr, error] = std::from_chars(begin, end, number);
     return error == std::errc() && ptr == end;
-}
-
-std::string nowText() {
-    const std::chrono::zoned_time time{
-        "Asia/Taipei",
-        std::chrono::floor<std::chrono::minutes>(std::chrono::system_clock::now())};
-    // 用台北的當地時間；get_sys_time() 會換回 UTC，比台灣時間少 8 小時
-    const std::chrono::local_seconds seconds =
-        std::chrono::floor<std::chrono::seconds>(time.get_local_time());
-    const std::chrono::year_month_day date{std::chrono::floor<std::chrono::days>(seconds)};
-    const std::chrono::hh_mm_ss<std::chrono::seconds> clock{
-        seconds - std::chrono::floor<std::chrono::days>(seconds)};
-    std::ostringstream out;
-    out << date.year() << '-'
-        << (static_cast<unsigned int>(date.month()) < 10 ? "0" : "")
-        << static_cast<unsigned int>(date.month()) << '-'
-        << (static_cast<unsigned int>(date.day()) < 10 ? "0" : "")
-        << static_cast<unsigned int>(date.day()) << ' '
-        << (clock.hours().count() < 10 ? "0" : "") << clock.hours().count() << ':'
-        << (clock.minutes().count() < 10 ? "0" : "") << clock.minutes().count();
-    return out.str();
 }
 
 }  // namespace
@@ -418,7 +398,7 @@ AddResult BlacklistStore::addRecord(const std::string& studentId, int aliasId, i
     if (alias == nullptr || alias->studentId != normalizedId) return AddResult::InvalidAlias;
 
     records_.push_back({nextRecordId_++, normalizedId, aliasId, storeId,
-                        behavior, occurredAt, nowText()});
+                        behavior, occurredAt, schedule::formatTime(schedule::nowTaipei())});  // 不用時區資料庫，沒裝時區資料的電腦也不會丟例外
     if (!save()) {
         records_.pop_back();
         --nextRecordId_;
