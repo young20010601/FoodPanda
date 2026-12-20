@@ -590,6 +590,15 @@ std::string abandonedMealResultMessage(AbandonedMealResult result) {
 
 std::string money(int amount) { return "$" + std::to_string(amount); }
 
+// 現在的台灣時間是哪個月（「YYYY-MM」），棄單每月刊登次數用日曆月算，每月 1 日重新計算
+std::string currentYearMonth() { return schedule::formatTime(schedule::nowTaipei()).substr(0, 7); }
+
+std::string monthlyLimitNotice() {
+    return ui::t("本月已刊登 " + std::to_string(MAX_ABANDONED_MEALS_PER_MONTH) + " 次棄單餐點，下個月 1 日才能再刊登。",
+                 "You have listed " + std::to_string(MAX_ABANDONED_MEALS_PER_MONTH) +
+                     " meals this month. You can list again on the 1st of next month.");
+}
+
 std::vector<int> allocateProportionally(int amount, const std::vector<int>& weights,
                                         const std::vector<int>& storeIds) {
     std::vector<int> allocations(weights.size(), 0);
@@ -1436,6 +1445,11 @@ void publishAbandonedMeal(ui::Io& io, std::string& notice) {
         notice = abandonedMealsNotice();
         return;
     }
+    // 每月最多刊登 MAX_ABANDONED_MEALS_PER_MONTH 份：先擋下來，不讓顧客選完餐點才發現不能刊登
+    if (abandonedMeals().publishedInMonth(user->studentId, currentYearMonth()) >= MAX_ABANDONED_MEALS_PER_MONTH) {
+        notice = monthlyLimitNotice();
+        return;
+    }
 
     const std::vector<common::Store>& stores = menu::catalog().stores();
     if (stores.empty()) {
@@ -1480,8 +1494,14 @@ void publishAbandonedMeal(ui::Io& io, std::string& notice) {
     if (!locks) {
         return;
     }
+    // 鎖內重讀過了，再算一次：另一個視窗可能剛用掉這個月的次數
+    const std::string now = schedule::formatTime(schedule::nowTaipei());
+    if (abandonedMeals().publishedInMonth(user->studentId, now.substr(0, 7)) >= MAX_ABANDONED_MEALS_PER_MONTH) {
+        notice = monthlyLimitNotice();
+        return;
+    }
     const auto offerId = abandonedMeals().publish(user->studentId, store.id, store.name, item.id,
-                                                   item.name, item.price);
+                                                   item.name, item.price, now);
     if (!offerId) {
         notice = ui::t("無法建立棄單餐點刊登。", "Could not create the abandoned-meal listing.");
         return;
@@ -1491,9 +1511,12 @@ void publishAbandonedMeal(ui::Io& io, std::string& notice) {
         notice = abandonedMealsNotice();
         return;
     }
+    const int left =
+        MAX_ABANDONED_MEALS_PER_MONTH - abandonedMeals().publishedInMonth(user->studentId, now.substr(0, 7));
     notice = ui::t("餐點已刊登：", "Meal listed: ") + store.name + "｜" + item.name +
               ui::t("，售價 ", ", price ") + money(abandonedMealPrice(item.price)) +
-              ui::t("（原價 8 折）。", " (80% of the original price).");
+              ui::t("（原價 8 折）。", " (80% of the original price).") +
+              ui::t("本月還可以刊登 ", " Listings left this month: ") + std::to_string(left) + ui::t(" 次。", ".");
 }
 
 void purchaseAbandonedMeal(ui::Io& io, CustomerCart& customerCart, int offerId, std::string& notice) {
@@ -1606,10 +1629,15 @@ ui::Block renderAbandonedMeals(CustomerCart& customerCart, ui::Hotkeys& keys,
     }
 
     content.push_back("");
+    // 刊登按鈕後面顯示本月還剩幾次（每月最多 MAX_ABANDONED_MEALS_PER_MONTH 次，每月 1 日重新計算）
+    const int used = user != nullptr ? abandonedMeals().publishedInMonth(user->studentId, currentYearMonth()) : 0;
+    const int left = std::max(0, MAX_ABANDONED_MEALS_PER_MONTH - used);
     content.push_back(keys.add([&notice](ui::Io& io) {
                           publishAbandonedMeal(io, notice);
                       }) +
-                      " " + ui::t("刊登我已完成但不再需要的餐點", "List a prepared meal I no longer need"));
+                      " " + ui::t("刊登我已完成但不再需要的餐點", "List a prepared meal I no longer need") +
+                      ui::paint(ui::t("（本月還可以刊登 ", " (") + std::to_string(left) + ui::t(" 次）", " left this month)"),
+                                left > 0 ? ui::color::GRAY : ui::color::RED));
     return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("🍱 棄單餐點 8 折", "🍱 Prepared meals -20%"));
 }
 

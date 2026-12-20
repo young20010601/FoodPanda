@@ -20,6 +20,7 @@
 #include "partners/partners.h"
 #include "payment/screen.h"
 #include "ranking/ranking.h"
+#include "schedule/schedule.h"
 #include "ui/app.h"
 #include "ui/features.h"
 #include "ui/widgets.h"
@@ -600,7 +601,7 @@ TEST(AbandonedMealStoreTest, PublishesAtEightyPercentAndPreventsDuplicatePurchas
     cart::AbandonedMealStore store;
     std::string error;
     ASSERT_TRUE(store.load(dir / "abandoned_meals.txt", error)) << error;
-    const auto offerId = store.publish("B12902001", 1, "測試便當店", 101, "招牌便當", 100);
+    const auto offerId = store.publish("B12902001", 1, "測試便當店", 101, "招牌便當", 100, "2026-12-20 12:00");
     ASSERT_TRUE(offerId.has_value());
     EXPECT_EQ(cart::abandonedMealPrice(100), 80);
     EXPECT_EQ(store.purchase(*offerId, "B12902001"), cart::AbandonedMealResult::OwnOffer);
@@ -1015,7 +1016,8 @@ TEST(CartScreenTest, OtherWindowsCartGroupAndMealsAreKeptAndVisible) {
     ASSERT_TRUE(otherGroups.save());
     cart::AbandonedMealStore otherMeals;
     ASSERT_TRUE(otherMeals.load(mealsPath, error)) << error;
-    ASSERT_TRUE(otherMeals.publish("B12902002", store->id, store->name, items[1]->id, "乙的棄單餐點", 100));
+    ASSERT_TRUE(otherMeals.publish("B12902002", store->id, store->name, items[1]->id, "乙的棄單餐點", 100,
+                                   schedule::formatTime(schedule::nowTaipei())));
     ASSERT_TRUE(otherMeals.save());
 
     // 甲再加一道：存檔前先重新讀檔，乙的購物車還在
@@ -1288,4 +1290,114 @@ TEST(CartScreenTest, HomeCartSummaryWithBrokenFileAndOtherWindow) {
     EXPECT_EQ(cartPageSubtotal(), price);
     account::setCurrentUser({"B12902023", "沒加過的人", "資工系"});
     EXPECT_EQ(homeCartText(), "🛒 購物車是空的");
+}
+
+// ── 棄單每月刊登次數 ──
+
+TEST(AbandonedMealStoreTest, LimitsThreeListingsPerSellerPerCalendarMonth) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_abandoned_meal_monthly_limit_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::filesystem::remove_all(path); }
+    } cleanup{dir};
+
+    cart::AbandonedMealStore store;
+    std::string error;
+    ASSERT_TRUE(store.load(dir / "abandoned_meals.txt", error)) << error;
+    const auto publishAt = [&store](const std::string& seller, const std::string& time) {
+        return store.publish(seller, 1, "測試便當店", 101, "招牌便當", 100, time);
+    };
+    const auto first = publishAt("B12902001", "2026-12-01 00:00");
+    ASSERT_TRUE(first.has_value());
+    ASSERT_TRUE(publishAt("B12902001", "2026-12-15 12:00").has_value());
+    // 被別人買走的也算次數
+    EXPECT_EQ(store.purchase(*first, "B12902002"), cart::AbandonedMealResult::Ok);
+    ASSERT_TRUE(publishAt("B12902001", "2026-12-31 23:59").has_value());
+    EXPECT_EQ(store.publishedInMonth("B12902001", "2026-12"), 3);
+    EXPECT_FALSE(publishAt("B12902001", "2026-12-31 23:59").has_value());  // 第 4 次不行
+    EXPECT_TRUE(publishAt("B12902002", "2026-12-31 23:59").has_value());   // 別人不受影響
+    EXPECT_TRUE(publishAt("B12902001", "2027-01-01 00:00").has_value());   // 下個月 1 日重新計算
+    EXPECT_FALSE(publishAt("B12902001", "不是時間").has_value());
+    EXPECT_EQ(store.publishedInMonth("B12902001", "2027-01"), 1);
+
+    // 刊登時間存檔讀回不變，次數也一樣
+    ASSERT_TRUE(store.save());
+    const std::string contents = common::readFile(dir / "abandoned_meals.txt").value_or("");
+    EXPECT_EQ(contents.rfind("ABANDONED_MEALS|2|", 0), 0u);
+    EXPECT_NE(contents.find("|測試便當店|招牌便當|2026-12-01 00:00\n"), std::string::npos);
+    cart::AbandonedMealStore reloaded;
+    ASSERT_TRUE(reloaded.load(dir / "abandoned_meals.txt", error)) << error;
+    EXPECT_EQ(reloaded.publishedInMonth("B12902001", "2026-12"), 3);
+    EXPECT_EQ(reloaded.find(*first)->publishedAt, "2026-12-01 00:00");
+}
+
+TEST(AbandonedMealStoreTest, ReadsVersionOneFileAndRejectsBadPublishTime) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_abandoned_meal_version_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::filesystem::remove_all(path); }
+    } cleanup{dir};
+    const std::filesystem::path path = dir / "abandoned_meals.txt";
+
+    // 加上次數限制前的版本 1（9 欄、沒有刊登時間）照樣讀得懂，舊刊登不算次數
+    std::ofstream(path) << "ABANDONED_MEALS|1|2\nM|1|B12902001||1|101|100|測試店|招牌便當\n";
+    cart::AbandonedMealStore store;
+    std::string error;
+    ASSERT_TRUE(store.load(path, error)) << error;
+    ASSERT_NE(store.find(1), nullptr);
+    EXPECT_EQ(store.find(1)->publishedAt, "");
+    EXPECT_EQ(store.publishedInMonth("B12902001", "2026-12"), 0);
+    ASSERT_TRUE(store.save());  // 存回去變版本 2，舊刊登的時間欄是空的
+    EXPECT_EQ(common::readFile(path).value_or(""),
+              "ABANDONED_MEALS|2|2\nM|1|B12902001||1|101|100|測試店|招牌便當|\n");
+
+    // 刊登時間格式不對：整份拒絕載入、不覆寫原檔
+    const std::string broken = "ABANDONED_MEALS|2|2\nM|1|B12902001||1|101|100|測試店|招牌便當|12月20日\n";
+    std::ofstream(path, std::ios::trunc) << broken;
+    cart::AbandonedMealStore brokenStore;
+    EXPECT_FALSE(brokenStore.load(path, error));
+    EXPECT_FALSE(brokenStore.save());
+    EXPECT_EQ(common::readFile(path).value_or(""), broken);
+}
+
+TEST(CartScreenTest, FourthListingInAMonthIsBlockedAndOwnListingCannotBeBought) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "foodpanda_abandoned_meal_limit_screen_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            account::logout();
+            std::filesystem::remove_all(path);
+            ui::setLang(ui::Lang::Zh);
+        }
+    } cleanup{dir};
+
+    ui::setLang(ui::Lang::Zh);
+    menu::registerMenuFeature(dir / "stores.txt");
+    cart::registerCartFeatures(dir / "cart_data.txt", dir / "group_orders.txt", dir / "abandoned_meals.txt");
+    ASSERT_FALSE(menu::catalog().stores().empty());
+
+    // 自己的刊登沒有購買按鈕，所以刊登一直是 1 號：連續刊登 3 次 → 第 4 次按刊登被擋 → 離開
+    account::setCurrentUser({"B12902001", "顧客甲", "資工系"});
+    std::istringstream in("1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::openFeature(io, ui::Feature::AbandonedDeals);
+    const std::string text = out.str();
+    EXPECT_NE(text.find("本月還可以刊登 3 次"), std::string::npos);
+    EXPECT_NE(text.find("本月還可以刊登 0 次"), std::string::npos);
+    EXPECT_NE(text.find("本月已刊登 3 次棄單餐點，下個月 1 日才能再刊登。"), std::string::npos);
+    EXPECT_NE(text.find("（你的刊登）"), std::string::npos);  // 自己剛棄的單只能看、不能買
+
+    std::string error;
+    cart::AbandonedMealStore saved;
+    ASSERT_TRUE(saved.load(dir / "abandoned_meals.txt", error)) << error;
+    EXPECT_EQ(saved.offers().size(), 3u);
+    EXPECT_EQ(saved.publishedInMonth("B12902001", schedule::formatTime(schedule::nowTaipei()).substr(0, 7)), 3);
 }
