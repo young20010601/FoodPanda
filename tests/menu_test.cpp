@@ -491,7 +491,7 @@ TEST_F(MenuFileTest, MenuEditFeatureAddsItemForStorefront) {
     menu::registerMenuFeature(path_);
     store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
 
-    std::istringstream input("2\n1\nowner\nPass123!\nPass123!\n2\n120\n4\n新菜\n2\n1\n改名菜\n2\n125\n3\n0\n0\n0\n");
+    std::istringstream input("1\nstore7\n" + store_account::defaultPassword(7) + "\n2\n120\n4\n新菜\n2\n1\n改名菜\n2\n125\n3\n0\n0\n0\n");
     std::ostringstream output;
     StandardStreamRedirect redirect(input, output);
     ui::Io io{std::cin, std::cout};
@@ -525,7 +525,7 @@ TEST_F(MenuFileTest, MenuEditCanCancelPermanentDeletion) {
     menu::registerMenuFeature(path_);
     store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
 
-    std::istringstream input("2\n1\nowner\nPass123!\nPass123!\n1\n4\n0\n0\n0\n");
+    std::istringstream input("1\nstore7\n" + store_account::defaultPassword(7) + "\n1\n4\n0\n0\n0\n");
     std::ostringstream output;
     StandardStreamRedirect redirect(input, output);
     ui::Io io{std::cin, std::cout};
@@ -541,7 +541,7 @@ TEST_F(MenuFileTest, MenuEditConfirmsPermanentDeletion) {
     menu::registerMenuFeature(path_);
     store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
 
-    std::istringstream input("2\n1\nowner\nPass123!\nPass123!\n1\n4\n1\n0\n0\n");
+    std::istringstream input("1\nstore7\n" + store_account::defaultPassword(7) + "\n1\n4\n1\n0\n0\n");
     std::ostringstream output;
     StandardStreamRedirect redirect(input, output);
     ui::Io io{std::cin, std::cout};
@@ -945,7 +945,7 @@ TEST_F(MenuFileTest, MenuEditSetsSalePriceForStorefront) {
     store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
 
     // 登入 → 1 雞腿飯 → 5 設定特價 80 → 再設一次，先輸入超過上限的 200 被要求重輸，再輸入 70 → 返回
-    std::istringstream input("2\n1\nowner\nPass123!\nPass123!\n1\n5\n80\n5\n200\n70\n0\n0\n0\n");
+    std::istringstream input("1\nstore7\n" + store_account::defaultPassword(7) + "\n1\n5\n80\n5\n200\n70\n0\n0\n0\n");
     std::ostringstream output;
     StandardStreamRedirect redirect(input, output);
     ui::Io io{std::cin, std::cout};

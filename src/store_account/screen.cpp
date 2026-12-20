@@ -108,58 +108,6 @@ bool doLogin(ui::Io& io, StoreAccountStore& store) {
     }
 }
 
-bool doCreateAccount(ui::Io& io, StoreAccountStore& store, std::string& notice) {
-    const auto unclaimed = store.unclaimedStores();
-    if (unclaimed.empty()) {
-        notice = ui::t("所有店家都已設定帳號。", "All stores already have accounts.");
-        return false;
-    }
-
-    ui::Block lines = {ui::t("選擇尚未設定帳號的店家：", "Choose a store without an account:")};
-    for (std::size_t i = 0; i < unclaimed.size(); ++i) {
-        lines.push_back(std::to_string(i + 1) + ". " + unclaimed[i]->name);
-    }
-    lines.push_back(ui::t("輸入 0 返回。", "Enter 0 to go back."));
-    showScreen(io, lines, ui::t("建立店家帳號", "Create store account"));
-
-    const auto choice = readChoice(io, ui::t("店家編號：", "Store number: "), 0, static_cast<int>(unclaimed.size()));
-    if (!choice || *choice == 0) {
-        return false;
-    }
-    const common::Store& selected = *unclaimed[static_cast<std::size_t>(*choice - 1)];
-
-    const auto username = readText(io, ui::t("設定帳號（輸入 0 取消）：", "Set username (0 to cancel): "));
-    if (!username) {
-        return false;
-    }
-    io.out << ui::paint(ui::t("密碼輸入會顯示在終端機。", "Password input is visible in the terminal."),
-                        ui::color::YELLOW)
-           << '\n';
-    const auto password = readText(io, ui::t("設定密碼（輸入 0 取消）：", "Set password (0 to cancel): "));
-    if (!password) {
-        return false;
-    }
-    const auto confirmation =
-        readText(io, ui::t("再次輸入密碼（輸入 0 取消）：", "Confirm password (0 to cancel): "));
-    if (!confirmation) {
-        return false;
-    }
-    if (*password != *confirmation) {
-        notice = ui::t("兩次輸入的密碼不一致。", "The passwords do not match.");
-        return false;
-    }
-
-    const Result result = store.createAccount(selected.id, *username, *password);
-    if (result != Result::Ok) {
-        notice = resultMessage(result);
-        return false;
-    }
-    loggedInStoreId() = selected.id;
-    ui::setBackendStoreName(selected.name);
-    notice.clear();
-    return true;
-}
-
 void showLoadFailure(ui::Io& io, const std::string& error) {
     showScreen(io, {ui::paint(error, ui::color::RED)}, ui::t("店家登入", "Store login"));
     ui::readLine(io, ui::t("按 Enter 返回 > ", "Press Enter to go back > "));
@@ -188,13 +136,11 @@ bool runStoreAccountScreen(ui::Io& io, StoreAccountStore& store, const std::stri
     loggedInStoreId().reset();
     std::string notice = initialNotice;
     while (true) {
-        store.refresh();  // 每次回到這個選單都重新讀檔，尚未認領的店家數跟著另一個視窗更新
-        const auto unclaimed = store.unclaimedStores();
         ui::Block lines = {
-            ui::t("請先登入店家帳號，或建立尚未認領店家的帳號。", "Log in or create an account for an unclaimed store."),
+            ui::t("請先登入店家帳號（每家店的帳號由系統預先建立）。",
+                  "Log in with your store account (accounts are pre-created for every store)."),
             "",
             "1. " + ui::t("登入", "Log in"),
-            "2. " + ui::t("建立店家帳號", "Create store account") + " (" + std::to_string(unclaimed.size()) + ")",
             "0. " + ui::t("返回", "Back"),
         };
         if (!notice.empty()) {
@@ -202,16 +148,12 @@ bool runStoreAccountScreen(ui::Io& io, StoreAccountStore& store, const std::stri
             lines.push_back(ui::paint(notice, ui::color::RED));
         }
         showScreen(io, lines, ui::t("店家登入", "Store login"));
-        const auto choice = readChoice(io, ui::t("請選擇：", "Choose: "), 0, 2);
+        const auto choice = readChoice(io, ui::t("請選擇：", "Choose: "), 0, 1);
         if (!choice || *choice == 0) {
             return false;
         }
         notice.clear();
-        if (*choice == 1) {
-            if (doLogin(io, store)) {
-                return true;
-            }
-        } else if (doCreateAccount(io, store, notice)) {
+        if (doLogin(io, store)) {
             return true;
         }
     }
@@ -231,6 +173,9 @@ void registerStoreAccountFeature(const std::filesystem::path& path) {
                 if (!loaded) {
                     showLoadFailure(io, runtime->loadError);
                     return false;
+                }
+                if (runtime->store.addDefaultAccounts() < 0) {
+                    runtime->notice = ui::t("預設店家帳號無法儲存，請檢查資料檔。", "Could not save the default store accounts.");
                 }
                 runtime->loaded = true;
                 if (skippedRows > 0) {

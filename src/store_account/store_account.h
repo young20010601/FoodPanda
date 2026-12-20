@@ -30,6 +30,11 @@ std::string normalizeUsername(const std::string& username);
 bool isValidUsername(const std::string& username);
 std::string resultMessage(Result result);
 
+// 預設帳號：程式替每家還沒有帳號的店家建立一組，帳號是「store＋店家編號」（例如 store1），
+// 密碼是由店家編號算出的 8 碼英數字（Demo 用，帳密表見 README）。不開放自行認領店家，避免顧客冒充店家
+std::string defaultUsername(int storeId);
+std::string defaultPassword(int storeId);
+
 class StoreAccountStore {
 public:
     explicit StoreAccountStore(const menu::StoreCatalog& catalog);
@@ -43,6 +48,8 @@ public:
 
     // 先上鎖、重新讀檔，再檢查店家有沒有被認領、帳號名稱有沒有重複；搶不到鎖回傳 SaveFailed
     Result createAccount(int storeId, const std::string& username, const std::string& password);
+    // 上鎖、重新讀檔後，替還沒有帳號的店家建立預設帳號並存檔；回傳建立幾個，搶不到鎖或存檔失敗回傳 -1
+    int addDefaultAccounts();
     bool hasUsername(const std::string& username) const;
     std::optional<int> login(const std::string& username, const std::string& password) const;
     bool hasAccountForStore(int storeId) const;

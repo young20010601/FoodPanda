@@ -280,7 +280,8 @@ TEST_F(AcceptOrdersTest, BlankEnterOnDashboardShowsOrderFromOtherWindow) {
     int skippedRows = 0;
     std::string error;
     ASSERT_TRUE(accounts.load(dir_ / "store_accounts.txt", skippedRows, error)) << error;
-    std::istringstream loginInput("2\n1\nowner.one\nsecret1\nsecret1\n");
+    ASSERT_EQ(accounts.createAccount(1, "owner.one", "secret1"), store_account::Result::Ok);
+    std::istringstream loginInput("1\nowner.one\nsecret1\n");
     std::ostringstream loginOutput;
     ui::Io loginIo{loginInput, loginOutput};
     ASSERT_TRUE(store_account::runStoreAccountScreen(loginIo, accounts));

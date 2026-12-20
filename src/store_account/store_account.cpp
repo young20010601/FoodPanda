@@ -212,6 +212,36 @@ Result StoreAccountStore::createAccount(int storeId, const std::string& username
     return Result::Ok;
 }
 
+std::string defaultUsername(int storeId) { return "store" + std::to_string(storeId); }
+
+std::string defaultPassword(int storeId) {
+    // 用固定的鹽算雜湊再取前 8 碼：每次執行都一樣，但從帳號猜不出來
+    return account::hashPassword(defaultUsername(storeId), "foodpanda-default-store").substr(0, 8);
+}
+
+int StoreAccountStore::addDefaultAccounts() {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return -1;
+    }
+    reloadLocked();
+    const std::vector<Account> before = accounts_;
+    for (const common::Store* store : unclaimedStores()) {
+        const std::string username = defaultUsername(store->id);
+        if (hasUsername(username)) {
+            continue;  // 這個帳號名稱已經被別家店用掉了，這家店留著沒有帳號
+        }
+        const std::string salt = account::makeSalt();
+        accounts_.push_back({store->id, username, salt, account::hashPassword(defaultPassword(store->id), salt)});
+    }
+    const int added = static_cast<int>(accounts_.size() - before.size());
+    if (added > 0 && !save()) {
+        accounts_ = before;
+        return -1;
+    }
+    return added;
+}
+
 bool StoreAccountStore::hasUsername(const std::string& username) const {
     if (!isValidUsername(username)) {
         return false;
