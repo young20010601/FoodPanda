@@ -51,15 +51,12 @@ bool contains(const ui::Block& block, const std::string& text) {
 
 }  // namespace
 
-TEST_F(RankingTest, MissingFileCreatesDemoCounts) {
+TEST_F(RankingTest, MissingFileStartsFromZero) {
     ranking::RankingStore store;
     EXPECT_EQ(store.load(path_), 0);
     EXPECT_TRUE(std::filesystem::exists(path_));
-    EXPECT_EQ(store.ordersOf("資工系"), 128);
-    const auto list = store.ranking();
-    ASSERT_FALSE(list.empty());
-    EXPECT_EQ(list.front().department, "資工系");
-    EXPECT_EQ(list.front().rank, 1);
+    EXPECT_EQ(store.ordersOf("資工系"), 0);
+    EXPECT_TRUE(store.ranking().empty());
 }
 
 TEST_F(RankingTest, RecordOrderAddsOneAndSaves) {
