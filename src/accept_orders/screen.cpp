@@ -50,14 +50,17 @@ std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderSto
     };
     ui::Block details = detailsOf(*entry);
     bool accepted = false;
+    bool rejected = false;
     std::string error;
     ui::runScreen(
         io,
         [&](ui::Hotkeys& keys) {
             ui::Block content;
-            if (accepted) {
+            if (accepted || rejected) {
                 content = details;
-                content.push_back(ui::paint(ui::t("已接單，訂單改成外送中。", "Accepted. The order is now out for delivery."),
+                content.push_back(ui::paint(accepted ? ui::t("已接單，訂單改成外送中。", "Accepted. The order is now out for delivery.")
+                                                     : ui::t("已拒單，款項已全額退回顧客（本機模擬）。",
+                                                             "Rejected. The customer was fully refunded (offline simulation)."),
                                             ui::color::GREEN));
                 content.push_back(ui::paint(ui::t("按 0 回到後台", "Press 0 to go back"), ui::color::GRAY));
             } else {
@@ -77,6 +80,14 @@ std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderSto
                     content.push_back(keys.add([&](ui::Io&) {
                         accepted = orders.markDelivering(*storeOrderId, storeId, error);
                     }) + " " + ui::t("接單並開始外送", "Accept and start delivery"));
+                    // 拒單（例如今日休息、餐點不供應）：訂單改成已取消、全額退款，並通知顧客
+                    content.push_back(keys.add([&, studentId = fresh->order->studentId,
+                                                storeName = fresh->store->storeName](ui::Io&) {
+                        rejected = orders.rejectByStore(*storeOrderId, storeId, error);
+                        if (rejected) {
+                            pickup::notify(studentId, storeName, "店家無法接單，訂單已取消並全額退款");
+                        }
+                    }) + " " + ui::t("拒單並全額退款", "Reject and refund in full"));
                 }
             }
             return ui::box(content, boxWidth(), ui::color::LINE, "📥 " + ui::t("接單", "Accept order"));

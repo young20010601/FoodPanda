@@ -19,6 +19,7 @@ enum class OrderStatus {
     Paid,
     Delivering,
     Completed,
+    Cancelled,  // 店家接單前被顧客取消或被店家拒單；這家店的金額全額退回（本機模擬）
 };
 
 enum class BudgetState {
@@ -92,6 +93,9 @@ public:
     std::optional<int> add(OrderRecord order, std::string& error);
     bool markDelivering(int storeOrderId, int storeId, std::string& error);
     bool markCompleted(int storeOrderId, const std::string& studentId, std::string& error);
+    // 店家接單前（PAID）才能取消：顧客取消自己的訂單，或店家拒單；成功後改成 CANCELLED，支出統計不再算這家店的金額
+    bool cancelByCustomer(int storeOrderId, const std::string& studentId, std::string& error);
+    bool rejectByStore(int storeOrderId, int storeId, std::string& error);
     bool setMonthlyBudget(const std::string& studentId, int amount, std::string& error);
 
     std::vector<const OrderRecord*> of(const std::string& studentId) const;
@@ -107,6 +111,8 @@ public:
 private:
     // 呼叫前要先拿到鎖：重新讀檔，成功才換掉目前的資料
     bool reloadLocked(std::string& error);
+    // studentId 不是空字串時檢查是這位顧客的訂單，storeId 不是 0 時檢查是這家店的訂單
+    bool cancelStoreOrder(int storeOrderId, const std::string& studentId, int storeId, std::string& error);
 
     std::filesystem::path path_;
     // 上次讀到或寫出的檔案內容：重新讀檔時內容一樣就不動資料，呼叫端手上的指標不會失效

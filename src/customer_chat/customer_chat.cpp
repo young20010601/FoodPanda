@@ -349,7 +349,8 @@ std::vector<Message> messagesOf(const std::vector<Message>& messages, int storeO
 }
 
 bool canSend(const customer_orders::StoreOrder& store) {
-    return store.status != customer_orders::OrderStatus::Completed;
+    return store.status != customer_orders::OrderStatus::Completed &&
+           store.status != customer_orders::OrderStatus::Cancelled;
 }
 
 bool sendFromStore(const customer_orders::OrderStore& orders, int storeOrderId, int storeId,

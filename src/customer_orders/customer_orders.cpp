@@ -169,6 +169,7 @@ std::string orderStatusText(OrderStatus status) {
         case OrderStatus::Paid: return "PAID";
         case OrderStatus::Delivering: return "DELIVERING";
         case OrderStatus::Completed: return "COMPLETED";
+        case OrderStatus::Cancelled: return "CANCELLED";
     }
     return "";
 }
@@ -184,6 +185,10 @@ bool parseOrderStatus(const std::string& text, OrderStatus& status) {
     }
     if (text == "DELIVERING") {
         status = OrderStatus::Delivering;
+        return true;
+    }
+    if (text == "CANCELLED") {
+        status = OrderStatus::Cancelled;
         return true;
     }
     return false;
@@ -554,6 +559,55 @@ bool OrderStore::markCompleted(int storeOrderId, const std::string& studentId, s
     return false;
 }
 
+bool OrderStore::cancelByCustomer(int storeOrderId, const std::string& studentId, std::string& error) {
+    return !studentId.empty() && cancelStoreOrder(storeOrderId, studentId, 0, error);
+}
+
+bool OrderStore::rejectByStore(int storeOrderId, int storeId, std::string& error) {
+    return storeId > 0 && cancelStoreOrder(storeOrderId, "", storeId, error);
+}
+
+bool OrderStore::cancelStoreOrder(int storeOrderId, const std::string& studentId, int storeId, std::string& error) {
+    error.clear();
+    if (!ready_) {
+        error = "顧客訂單資料尚未成功載入。";
+        return false;
+    }
+    // 上鎖後重新讀檔：另一個視窗可能剛好接了這筆單，接過的單就不能取消
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) {
+        error = BUSY_MESSAGE;
+        return false;
+    }
+    if (!reloadLocked(error)) {
+        return false;
+    }
+    for (OrderRecord& order : orders_) {
+        for (StoreOrder& store : order.stores) {
+            if (store.id != storeOrderId) {
+                continue;
+            }
+            if ((!studentId.empty() && order.studentId != studentId) || (storeId != 0 && store.storeId != storeId)) {
+                error = "找不到這筆訂單。";
+                return false;
+            }
+            if (store.status != OrderStatus::Paid) {
+                error = store.status == OrderStatus::Cancelled ? "這筆訂單已經取消。"
+                                                               : "店家已接單，不能取消。";
+                return false;
+            }
+            store.status = OrderStatus::Cancelled;
+            if (!save(error)) {
+                store.status = OrderStatus::Paid;
+                return false;
+            }
+            return true;
+        }
+    }
+    error = "找不到這筆訂單。";
+    return false;
+}
+
 bool OrderStore::markDelivering(int storeOrderId, int storeId, std::string& error) {
     error.clear();
     if (!ready_) {
@@ -713,16 +767,23 @@ bool OrderStore::spendingSummary(const std::string& studentId, schedule::Minutes
             return false;
         }
         const std::chrono::local_days orderDay = std::chrono::floor<std::chrono::days>(*orderedAt);
-        if (orderDay == today && !addAmount(order.totalPaid, summary.today)) {
+        // 取消或拒單的店家金額已退回，不算支出
+        int paid = order.totalPaid;
+        for (const StoreOrder& store : order.stores) {
+            if (store.status == OrderStatus::Cancelled) {
+                paid -= store.totalPaid;
+            }
+        }
+        if (orderDay == today && !addAmount(paid, summary.today)) {
             error = "今日支出超出可計算範圍。";
             return false;
         }
-        if (orderDay >= weekStart && orderDay < weekEnd && !addAmount(order.totalPaid, summary.thisWeek)) {
+        if (orderDay >= weekStart && orderDay < weekEnd && !addAmount(paid, summary.thisWeek)) {
             error = "本週支出超出可計算範圍。";
             return false;
         }
         if (*orderedAt >= monthStart && *orderedAt < nextMonthStart &&
-            !addAmount(order.totalPaid, summary.thisMonth)) {
+            !addAmount(paid, summary.thisMonth)) {
             error = "本月支出超出可計算範圍。";
             return false;
         }

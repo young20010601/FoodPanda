@@ -627,6 +627,7 @@ std::vector<ListableMeal> listableMeals(const std::string& studentId) {
         }
         for (const customer_orders::StoreOrder& store : order->stores) {
             if (store.status == customer_orders::OrderStatus::Paid ||
+                store.status == customer_orders::OrderStatus::Cancelled ||
                 complaint::complaints().ofOrder(store.id) != nullptr) {
                 continue;
             }

@@ -38,10 +38,18 @@ std::string orderStatusName(const OrderRecord& order) {
     bool allCompleted = true;
     bool anyCompleted = false;
     bool anyDelivering = false;
+    bool anyActive = false;  // 有沒有沒被取消的店家訂單
     for (const StoreOrder& store : order.stores) {
+        if (store.status == OrderStatus::Cancelled) {
+            continue;
+        }
+        anyActive = true;
         allCompleted = allCompleted && store.status == OrderStatus::Completed;
         anyCompleted = anyCompleted || store.status == OrderStatus::Completed;
         anyDelivering = anyDelivering || store.status == OrderStatus::Delivering;
+    }
+    if (!anyActive) {
+        return ui::t("已取消，款項已退回", "Cancelled; refunded");
     }
     if (allCompleted) {
         return ui::t("已完成", "Completed");
@@ -66,6 +74,8 @@ std::string storeOrderStatusName(OrderStatus status) {
             return ui::t("外送中", "Delivery in progress");
         case OrderStatus::Completed:
             return ui::t("已完成", "Completed");
+        case OrderStatus::Cancelled:
+            return ui::t("已取消，款項已退回（本機模擬）", "Cancelled; refunded (offline simulation)");
     }
     return ui::t("狀態無法辨識", "Status unavailable");
 }
@@ -175,10 +185,22 @@ void runOrderDetails(ui::Io& io, OrderStore& store, int orderId, const std::stri
                     content.push_back("  " + ui::t("店家回覆：", "Reply: ") + existingComplaint->reply);
                 }
             } else if (storeOrder.status == OrderStatus::Paid) {
-                // 店家還沒接單：餐點還沒做，不顯示確認收餐按鈕
+                // 店家還沒接單：餐點還沒做，不顯示確認收餐按鈕；可以取消，款項全額退回
                 content.push_back("  " + ui::paint(ui::t("店家接單後才能確認收餐。",
                                                          "You can confirm receipt after the restaurant accepts."),
                                                    ui::color::GRAY));
+                const int storeOrderId = storeOrder.id;
+                content.push_back(keys.add([&store, &notice, storeOrderId, studentId](ui::Io&) {
+                                      std::string error;
+                                      notice = store.cancelByCustomer(storeOrderId, studentId, error)
+                                                   ? ui::t("已取消這家店的訂單，款項已退回（本機模擬）。",
+                                                           "Order cancelled; refunded (offline simulation).")
+                                                   : error;
+                                  }) +
+                                  " " + ui::t("取消這家店的訂單（店家接單前可取消）", "Cancel this store order (before it is accepted)"));
+            } else if (storeOrder.status == OrderStatus::Cancelled) {
+                // 已取消：沒有餐點可確認，也不需要售後退款
+
             } else if (storeOrder.status == OrderStatus::Delivering) {
                 const int storeOrderId = storeOrder.id;
                 content.push_back(keys.add([&store, &notice, storeOrderId, studentId](ui::Io&) {

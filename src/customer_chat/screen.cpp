@@ -28,6 +28,7 @@ std::string statusText(customer_orders::OrderStatus status) {
         case customer_orders::OrderStatus::Paid: return ui::t("待接單", "Waiting");
         case customer_orders::OrderStatus::Delivering: return ui::t("外送中", "Delivering");
         case customer_orders::OrderStatus::Completed: return ui::t("已完成", "Completed");
+        case customer_orders::OrderStatus::Cancelled: return ui::t("已取消", "Cancelled");
     }
     return "";
 }

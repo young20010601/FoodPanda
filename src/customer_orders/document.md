@@ -26,7 +26,7 @@
 - `B|學號|月上限`
 
 所有欄位以 `|` 分隔；文字不得含分隔符。寫檔使用暫存檔後替換原檔，失敗會保留原檔或嘗試回滾。
-店家狀態欄使用 `PAID`、`DELIVERING`、`COMPLETED`；既有 `PAID`／`COMPLETED` 資料可直接載入。
+店家狀態欄使用 `PAID`、`DELIVERING`、`COMPLETED`、`CANCELLED`；既有 `PAID`／`COMPLETED` 資料可直接載入。`CANCELLED`（2026-12-20）是店家接單前顧客用 `cancelByCustomer` 取消、或店家用 `rejectByStore` 拒單：只有 `PAID` 能取消，在鎖內重讀後才改；這家店的金額視為全額退回（本機模擬），`spendingSummary` 不算、財務報表不算營收、顧客訊息和訂單備註不列出。
 
 S 行可以多一欄（第 13 欄）「開始外送時間」`YYYY-MM-DD HH:MM`：店家接單（`markDelivering`）時記下，只有接過單的才寫。舊的 12 欄資料照樣能讀（`order_history` 也接受 12 或 13 欄）。
 

@@ -227,6 +227,7 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
     int currentStoreOrderId = 0;
     bool currentStoreCompleted = false;
     bool currentStoreDelivering = false;
+    bool currentStoreCancelled = false;
     int currentStoreTotal = 0;
     std::string currentItemSummary;
     bool pendingStore = false;
@@ -246,9 +247,10 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
         order.courier = "未指派";
         order.items = currentItemSummary;
         order.orderedAt = orderedAt;
-        order.status = currentStoreCompleted ? OrderStatus::Completed
-                                             : currentStoreDelivering ? OrderStatus::Delivering
-                                                                      : OrderStatus::Pending;
+        order.status = currentStoreCancelled    ? OrderStatus::Cancelled
+                       : currentStoreCompleted  ? OrderStatus::Completed
+                       : currentStoreDelivering ? OrderStatus::Delivering
+                                                : OrderStatus::Pending;
         order.totalPrice = currentStoreTotal;
         const complaint::Complaint* refund = complaint::complaints().ofOrder(currentStoreOrderId);
         order.refunded = refund && refund->status == complaint::Status::Accepted ? refund->refund : 0;
@@ -291,13 +293,15 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
             const std::optional<int> totalPaid = common::parseInt(fields[10]);
             if (!storeOrderId || *storeOrderId <= 0 || !parsedStoreId || *parsedStoreId <= 0 ||
                 !totalPaid || *totalPaid < 0 ||
-                (fields[11] != "PAID" && fields[11] != "DELIVERING" && fields[11] != "COMPLETED")) {
+                (fields[11] != "PAID" && fields[11] != "DELIVERING" && fields[11] != "COMPLETED" &&
+                 fields[11] != "CANCELLED")) {
                 return fail("資料檔第 " + std::to_string(lineNumber) + " 行欄位資料錯誤。");
             }
             currentStoreOrderId = *storeOrderId;
             currentStoreId = *parsedStoreId;
             currentStoreCompleted = fields[11] == "COMPLETED";
             currentStoreDelivering = fields[11] == "DELIVERING";
+            currentStoreCancelled = fields[11] == "CANCELLED";
             currentStoreTotal = *totalPaid;
             currentItemSummary.clear();
             pendingStore = true;
