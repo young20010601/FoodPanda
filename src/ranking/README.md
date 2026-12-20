@@ -25,7 +25,7 @@ if (const common::User* user = account::currentUser()) {
 }
 ```
 
-結帳成功會呼叫 `recordOrder` 把單數加 1；`data/dept_orders.txt` 不存在時自動建立空檔，從 0 開始（2026-12-20 起不再放示範單數；舊的檔案要刪掉才會歸零）。
+目前「送出訂單」功能還沒做，所以排行榜裡的單數是**示範資料**（`data/dept_orders.txt` 不存在時自動建立）。
 
 ## 對外 API
 

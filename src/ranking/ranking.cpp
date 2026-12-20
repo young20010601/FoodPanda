@@ -92,7 +92,7 @@ int RankingStore::load(const std::filesystem::path& path) {
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
         addDefaults();
-        save();  // 存不進去也沒關係，記憶體裡從 0 開始照樣可以用
+        save();  // 存不進去也沒關係，示範單數仍在記憶體裡可以用
         return 0;
     }
 
@@ -209,8 +209,12 @@ std::vector<Entry> RankingStore::ranking() const {
 }
 
 void RankingStore::addDefaults() {
-    // 從 0 開始：結帳已串接，排行榜只算真實訂單（畫面會顯示「還沒有任何訂單」）
-    counts_.clear();
+    // 示範單數：送出訂單功能串接前，讓排行榜有東西可以展示
+    counts_ = {
+        {"資工系", 128}, {"電機系", 96}, {"經濟系", 71}, {"財金系", 64}, {"機械系", 52},
+        {"醫學系", 47},  {"法律系", 39}, {"生機系", 23}, {"外文系", 18}, {"化工系", 15},
+        {"心理系", 9},   {"森林系", 4},
+    };
 }
 
 RankingStore& store() {
