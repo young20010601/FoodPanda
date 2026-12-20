@@ -23,7 +23,7 @@ struct Estimate {
     int walkMinutes = 0;
     int bicycleMinutes = 0;
     int motorcycleMinutes = 0;
-    int deliveryFee = 0;
+    int deliveryFee = 0;  // 依公尺數的舊規則，只剩測試用；畫面顯示的運費以 cart::checkoutDeliveryCharges 為準
 };
 
 class DistanceStore {

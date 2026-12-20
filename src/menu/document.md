@@ -106,5 +106,5 @@ E|1
 - `homeCards` 的評分、評論數改用 `review::reviews().summary(店家編號)`，跟店家評論頁「4.3 ★ · 12 則評論」同一個來源；沒有評論時評論數是 0，首頁顯示「尚無評論」。
 - `registerMenuFeature` 改用 `ui::setRecommendedProvider`：首頁每次重畫（包含直接按 Enter）在所有 refresher（菜單、評論都用 safe_file 上鎖重讀）跑完後才重算，看得到另一個視窗剛寫的評論。原本「菜單有變才重算」改成每次重算，只有 3 張卡，量過重畫時間沒有變慢。
 - 外送費改用結帳頁同一個函式 `cart::checkoutDeliveryCharges`（依商圈固定收：溫州街、公館 15 元，其他 25 元），推薦卡和結帳頁一定一樣；不用 distance 的運費估算（依位置 15／25／35 元），因為結帳不是用那個收。
-- 距離：distance 模組用 `setHomeDistanceProvider` 提供「顧客位置到店家」的距離，跟距離設定頁同一個起點、同一個算法；算不出來（位置清單檔是空的、全是壞行）時回傳 nullopt，推薦卡沿用原本的商圈表（溫州街 600 m、公館 700 m、118巷 900 m、其他 1000 m）。`homeCards` 本身還是商圈表，只有首頁的 provider 會換成 distance 的距離。
+- 距離和送達時間：distance 模組用 `setHomeDistanceProvider` 提供「顧客位置到店家」的距離和摩托車預估時間（含備餐），跟距離設定頁同一個起點、同一個算法；算不出來（位置清單檔是空的、全是壞行）時回傳 nullopt，推薦卡沿用原本的商圈表（溫州街 600 m、公館 700 m、118巷 900 m、其他 1000 m）。`homeCards` 本身還是商圈表，只有首頁的 provider 會換成 distance 的距離。
 - 送達分鐘（🛵 N 分）沒有改，還是備餐時間加商圈表距離估算。

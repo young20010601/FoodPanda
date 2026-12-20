@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "account/account.h"
+#include "cart/screen.h"
 #include "customer_orders/customer_orders.h"
 #include "distance/distance.h"
 #include "menu/screen.h"
@@ -17,6 +18,14 @@
 namespace distance {
 
 namespace {
+
+// 運費以結帳實際收的為準（cart 依商圈收），距離頁、首頁、結帳三邊才會一樣
+int checkoutFee(const common::Store& shop) {
+    cart::CartLine line;
+    line.storeId = shop.id;
+    const std::vector<cart::DeliveryCharge> charges = cart::checkoutDeliveryCharges({line});
+    return charges.empty() ? 0 : charges.front().amount;
+}
 
 std::string originName() {
     if (const common::User* user = account::currentUser()) {
@@ -224,7 +233,7 @@ void runDistanceScreen(ui::Io& io) {
                                       " m｜步行 " + std::to_string(estimate.walkMinutes) +
                                       " 分｜自行車 " + std::to_string(estimate.bicycleMinutes) +
                                       " 分｜摩托車 " + std::to_string(estimate.motorcycleMinutes) +
-                                      " 分｜運費 " + std::to_string(estimate.deliveryFee) + " 元");
+                                      " 分｜運費 " + std::to_string(checkoutFee(*storePointer)) + " 元");
                     if (destination != nullptr) {
                         for (const std::string& mapLine : formatMapDiagram(*origin, *destination)) {
                             content.push_back(ui::paint(mapLine, ui::color::BLUE));
@@ -269,7 +278,7 @@ void registerDistanceFeature() {
     });
     // 首頁推薦卡的距離：跟距離設定頁同一個起點（存的位置找不到就用台大總圖）、同一個 estimate；
     // 起點或店家位置都找不到時回傳 nullopt，menu 會沿用原本的商圈估算
-    menu::setHomeDistanceProvider([](const common::Store& shop) -> std::optional<int> {
+    menu::setHomeDistanceProvider([](const common::Store& shop) -> std::optional<menu::HomeDistance> {
         DistanceStore store;
         store.load();
         const Location* origin = store.findLocation(originName());
@@ -279,7 +288,8 @@ void registerDistanceFeature() {
         if (origin == nullptr || store.findStoreLocation(shop.area, shop.id) == nullptr) {
             return std::nullopt;
         }
-        return store.estimate(*origin, shop.area, shop.id).distanceM;
+        const Estimate estimate = store.estimate(*origin, shop.area, shop.id);
+        return menu::HomeDistance{estimate.distanceM, estimate.motorcycleMinutes};
     });
 }
 
