@@ -592,7 +592,7 @@ TEST_F(MenuFileTest, EditViaGlobalCatalogShowsOnFrontend) {
     const common::Store* shop = menu::catalog().findStore("笑嘻嘻");
     ASSERT_NE(shop, nullptr);
     ASSERT_EQ(menu::catalog().addItem(shop->id, "後台新菜", 99), menu::EditResult::Ok);
-    std::istringstream in("1\n33\n0\n0\n0\n");  // 前台 → 廣告（笑嘻嘻）→ 返回
+    std::istringstream in("1\n34\n0\n0\n0\n");  // 前台 → 廣告（笑嘻嘻，首頁多了 📩 店家訊息後是 34）→ 返回
     std::ostringstream out;
     ui::Io io{in, out};
     ui::runApp(io);
@@ -757,8 +757,8 @@ TEST_F(MenuFileTest, HomeShowsRealStoresAndOpensMenu) {
 
 TEST_F(MenuFileTest, HomeAdOpensXiaoxixiMenu) {
     menu::registerMenuFeature(path_);
-    // 入口 → 前台 → 按 33（廣告）→ 直接看到笑嘻嘻的菜單 → 一路返回
-    std::istringstream in("1\n33\n0\n0\n0\n");
+    // 入口 → 前台 → 按 34（廣告；首頁多了 📩 店家訊息，號碼往後一號）→ 直接看到笑嘻嘻的菜單 → 一路返回
+    std::istringstream in("1\n34\n0\n0\n0\n");
     std::ostringstream out;
     ui::Io io{in, out};
     ui::runApp(io);

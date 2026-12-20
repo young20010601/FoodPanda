@@ -86,6 +86,8 @@ void setPendingReviewCounter(std::function<int()> counter);
 void setPendingRefundCounter(std::function<int()> counter);
 // 後台「📩 顧客訊息」卡片的「N 則未讀」由 counter 即時提供；沒設定時沿用 StoreDashboard::unreadMessages（customer_chat 模組使用）
 void setUnreadMessageCounter(std::function<int()> counter);
+// 前台首頁「📩 店家訊息」按鈕旁的紅色未讀數由 counter 即時提供（0 不顯示）；沒設定時不顯示數字（customer_chat 模組使用）
+void setCustomerUnreadMessageCounter(std::function<int()> counter);
 // 後台「📦 今日訂單」的單數由 counter 即時提供；沒設定時沿用 StoreDashboard::todayOrders（accept_orders 模組使用）
 void setOrderCountCounter(std::function<int()> counter);
 // 後台「📥 待接訂單」由 provider 即時提供（每次畫後台時呼叫，最多畫前 3 筆、標題顯示總筆數）；

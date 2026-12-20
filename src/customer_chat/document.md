@@ -56,3 +56,13 @@ M|2|2|S|2026-12-19 12:03|0|好的，不加辣
 ## 測試
 
 `tests/customer_chat_test.cpp`：訊息檢查（字數、`|`、換行、控制字元）、存檔內容、🔔 通知、跨店／別人訂單／已完成訂單被拒、兩端未讀與已讀、群發對象與數量、清單排序與篩選、左右對齊與換行、只顯示 15 則、壞檔不覆蓋，以及後台畫面實際操作（打錯再打對、範本群發的取消與確認）。`tests/ui_test.cpp` 的 `MessageCardUsesCounter` 測卡片未讀數。
+
+## 前台（顧客）畫面（2026-12-20）
+
+- **入口**：ui 新增前台功能 `ui::Feature::StoreChat`（名稱「店家訊息」），放在首頁快速功能列最後（📢 客訴後面）。顧客有店家傳來還沒讀的訊息時，圖示後面接紅色數字（`ui::setCustomerUnreadMessageCounter` 接 `unreadForCustomer`），跟 🔔 一樣。入口和未讀數都在 `registerCustomerChatFeature` 一起接上，`main` 不用改。
+- **清單**（`runStoreMessagesScreen(io, studentId)`）：用 `threadsOfCustomer` 列出這位顧客進行中的訂單和有訊息的已完成訂單，有未讀的在前；每行顯示紅色「●」、店名、逐店訂單編號、狀態，後面是「未讀 N」、最後一則（「店家：…」「我：…」）或還沒訊息時的餐點。按鈕只存逐店訂單編號，進聊天室再重找。
+- **聊天室**：上面是店名、編號、狀態、下單時間、餐點、自己寫的備註（`order_notes::noteOf`），下面是 `threadLines(..., Sender::Customer, 寬度)`：自己的訊息靠右、店家的靠左，店家傳來沒讀的有「●」；畫完才 `markReadByCustomer`，這次畫面還看得到「●」。待接單、外送中有「✏️ 輸入訊息」（跟後台同一個 `readMessage`：直接按 Enter 取消，格式不對說原因請重打），送出用 `sendFromCustomer`；已完成顯示「這筆訂單已完成，只能看紀錄。」。顧客沒有範本（範本是店家用的）。
+- **找訂單**：聊天室每次重畫用 `orders.of(studentId)` 找這筆逐店訂單，不是自己的訂單顯示「找不到這筆訂單」。
+- **每次重畫都重讀**：訂單（店家剛接單、已完成）和訊息（店家剛傳的）按 Enter 就看得到。
+- **顧客傳訊息不發 🔔 給店家**：後台「📩 顧客訊息」卡片本來就顯示未讀數，店家看儀表板就知道。
+- 測試：前台清單看得到「未讀 1」、進聊天室標成已讀、打錯（含 `|`）再打對送出、店家那邊多一則未讀；已完成訂單沒有輸入按鈕；沒登入、輸入結束不會卡住。`tests/ui_test.cpp` 的 `StoreMessageButtonShowsCustomerUnreadCount` 測首頁按鈕的未讀數。

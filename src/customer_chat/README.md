@@ -18,6 +18,13 @@
 - 後面每號一筆訂單：有未讀的排最前面，其他新到舊。進行中的訂單全部列出（還沒訊息也列，店家可以先開口）；已完成的只列有訊息的
 - 聊天室上方顯示狀態、顧客暱稱、下單時間、餐點和備註，下面是最新 15 則訊息，再下面是「✏️ 輸入訊息」和 3 個一鍵範本
 
+## 前台（已完成，2026-12-20）
+
+首頁快速功能列最後的「📩 店家訊息」（有店家傳來沒讀的訊息時圖示後面接紅色數字），點進去：
+
+- 列出自己進行中的訂單（還沒訊息也列，可以先問店家）和有訊息的已完成訂單，有未讀的排最前面；每行顯示店名、訂單編號、狀態和「未讀 N」或最後一則
+- 聊天室上方顯示店名、狀態、下單時間、餐點和自己寫的備註，下面是最新 15 則訊息（自己的靠右、店家的靠左），待接單、外送中有「✏️ 輸入訊息」；已完成只能看
+
 ## 怎麼用
 
 `main` 呼叫一次（要在 `customer_orders::registerCustomerOrdersFeature()`、`pickup::registerPickupFeature()` 之後）：
@@ -52,13 +59,16 @@ customer_chat::registerCustomerChatFeature();
 | `customer_chat.h` | `templates()` | 店家用的 3 句範本 |
 | `customer_chat.h` | `ensureDataFile(error)`、`setDataPath(path)` | 建立空資料檔；換資料檔位置（測試用） |
 | `screen.h` | `runCustomerChatScreen(io, storeId)` | 後台「📩 顧客訊息」畫面 |
-| `screen.h` | `registerCustomerChatFeature()` | 建立資料檔、註冊 `ui::Feature::CustomerChat`、接上卡片未讀數（`ui::setUnreadMessageCounter`） |
+| `screen.h` | `runStoreMessagesScreen(io, studentId)` | 前台「📩 店家訊息」畫面（聊天室清單和聊天室） |
+| `screen.h` | `registerCustomerChatFeature()` | 建立資料檔；註冊後台 `ui::Feature::CustomerChat`、接上卡片未讀數（`ui::setUnreadMessageCounter`）；註冊前台 `ui::Feature::StoreChat`、接上首頁按鈕未讀數（`ui::setCustomerUnreadMessageCounter`） |
 
 `Thread` 的欄位：`order`（顧客交易，有 `studentId`、`orderedAt`）、`store`（逐店訂單，有 `id`、`storeName`、`status`）、`unread`（看的人的未讀數）、`last`（最後一則，沒有訊息時是空的）。指標指向 `orders` 裡的資料，**每次重畫都重新呼叫**，不要留到下一次畫面。
 
 依賴：`customer_orders`（訂單）、`pickup`（🔔 通知）、`accept_orders`（`itemSummary`）、`order_notes`（`noteOf`）、`account`（顧客暱稱）、`store_account`（`currentStoreId`）、`schedule`（台灣時間）、`ui`、`common/safe_file.h`、`common/input.h`。
 
-## 交接給前台組員
+## 交接給前台組員（2026-12-20 已串接完成）
+
+前台已經接好：入口 `ui::Feature::StoreChat` 和畫面 `runStoreMessagesScreen` 都在本模組的 `screen.cpp`，由 `registerCustomerChatFeature` 一起註冊（`main` 不用改）。細節見 `document.md` 的「前台（顧客）畫面」。下面保留原本的交接說明。
 
 後台和資料層都做好了，前台只要做「入口」和「畫面」，呼叫下面的函式，兩邊就串起來了。
 
@@ -118,7 +128,7 @@ customer_chat::registerCustomerChatFeature();
 
 ## 尚未完成
 
-- 前台還沒有入口和畫面（見上面的交接）。在那之前，要測試顧客那一端可以手動在 `data/customer_chat.txt` 加一行 `M|編號|逐店訂單編號|C|2026-12-19 12:00|0|訊息`
+- 顧客傳訊息不會發 🔔 給店家（店家看後台卡片的未讀數）；顧客沒有範本
 - 訊息送出後不能修改或收回；聊天紀錄不會自動刪除
 - 範本是固定的 3 句，店家不能自訂；「今日不供應」範本不會自動帶入餐點名稱
 - 不會自動刷新，要按 Enter
