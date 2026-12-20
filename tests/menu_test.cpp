@@ -2,7 +2,9 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <functional>
 #include <optional>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -12,7 +14,15 @@
 #include <gtest/gtest.h>
 
 #include "menu/menu.h"
+#include "account/account.h"
+#include "cart/screen.h"
+#include "customer_orders/screen.h"
+#include "payment/screen.h"
+#include "common/safe_file.h"
 #include "menu/screen.h"
+#include "review/review.h"
+#include "review/screen.h"
+#include "schedule/schedule.h"
 #include "store_account/screen.h"
 #include "ui/app.h"
 #include "ui/features.h"
@@ -997,4 +1007,196 @@ TEST_F(MenuFileTest, TildeWhileAddingItemReturnsHomeWithoutSaving) {
     }();
     EXPECT_EQ(after, before);
     EXPECT_FALSE(hasLeftoverLock(dir_));
+}
+
+namespace {
+
+std::string ratingPlain(const std::string& text) { return std::regex_replace(text, std::regex("\x1b\\[[0-9;]*m"), ""); }
+
+std::string ratingHomeText() {
+    ui::Hotkeys keys;
+    std::string text;
+    for (const auto& line : ui::renderFrontend(keys)) {
+        text += ratingPlain(line) + "\n";
+    }
+    return text;
+}
+
+// 「為你推薦」第一張卡（便當類第一家店）的評分那一段：「⭐ 4.5 (2)」或「尚無評論」
+std::string firstCardRating(const std::string& home) {
+    const std::size_t title = home.find("為你推薦");
+    const std::size_t end = title == std::string::npos ? std::string::npos : home.find("🛵", title);
+    if (end == std::string::npos) {
+        return "";
+    }
+    const std::size_t line = home.rfind('\n', end) + 1;  // 第一個「🛵」那一行的開頭（第一張卡在最左邊）
+    std::string text = home.substr(line, end - line);
+    text = text.substr(text.find("│") + std::string("│").size());
+    text = text.substr(text.find_first_not_of(' '));
+    return text.substr(0, text.find_last_not_of(' ') + 1);
+}
+
+// 店家評論頁（前台「評論」→ 看店家評論 → 便當）上這家店的評分摘要
+std::string reviewPageSummary(const std::string& storeName) {
+    const bool loggedIn = account::currentUser() != nullptr;
+    if (!loggedIn) {
+        account::setCurrentUser({"B12902059", "看評論的人", "資工系"});  // 評論頁要先登入
+    }
+    struct Restore {
+        bool loggedIn;
+        ~Restore() {
+            if (!loggedIn) {
+                account::logout();
+            }
+        }
+    } restore{loggedIn};
+    std::istringstream firstIn("0\n");
+    std::ostringstream firstOut;
+    ui::Io firstIo{firstIn, firstOut};
+    ui::openFeature(firstIo, ui::Feature::Reviews);
+    std::smatch number;
+    const std::string first = ratingPlain(firstOut.str());
+    if (!std::regex_search(first, number, std::regex("(\\d+) 🔍 看店家評論"))) {
+        return "";
+    }
+    std::istringstream in(number[1].str() + "\n1\n\n0\n");  // 看店家評論 → 1 便當 → Enter 返回 → 0 離開
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::openFeature(io, ui::Feature::Reviews);
+    const std::string text = ratingPlain(out.str());
+    const std::size_t at = text.rfind(storeName);
+    if (at == std::string::npos) {
+        return "";
+    }
+    // 每一列用游標定位碼隔開，所以切到下一個控制碼或換行為止
+    std::string rest = text.substr(at + storeName.size());
+    rest = rest.substr(0, rest.find_first_of("\x1b\n"));
+    rest = rest.substr(rest.find_first_not_of(' '));
+    return rest.substr(0, rest.find_last_not_of(" │") + 1);
+}
+
+review::Review draftReview(const std::string& studentId, int storeOrderId, int storeId, int stars) {
+    return {0, studentId, "測試同學", storeOrderId, storeId, *schedule::parseTime("2026-12-15 12:00"), stars, "好吃", ""};
+}
+
+struct RatingFixture {
+    std::filesystem::path dir;
+    explicit RatingFixture(const std::string& name) : dir(std::filesystem::temp_directory_path() / name) {
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        ui::setLang(ui::Lang::Zh);
+        ui::setAnimationsEnabled(false);
+        menu::registerMenuFeature(dir / "stores.txt");
+    }
+    ~RatingFixture() {
+        account::logout();
+        ui::setAnimationsEnabled(true);
+        review::reviews() = review::ReviewStore{};
+        std::filesystem::remove_all(dir);
+    }
+    const common::Store& firstStore() const { return *menu::catalog().storesIn("便當").front(); }
+};
+
+}  // namespace
+
+// 「為你推薦」的評分和評論數跟店家評論頁一樣；沒有評論、評論檔不存在都顯示「尚無評論」；跟哪個顧客登入無關
+TEST(HomeRatingTest, RatingMatchesReviewPage) {
+    RatingFixture fixture("foodpanda_home_rating");
+    review::registerReviewFeature(fixture.dir / "reviews.txt");  // 檔案不存在：自動建立空檔
+    const common::Store& store = fixture.firstStore();
+    EXPECT_EQ(firstCardRating(ratingHomeText()), "尚無評論");
+    EXPECT_EQ(reviewPageSummary(store.name), "尚無評論");
+
+    ASSERT_GT(review::reviews().add(draftReview("B12902051", 9001, store.id, 5)), 0);
+    ASSERT_GT(review::reviews().add(draftReview("B12902052", 9002, store.id, 4)), 0);
+    ASSERT_GT(review::reviews().add(draftReview("B12902052", 9003, store.id + 1, 1)), 0);  // 別家店的不算進來
+    EXPECT_EQ(firstCardRating(ratingHomeText()), "⭐ 4.5 (2)");
+    EXPECT_EQ(reviewPageSummary(store.name), "4.5 ★ · 2 則評論");
+
+    // 評分是店家的，換哪個顧客登入都一樣
+    account::setCurrentUser({"B12902051", "顧客甲", "資工系"});
+    EXPECT_EQ(firstCardRating(ratingHomeText()), "⭐ 4.5 (2)");
+    account::setCurrentUser({"B12902053", "顧客丙", "資工系"});
+    EXPECT_EQ(firstCardRating(ratingHomeText()), "⭐ 4.5 (2)");
+}
+
+// 評論檔是空的、有壞行：壞行略過，不會當掉，首頁跟評論頁一樣只算好的那幾行
+TEST(HomeRatingTest, EmptyOrBrokenReviewFile) {
+    RatingFixture fixture("foodpanda_home_rating_broken");
+    const std::filesystem::path path = fixture.dir / "reviews.txt";
+    ASSERT_TRUE(common::writeFileAtomically(path, ""));
+    review::registerReviewFeature(path);
+    EXPECT_EQ(firstCardRating(ratingHomeText()), "尚無評論");
+
+    const common::Store& store = fixture.firstStore();
+    ASSERT_TRUE(common::writeFileAtomically(
+        path, "壞掉的一行\nR|1|B12902054|測試同學|9101|" + std::to_string(store.id) +
+                  "|2026-12-15 12:00|3|普通|\nR|2|B12902055|測試同學|9102|" + std::to_string(store.id) +
+                  "|2026-12-15 12:00|9|星等超過範圍|\nR|x|y\n"));
+    review::registerReviewFeature(path);
+    EXPECT_EQ(firstCardRating(ratingHomeText()), "⭐ 3.0 (1)");
+    EXPECT_EQ(reviewPageSummary(store.name), "3.0 ★ · 1 則評論");
+}
+
+// 另一個視窗寫了評論，首頁直接按 Enter 就看到新的評分
+TEST(HomeRatingTest, BlankEnterShowsReviewFromOtherWindow) {
+    RatingFixture fixture("foodpanda_home_rating_refresh");
+    const std::filesystem::path path = fixture.dir / "reviews.txt";
+    review::registerReviewFeature(path);
+    const common::Store& store = fixture.firstStore();
+    ASSERT_GT(review::reviews().add(draftReview("B12902056", 9201, store.id, 2)), 0);
+    std::istringstream in("\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    std::vector<std::string> frames;
+    ui::runHome(io, [&](ui::Hotkeys& keys) {
+        ui::Block screen = ui::renderFrontend(keys);
+        std::string text;
+        for (const auto& line : screen) {
+            text += ratingPlain(line) + "\n";
+        }
+        frames.push_back(firstCardRating(text));
+        if (frames.size() == 1) {
+            review::ReviewStore otherWindow;
+            otherWindow.load(path);
+            EXPECT_GT(otherWindow.add(draftReview("B12902057", 9202, store.id, 5)), 0);
+        }
+        return screen;
+    }, {"首頁", "Home"});
+    ASSERT_EQ(frames.size(), 2u);
+    EXPECT_EQ(frames[0], "⭐ 2.0 (1)");
+    EXPECT_EQ(frames[1], "⭐ 3.5 (2)");
+}
+
+// 推薦卡的外送費跟結帳頁的運費一樣（依商圈固定收）：三張卡各用一位顧客，把那家店的餐點放進購物車再打開結帳頁比對
+TEST(HomeFeeTest, CardFeeMatchesCheckoutPage) {
+    RatingFixture fixture("foodpanda_home_fee");  // 店家檔不存在：自動建立預設店家
+    payment::registerPaymentFeature(fixture.dir / "payment_cards.txt");
+    customer_orders::registerCustomerOrdersFeature(fixture.dir / "customer_orders.txt");
+    cart::registerCartFeatures(fixture.dir / "cart_data.txt", fixture.dir / "group_orders.txt",
+                               fixture.dir / "abandoned_meals.txt");
+    const std::string home = ratingHomeText();
+    std::vector<int> fees;
+    const std::regex feePattern("外送 \\$(\\d+) · (就在附近|\\d+ m)");
+    for (auto it = std::sregex_iterator(home.begin(), home.end(), feePattern); it != std::sregex_iterator(); ++it) {
+        fees.push_back(std::stoi((*it)[1].str()));
+    }
+    const std::vector<std::string> categories = {"便當", "麵食", "飲料"};
+    ASSERT_EQ(fees.size(), categories.size()) << home;
+    for (std::size_t i = 0; i < categories.size(); ++i) {
+        const common::Store& store = *menu::catalog().storesIn(categories[i]).front();
+        account::setCurrentUser({"B1290207" + std::to_string(i), "顧客", "資工系"});
+        std::istringstream addIn("0\n");
+        std::ostringstream addOut;
+        ui::Io addIo{addIn, addOut};
+        ui::openFeature(addIo, ui::Feature::Cart, store.name + "｜" + store.items.front().name);
+        std::istringstream in("0\n");
+        std::ostringstream out;
+        ui::Io io{in, out};
+        ui::openFeature(io, ui::Feature::Discount);  // 結帳頁
+        std::smatch match;
+        const std::string checkout = ratingPlain(out.str());
+        ASSERT_TRUE(std::regex_search(checkout, match, std::regex("運費 \\$(\\d+)"))) << store.name;
+        EXPECT_EQ(fees[i], std::stoi(match[1].str())) << store.name << "（" << store.area << "）";
+    }
 }

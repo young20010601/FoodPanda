@@ -17,7 +17,7 @@
 ## 對外 API
 
 - `customer_orders::orders()`：取得顧客訂單與月上限的全域資料儲存。
-- `customer_orders::registerCustomerOrdersFeature()`：載入資料並註冊首頁「訂單與記帳」畫面及客訴訂單來源。
+- `customer_orders::registerCustomerOrdersFeature()`：載入資料並註冊首頁「訂單與記帳」畫面及客訴訂單來源，也用 `ui::setOrderAgainProvider` 提供首頁「再點一次」。
 - `customer_orders::OrderStore::add()`：保存一筆成功付款訂單。
 - `customer_orders::OrderStore::markDelivering()`：店家開始外送時，將自己的已付款訂單改成外送中並保存。
 - `customer_orders::OrderStore::markCompleted()`：確認某筆店家訂單已收餐。
