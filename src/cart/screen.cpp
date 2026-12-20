@@ -1080,6 +1080,15 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
     return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("🧾 結帳明細", "🧾 Checkout"));
 }
 
+// 打開目前登入顧客所在拼單那家店的菜單（建立或加入拼單後直接選餐）；
+// 店家不存在或不在拼單中時打開完整店家列表。呼叫前要先放掉資料檔的鎖，菜單會等使用者輸入
+void openGroupStoreMenu(ui::Io& io) {
+    const common::User* user = account::currentUser();
+    const GroupOrder* group = user == nullptr ? nullptr : groupOrders().forStudent(user->studentId);
+    const common::Store* store = group == nullptr ? nullptr : menu::catalog().findStore(group->storeId);
+    ui::openFeature(io, ui::Feature::Menu, store == nullptr ? std::string{} : store->name);
+}
+
 ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::string& notice) {
     ui::Block content;
     if (!notice.empty()) {
@@ -1158,8 +1167,11 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
     }
 
     content.push_back("");
-    content.push_back(keys.add(ui::opener(ui::Feature::Menu)) + " " +
-                      ui::t("瀏覽菜單／加入拼單餐點", "Browse menus / add group items"));
+    content.push_back(keys.add(ui::opener(ui::Feature::Menu, store == nullptr ? std::string{} : store->name)) +
+                      " " +
+                      (store == nullptr ? ui::t("瀏覽菜單／加入拼單餐點", "Browse menus / add group items")
+                                        : ui::t("瀏覽「", "Browse ") + store->name +
+                                              ui::t("」菜單／加入拼單餐點", " menu / add group items")));
     content.push_back(keys.add([&notice](ui::Io& io) {
                           runGroupItemsScreen(io, notice);
                       }) +
@@ -1229,25 +1241,43 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
 void runCreateGroupFlow(ui::Io& io, std::string& notice) {
     const std::vector<common::Store>& stores = menu::catalog().stores();
     ui::runScreen(io, [&stores, &notice](ui::Hotkeys& keys) {
+        // 建好拼單、從菜單回來之後，這一頁改顯示拼單內容（代碼、餐點），不再列出店家
+        const common::User* currentUser = account::currentUser();
+        const GroupOrder* group =
+            currentUser == nullptr ? nullptr : groupOrders().forStudent(currentUser->studentId);
+        if (group != nullptr) {
+            return renderGroupOrder(*group, keys, notice);
+        }
         ui::Block content;
+        if (!notice.empty()) {
+            content.push_back(ui::paint(notice, ui::color::GRAY));
+            content.push_back("");
+        }
         content.push_back(ui::t("選擇這筆拼單的餐廳：", "Choose the restaurant for this group order:"));
         for (const common::Store& store : stores) {
-            content.push_back(keys.add([&notice, storeId = store.id](ui::Io&) {
-                                  const auto locks = lockCartFiles(notice);
-                                  if (!locks) {
-                                      return;
-                                  }
-                                  const common::User* user = account::currentUser();
-                                  const auto code = user == nullptr
-                                                        ? std::optional<std::string>{}
-                                                        : groupOrders().create(user->studentId, storeId);
-                                  if (!code) {
-                                      notice = ui::t("無法建立拼單；你可能已參加其他拼單或代碼已用完。",
-                                                     "Could not create a group; you may already be in one or codes are exhausted.");
-                                  } else if (saveGroupOrders()) {
-                                      notice = ui::t("拼單已建立，代碼：", "Group created. Join code: ") + *code;
-                                  } else {
-                                      notice = groupOrderNotice();
+            content.push_back(keys.add([&notice, storeId = store.id](ui::Io& actionIo) {
+                                  bool created = false;
+                                  {
+                                      const auto locks = lockCartFiles(notice);
+                                      if (!locks) {
+                                          return;
+                                      }
+                                      const common::User* user = account::currentUser();
+                                      const auto code = user == nullptr
+                                                            ? std::optional<std::string>{}
+                                                            : groupOrders().create(user->studentId, storeId);
+                                      if (!code) {
+                                          notice = ui::t("無法建立拼單；你可能已參加其他拼單或代碼已用完。",
+                                                         "Could not create a group; you may already be in one or codes are exhausted.");
+                                      } else if (saveGroupOrders()) {
+                                          notice = ui::t("拼單已建立，代碼：", "Group created. Join code: ") + *code;
+                                          created = true;
+                                      } else {
+                                          notice = groupOrderNotice();
+                                      }
+                                  }  // 鎖在這裡放掉，菜單會等使用者輸入
+                                  if (created) {
+                                      openGroupStoreMenu(actionIo);  // 建好就直接打開這家店的菜單選餐
                                   }
                               }) +
                               " " + store.name);
@@ -1377,21 +1407,28 @@ void runGroupOrderScreen(ui::Io& io, std::string notice = {}) {
                               if (!code) {
                                   return;
                               }
-                              const auto locks = lockCartFiles(notice);
-                              if (!locks) {
-                                  return;
-                              }
-                              const common::User* currentUser = account::currentUser();
-                              const GroupOrderResult result =
-                                  currentUser == nullptr
-                                      ? GroupOrderResult::NotParticipant
-                                      : groupOrders().join(*code, currentUser->studentId);
-                              if (result == GroupOrderResult::Ok && saveGroupOrders()) {
-                                  notice = ui::t("已加入拼單。", "You joined the group order.");
-                              } else {
-                                  notice = result == GroupOrderResult::Ok
-                                               ? groupOrderNotice()
-                                               : groupOrderResultMessage(result);
+                              bool joined = false;
+                              {
+                                  const auto locks = lockCartFiles(notice);
+                                  if (!locks) {
+                                      return;
+                                  }
+                                  const common::User* currentUser = account::currentUser();
+                                  const GroupOrderResult result =
+                                      currentUser == nullptr
+                                          ? GroupOrderResult::NotParticipant
+                                          : groupOrders().join(*code, currentUser->studentId);
+                                  if (result == GroupOrderResult::Ok && saveGroupOrders()) {
+                                      notice = ui::t("已加入拼單。", "You joined the group order.");
+                                      joined = true;
+                                  } else {
+                                      notice = result == GroupOrderResult::Ok
+                                                   ? groupOrderNotice()
+                                                   : groupOrderResultMessage(result);
+                                  }
+                              }  // 鎖在這裡放掉，菜單會等使用者輸入
+                              if (joined) {
+                                  openGroupStoreMenu(actionIo);  // 加入後直接打開這筆拼單那家店的菜單
                               }
                           }) +
                           " " + ui::t("輸入代碼加入", "Join with a code"));
