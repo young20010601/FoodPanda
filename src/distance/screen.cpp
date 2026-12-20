@@ -11,6 +11,7 @@
 #include "distance/distance.h"
 #include "menu/screen.h"
 #include "schedule/schedule.h"
+#include "ui/app.h"
 #include "ui/features.h"
 
 namespace distance {
@@ -254,6 +255,31 @@ void registerDistanceFeature() {
     });
     ui::registerFeature(ui::Feature::DeliveryMap, [](ui::Io& io) {
         runDistanceScreen(io);
+    });
+    // 前台首頁左上「📍 位置」：跟距離設定頁的起點一樣（存的位置不在位置清單裡就用台大總圖）。
+    // 每次畫首頁都用 loadPreference（safe_file 的 readFile）重讀，另一個視窗剛改的位置按 Enter 就看得到
+    ui::setLocationProvider([] {
+        const std::string name = originName();
+        if (name == "台大總圖") {
+            return name;
+        }
+        DistanceStore store;  // 位置清單只在第一次缺檔時建立，之後只讀
+        store.load();
+        return store.findLocation(name) != nullptr ? name : std::string("台大總圖");
+    });
+    // 首頁推薦卡的距離：跟距離設定頁同一個起點（存的位置找不到就用台大總圖）、同一個 estimate；
+    // 起點或店家位置都找不到時回傳 nullopt，menu 會沿用原本的商圈估算
+    menu::setHomeDistanceProvider([](const common::Store& shop) -> std::optional<int> {
+        DistanceStore store;
+        store.load();
+        const Location* origin = store.findLocation(originName());
+        if (origin == nullptr) {
+            origin = store.findLocation("台大總圖");
+        }
+        if (origin == nullptr || store.findStoreLocation(shop.area, shop.id) == nullptr) {
+            return std::nullopt;
+        }
+        return store.estimate(*origin, shop.area, shop.id).distanceM;
     });
 }
 

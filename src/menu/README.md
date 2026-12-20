@@ -36,7 +36,8 @@ const auto hotpot = menu::catalog().storesIn("火鍋");  // 某個種類的店�
 | `screen.h` | `registerMenuFeature(path = DEFAULT_PATH)` | 讀入店家資料、接上菜單畫面 |
 | `screen.h` | `catalog()` | 全域的店家資料 |
 | `screen.h` | `runMenu(io, data, storeName)` | 開啟菜單；找不到店名就先列出所有店家 |
-| `screen.h` | `homeCards(data)` | 首頁「為你推薦」的店家卡（便當、麵食、飲料各一家），`registerMenuFeature` 會用 `ui::setRecommended` 放上首頁 |
+| `screen.h` | `setHomeDistanceProvider(provider)` | 首頁推薦卡的距離改由 `provider(店家)` 提供（distance 模組使用），回傳 nullopt 時用商圈估算；外送費固定用結帳頁的 `cart::checkoutDeliveryCharges` |
+| `screen.h` | `homeCards(data)` | 首頁「為你推薦」的店家卡（便當、麵食、飲料各一家），評分、評論數來自 `review::reviews().summary`；`registerMenuFeature` 用 `ui::setRecommendedProvider` 讓首頁每次重畫都重算 |
 | `screen.h` | `renderStoreList(data, keys, notFound)`、`renderMenu(store, keys)` | 店家列表、單一店家菜單的畫面內容 |
 | `menu.h` | `StoreCatalog::load(path)`、`save()` | 讀寫資料檔 |
 | `menu.h` | `StoreCatalog::stores()`、`findStore(name / id)`、`storesIn(category)` | 查詢店家 |

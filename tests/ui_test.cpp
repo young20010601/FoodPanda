@@ -2166,3 +2166,151 @@ TEST(RefreshOnEnterTest, LastUpdatedTextFollowsClock) {
     EXPECT_EQ(first[first.size() - 3], ':');
     EXPECT_NE(first, later);
 }
+
+// 首頁底列購物車：每次重畫（包含直接按 Enter 重新整理）都重新問 provider；件數 0 顯示「購物車是空的」，算不出金額只顯示件數
+TEST(HomeTest, CartSummaryComesFromProviderOnEveryRedraw) {
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    static ui::CartSummary current;  // 假裝是 cart 模組裡目前的購物車
+    current = {};
+    ui::setCartSummaryProvider([] { return current; });
+    std::istringstream in("1\n\n0\n");  // 1：「另一個地方」加了餐點；直接按 Enter 重新整理；0 離開
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runHome(io, [](ui::Hotkeys& keys) {
+        keys.add([](ui::Io&) { current = {2, 230 + 1000}; });
+        ui::Block screen = ui::renderFrontend(keys);
+        return screen;
+    }, {"首頁", "Home"});
+    ui::setAnimationsEnabled(true);
+    const std::string text = std::regex_replace(out.str(), std::regex("\x1b\\[[0-9;]*m"), "");
+    const std::size_t empty = text.find("🛒 購物車是空的");
+    const std::size_t filled = text.find("🛒 2 件 $1,230");
+    EXPECT_NE(empty, std::string::npos);
+    EXPECT_NE(filled, std::string::npos);
+    EXPECT_LT(empty, filled);
+    EXPECT_EQ(text.find("2 件 $230"), std::string::npos);  // 以前寫死的示範數字不見了
+
+    current = {3, std::nullopt};  // 算不出金額
+    ui::Hotkeys keys;
+    std::string screen;
+    for (const auto& line : ui::renderFrontend(keys)) {
+        screen += std::regex_replace(line, std::regex("\x1b\\[[0-9;]*m"), "") + "\n";
+    }
+    EXPECT_NE(screen.find("🛒 3 件   "), std::string::npos);
+    ui::setCartSummaryProvider({});
+}
+
+namespace {
+
+std::string homePlainText() {
+    ui::Hotkeys keys;
+    std::string text;
+    for (const auto& line : ui::renderFrontend(keys)) {
+        text += std::regex_replace(line, std::regex("\x1b\\[[0-9;]*m"), "") + "\n";
+    }
+    return text;
+}
+
+int numberBefore(const std::string& text, const std::string& label) {
+    std::smatch match;
+    if (!std::regex_search(text, match, std::regex("(\\d+) " + label))) {
+        return 0;
+    }
+    return std::stoi(match[1].str());
+}
+
+}  // namespace
+
+// 「再點一次」固定 4 格：0、1、4 筆訂單時，排行榜和購物車的號碼都一樣；沒有訂單顯示「還沒有訂單」
+TEST(HomeTest, OrderAgainKeepsFourSlotsAndStableNumbers) {
+    ui::setLang(ui::Lang::Zh);
+    static std::vector<ui::PastOrder> orders;
+    ui::setOrderAgainProvider([] { return orders; });
+    std::vector<int> rankNumbers;
+    std::vector<int> cartNumbers;
+    for (const std::size_t count : {0u, 1u, 4u}) {
+        orders.clear();
+        for (std::size_t i = 0; i < count; ++i) {
+            orders.push_back({"店" + std::to_string(i), "餐" + std::to_string(i), 50});
+        }
+        const std::string text = homePlainText();
+        rankNumbers.push_back(numberBefore(text, "🏆"));
+        cartNumbers.push_back(numberBefore(text, "🛒"));
+        EXPECT_EQ(text.find("還沒有訂單") != std::string::npos, count == 0) << count;
+        EXPECT_EQ(text.find("（空）") != std::string::npos, count < 4) << count;
+    }
+    ui::setOrderAgainProvider({});
+    EXPECT_GT(rankNumbers[0], 0);
+    EXPECT_EQ(rankNumbers[0], rankNumbers[1]);
+    EXPECT_EQ(rankNumbers[0], rankNumbers[2]);
+    EXPECT_EQ(cartNumbers[0], cartNumbers[2]);
+}
+
+// 📍 位置名稱：provider 給的名字太長也不會超出畫面（100×40、160×45）；給空字串時用原本的名稱
+TEST(HomeTest, LocationFromProviderFitsScreen) {
+    ui::setLang(ui::Lang::Zh);
+    static std::string location;
+    ui::setLocationProvider([] { return location; });
+    location = "公館";
+    EXPECT_NE(homePlainText().find("📍 公館 ▾"), std::string::npos);
+    location = "";
+    EXPECT_NE(homePlainText().find("📍 台大總圖 ▾"), std::string::npos);
+    location = std::string(60, 'x') + "很長很長的地名很長很長的地名";
+    for (const ui::ScreenSize size : {ui::ScreenSize{100, 40}, ui::ScreenSize{160, 45}}) {
+        FullScreenOn fullScreen(size);
+        ui::Hotkeys keys;
+        for (const auto& line : ui::renderFrontend(keys)) {
+            EXPECT_LE(ui::displayWidth(line), ui::screenWidth()) << size.cols << " " << line;
+        }
+    }
+    ui::setLocationProvider({});
+}
+
+// 推薦店家卡：provider 每次重畫都重新問；之後再呼叫 setRecommended 就以它為準
+TEST(HomeTest, RecommendedProviderAndSetRecommended) {
+    ui::setLang(ui::Lang::Zh);
+    static int calls = 0;
+    calls = 0;
+    ui::setRecommendedProvider([] {
+        ++calls;
+        return std::vector<ui::StoreCard>{{"🍱", "提供者的店", 43, 7, 20, 15, 600, ""}};
+    });
+    const std::string first = homePlainText();
+    EXPECT_NE(first.find("提供者的店"), std::string::npos);
+    EXPECT_NE(first.find("⭐ 4.3 (7)"), std::string::npos);
+    homePlainText();
+    EXPECT_EQ(calls, 2);
+    ui::setRecommended({{"🍜", "直接設定的店", 0, 0, 15, 25, 900, ""}});
+    const std::string after = homePlainText();
+    EXPECT_EQ(calls, 2);
+    EXPECT_NE(after.find("直接設定的店"), std::string::npos);
+    EXPECT_NE(after.find("尚無評論"), std::string::npos);
+    ui::setRecommended({});
+}
+
+// 推薦卡距離 0 m 顯示「就在附近」（英文 Nearby），其他距離照原本顯示公尺數
+TEST(HomeTest, ZeroDistanceCardShowsNearby) {
+    ui::setRecommended({{"🍱", "附近的店", 0, 0, 15, 15, 0, ""}, {"🍜", "遠一點的店", 0, 0, 20, 25, 658, ""}});
+    ui::setLang(ui::Lang::Zh);
+    std::string text = homePlainText();
+    EXPECT_NE(text.find("外送 $15 · 就在附近"), std::string::npos);
+    EXPECT_NE(text.find("外送 $25 · 658 m"), std::string::npos);
+    EXPECT_EQ(text.find(" · 0 m"), std::string::npos);
+    ui::setLang(ui::Lang::En);
+    text = homePlainText();
+    EXPECT_NE(text.find("Fee $15 · Nearby"), std::string::npos);
+    EXPECT_NE(text.find("Fee $25 · 658 m"), std::string::npos);
+    ui::setLang(ui::Lang::Zh);
+    for (const ui::ScreenSize size : {ui::ScreenSize{100, 40}, ui::ScreenSize{160, 45}}) {
+        FullScreenOn fullScreen(size);
+        ui::Hotkeys keys;
+        bool found = false;
+        for (const auto& line : ui::renderFrontend(keys)) {
+            found = found || line.find("就在附近") != std::string::npos;
+            EXPECT_LE(ui::displayWidth(line), ui::screenWidth()) << size.cols << " " << line;
+        }
+        EXPECT_TRUE(found) << size.cols;
+    }
+    ui::setRecommended({});
+}

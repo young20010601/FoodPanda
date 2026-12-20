@@ -73,6 +73,13 @@
 
 - `OrderStore` 重新讀檔前 `common::retire(orders_)`，舊訂單留到回首頁才放掉；用 `ui::addDataRefresher` 登記重新讀檔，「訂單與記帳」「訂單明細」直接按 Enter 就看得到店家剛接的單（畫面每次重畫都用編號重新找）。設定月上限改用 `ui::readInt`。
 
+## 首頁「再點一次」
+
+- `registerCustomerOrdersFeature` 用 `ui::setOrderAgainProvider` 註冊：目前登入顧客的訂單由新到舊（`of()` 的順序），同一家店只留最新一筆，最多 4 家。每格顯示店名、`itemSummary`（例如「雞腿便當×2」）和那家店的「店家實付」，跟「訂單與記帳」明細頁同一份資料。
+- 沒登入、沒有訂單、訂單檔讀不進來時回傳空的，首頁顯示「還沒有訂單」。
+- 讀檔：ui 畫首頁前（包含直接按 Enter）會先呼叫已登記的 refresher，用 safe_file 上鎖重讀訂單；provider 本身只讀記憶體。原本的功能沒有改。
+
+
 ## 訂單明細顯示顧客寫的備註（2026-12-20）
 
 - 「訂單明細」每家店的餐點下面，有備註就多一行「📝 備註：…」（長備註用 `order_notes::wrapNote` 切行，不撐破框）；沒寫備註的店家不顯示。

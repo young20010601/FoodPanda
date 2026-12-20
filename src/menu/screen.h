@@ -2,6 +2,8 @@
 #define MENU_SCREEN_H
 
 #include <filesystem>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,6 +31,9 @@ void runMenu(ui::Io& io, const StoreCatalog& data, const std::string& storeName)
 // 還沒有評論功能，所以不顯示星等；送達時間、外送費、距離是依商圈估算的。
 // 真正的推薦規則（優惠、地點近）由負責「推薦店家」的模組之後用 ui::setRecommended 換掉。
 std::vector<ui::StoreCard> homeCards(const StoreCatalog& data);
+// 首頁推薦卡的「距離」改由 provider 提供（distance 模組用顧客位置算）；回傳 nullopt 或沒設定時用商圈估算的距離。
+// 只影響首頁推薦卡（registerMenuFeature 註冊的 provider），homeCards 本身不變；傳空的 function 取消
+void setHomeDistanceProvider(std::function<std::optional<int>(const common::Store&)> provider);
 
 }  // namespace menu
 
