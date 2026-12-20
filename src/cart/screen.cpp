@@ -667,10 +667,27 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         }
     }
 
+    // 付款前先扣庫存：另一個視窗可能剛把餐點改成售完，或別的顧客剛買走最後幾份；棄單餐點不佔店家庫存
+    std::vector<std::pair<int, int>> stockItems;
+    for (const CartLine& line : customerCart.cart.items()) {
+        if (line.abandonedMealId == 0) {
+            stockItems.emplace_back(line.itemId, line.quantity);
+        }
+    }
+    const menu::EditResult stockResult = menu::catalog().takeStock(stockItems);
+    if (stockResult != menu::EditResult::Ok) {
+        notice = menu::editMessage(stockResult);
+        return;
+    }
+
     const payment::PaymentResult result =
         payment::completePayment(payment::cardStore(), user->studentId, method, cardId,
                                  *amount);
     if (!result.succeeded()) {
+        for (auto& item : stockItems) {
+            item.second = -item.second;  // 付款失敗，把剛扣的庫存加回去
+        }
+        menu::catalog().takeStock(stockItems);
         notice = payment::paymentErrorMessage(result.error);
         return;
     }
