@@ -89,6 +89,7 @@ protected:
         EXPECT_TRUE(id.has_value()) << error;
         const int storeOrderId = orders_.find(*id)->stores.front().id;
         if (completed) {
+            EXPECT_TRUE(orders_.markDelivering(storeOrderId, shop_->id, error)) << error;  // 店家先接單才能確認收餐
             EXPECT_TRUE(orders_.markCompleted(storeOrderId, ME.studentId, error)) << error;
         }
         return storeOrderId;
