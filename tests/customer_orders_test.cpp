@@ -273,8 +273,21 @@ TEST_F(CustomerOrdersFileTest, EstimatesEveryDeliveringStoreOrderAndReportsUnava
     EXPECT_EQ(estimates.front().orderId, *laterOrder);
     EXPECT_FALSE(estimates.front().eta.has_value());
     EXPECT_FALSE(estimates.front().error.empty());
-    EXPECT_EQ(estimates.back().eta, at("2026-12-10 12:25"));
+    // 從店家接單（開始外送）的時間起算，不是下單時間：店家晚接單，倒數也不會一接單就變成已送達
+    const std::string startedAt = store.find(*earlierOrder)->stores.front().deliveringAt;
+    ASSERT_TRUE(schedule::parseTime(startedAt).has_value());
+    EXPECT_EQ(estimates.back().eta, *schedule::parseTime(startedAt) + std::chrono::minutes{25});
     EXPECT_TRUE(estimates.back().error.empty());
+
+    // 接單時間有存進檔案；舊資料沒有第 13 欄時改用下單時間
+    customer_orders::OrderStore reloaded;
+    ASSERT_TRUE(reloaded.load(path_, error)) << error;
+    EXPECT_EQ(reloaded.find(*earlierOrder)->stores.front().deliveringAt, startedAt);
+    customer_orders::OrderRecord old = *reloaded.find(*earlierOrder);
+    old.stores.front().deliveringAt.clear();
+    const auto oldEstimates = customer_orders::deliveryEstimates({&old}, [](int) { return std::optional<int>{25}; });
+    ASSERT_EQ(oldEstimates.size(), 1U);
+    EXPECT_EQ(oldEstimates.front().eta, at("2026-12-10 12:25"));
 }
 
 TEST_F(CustomerOrdersFileTest, OrderDetailsShowCustomerNotePerStore) {

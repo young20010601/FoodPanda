@@ -203,7 +203,9 @@ bool parseOrder(const std::vector<std::string>& fields, OrderRecord& order, int&
 }
 
 bool parseStoreOrder(const std::vector<std::string>& fields, int& orderId, StoreOrder& store) {
-    if (fields.size() != STORE_ORDER_FIELDS || fields[0] != "S" || !parseInt(fields[1], orderId) ||
+    // 第 13 欄「開始外送時間」是後來加的，舊資料只有 12 欄
+    if ((fields.size() != STORE_ORDER_FIELDS && fields.size() != STORE_ORDER_FIELDS + 1) || fields[0] != "S" ||
+        !parseInt(fields[1], orderId) ||
         !parseInt(fields[2], store.id) || !parseInt(fields[3], store.storeId) ||
         !parseInt(fields[5], store.itemSubtotal) || !parseInt(fields[6], store.deliveryFee) ||
         !parseInt(fields[7], store.deliveryPayable) || !parseInt(fields[8], store.itemDiscount) ||
@@ -212,6 +214,12 @@ bool parseStoreOrder(const std::vector<std::string>& fields, int& orderId, Store
         return false;
     }
     store.storeName = fields[4];
+    if (fields.size() > STORE_ORDER_FIELDS) {
+        store.deliveringAt = fields[STORE_ORDER_FIELDS];
+        if (!schedule::parseTime(store.deliveringAt)) {
+            return false;
+        }
+    }
     return orderId > 0 && store.id > 0 && store.storeId > 0;
 }
 
@@ -234,7 +242,11 @@ bool writeOrder(std::ostream& output, const OrderRecord& order) {
         output << "S|" << order.id << '|' << store.id << '|' << store.storeId << '|' << store.storeName << '|'
                << store.itemSubtotal << '|' << store.deliveryFee << '|' << store.deliveryPayable << '|'
                << store.itemDiscount << '|' << store.tip << '|' << store.totalPaid << '|'
-               << orderStatusText(store.status) << '\n';
+               << orderStatusText(store.status);
+        if (!store.deliveringAt.empty()) {
+            output << '|' << store.deliveringAt;
+        }
+        output << '\n';
         for (const OrderLine& item : store.items) {
             output << "L|" << store.id << '|' << item.itemId << '|' << item.itemName << '|' << item.unitPrice << '|'
                    << item.quantity << '\n';
@@ -568,8 +580,10 @@ bool OrderStore::markDelivering(int storeOrderId, int storeId, std::string& erro
                 return false;
             }
             store.status = OrderStatus::Delivering;
+            store.deliveringAt = schedule::formatTime(schedule::nowTaipei());
             if (!save(error)) {
                 store.status = OrderStatus::Paid;
+                store.deliveringAt.clear();
                 return false;
             }
             return true;
@@ -741,7 +755,10 @@ std::vector<DeliveryEstimate> deliveryEstimates(
                 continue;
             }
             DeliveryEstimate estimate{order->id, store.id, store.storeId, store.storeName, std::nullopt, {}};
-            if (!orderedAt) {
+            // 從店家接單（開始外送）時算起；舊資料沒有接單時間才用下單時間
+            const std::optional<schedule::Minutes> startedAt =
+                store.deliveringAt.empty() ? orderedAt : schedule::parseTime(store.deliveringAt);
+            if (!startedAt) {
                 estimate.error = "訂單時間格式錯誤，無法估算送達時間。";
             } else if (!estimateMinutes) {
                 estimate.error = "沒有提供備餐與外送時間估算函式。";
@@ -749,7 +766,7 @@ std::vector<DeliveryEstimate> deliveryEstimates(
                        !minutes || *minutes <= 0) {
                 estimate.error = "缺少有效的店家備餐與外送時間估算。";
             } else {
-                estimate.eta = *orderedAt + std::chrono::minutes{*minutes};
+                estimate.eta = *startedAt + std::chrono::minutes{*minutes};
             }
             result.push_back(std::move(estimate));
         }

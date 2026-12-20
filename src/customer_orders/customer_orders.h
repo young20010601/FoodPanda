@@ -47,6 +47,8 @@ struct StoreOrder {
     int tip = 0;
     int totalPaid = 0;
     OrderStatus status = OrderStatus::Paid;
+    // 店家接單、開始外送的時間（"YYYY-MM-DD HH:MM"）；舊資料和還沒接單的是空字串，估算送達時改用下單時間
+    std::string deliveringAt;
 };
 
 struct OrderRecord {

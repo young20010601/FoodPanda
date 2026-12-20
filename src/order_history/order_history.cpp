@@ -282,7 +282,8 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
             }
         } else if (fields[0] == "S") {
             appendPendingStore();
-            if (fields.size() != 12) {
+            // 第 13 欄是開始外送時間（較新的資料才有）
+            if (fields.size() != 12 && fields.size() != 13) {
                 return fail("資料檔第 " + std::to_string(lineNumber) + " 行欄位資料錯誤。");
             }
             const std::optional<int> storeOrderId = common::parseInt(fields[2]);
