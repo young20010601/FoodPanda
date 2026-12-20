@@ -286,7 +286,7 @@ CartChangeResult Cart::addItem(const CartLine& line, int availableStock) {
         if (current.storeId != line.storeId) {
             return CartChangeResult::InvalidItem;
         }
-        if (line.quantity > std::numeric_limits<int>::max() - current.quantity) {
+        if (line.quantity > MAX_ITEM_QUANTITY - current.quantity) {
             return CartChangeResult::QuantityOverflow;
         }
         const int newQuantity = current.quantity + line.quantity;
@@ -300,6 +300,9 @@ CartChangeResult Cart::addItem(const CartLine& line, int availableStock) {
         return CartChangeResult::Ok;
     }
 
+    if (line.quantity > MAX_ITEM_QUANTITY) {
+        return CartChangeResult::QuantityOverflow;
+    }
     if (availableStock > 0 && line.quantity > availableStock) {
         return CartChangeResult::InsufficientStock;
     }
@@ -317,6 +320,9 @@ CartChangeResult Cart::setQuantity(int itemId, int quantity, int availableStock)
     for (CartLine& line : items_) {
         if (line.itemId != itemId || line.abandonedMealId != 0) {
             continue;
+        }
+        if (quantity > MAX_ITEM_QUANTITY) {
+            return CartChangeResult::QuantityOverflow;
         }
         if (availableStock > 0 && quantity > availableStock) {
             return CartChangeResult::InsufficientStock;
@@ -890,7 +896,7 @@ GroupOrderResult GroupOrderStore::addItem(const std::string& studentId, int stor
         if (current.studentId != studentId || current.itemId != itemId) {
             continue;
         }
-        if (quantity > std::numeric_limits<int>::max() - current.quantity) {
+        if (quantity > MAX_ITEM_QUANTITY - current.quantity) {
             return GroupOrderResult::QuantityOverflow;
         }
         const int newQuantity = current.quantity + quantity;
@@ -899,6 +905,9 @@ GroupOrderResult GroupOrderStore::addItem(const std::string& studentId, int stor
         }
         current.quantity = newQuantity;
         return GroupOrderResult::Ok;
+    }
+    if (quantity > MAX_ITEM_QUANTITY) {
+        return GroupOrderResult::QuantityOverflow;
     }
     if (availableStock > 0 && quantity > availableStock) {
         return GroupOrderResult::InsufficientStock;
@@ -932,6 +941,9 @@ GroupOrderResult GroupOrderStore::setQuantity(const std::string& studentId, int 
                                    });
     if (item == group->items.end()) {
         return GroupOrderResult::ItemNotFound;
+    }
+    if (quantity > MAX_ITEM_QUANTITY) {
+        return GroupOrderResult::QuantityOverflow;
     }
     if (availableStock > 0 && quantity > availableStock) {
         return GroupOrderResult::InsufficientStock;

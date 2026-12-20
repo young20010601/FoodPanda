@@ -10,6 +10,7 @@
 namespace cart {
 
 constexpr int FREE_SHIPPING_THRESHOLD = 179;
+constexpr int MAX_ITEM_QUANTITY = 99;  // 購物車和拼單中同一道餐點最多 99 份
 constexpr int MAX_ABANDONED_MEALS_PER_MONTH = 3;  // 每位顧客每個月（台灣時間的日曆月）最多刊登幾份棄單餐點
 
 struct CartLine {

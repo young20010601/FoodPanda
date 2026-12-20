@@ -154,6 +154,15 @@ TEST(CartModelTest, RejectsSoldOutItemsAndSupportsQuantityChangesAndRemoval) {
     EXPECT_TRUE(cart.empty());
 }
 
+TEST(CartModelTest, LimitsEachItemToMaxQuantity) {
+    cart::Cart cart;
+    EXPECT_EQ(cart.addItem(burger(cart::MAX_ITEM_QUANTITY + 1)), cart::CartChangeResult::QuantityOverflow);
+    ASSERT_EQ(cart.addItem(burger(cart::MAX_ITEM_QUANTITY)), cart::CartChangeResult::Ok);
+    EXPECT_EQ(cart.addItem(burger(1)), cart::CartChangeResult::QuantityOverflow);
+    EXPECT_EQ(cart.setQuantity(101, cart::MAX_ITEM_QUANTITY + 1), cart::CartChangeResult::QuantityOverflow);
+    EXPECT_EQ(cart.items()[0].quantity, cart::MAX_ITEM_QUANTITY);
+}
+
 TEST(CartPricingTest, ReturnsOriginalTotalWhenNoPromotionApplies) {
     const auto result = cart::findBestPrice({burger(2), tea(1)}, twoStoreFees(20, 15), {});
 
