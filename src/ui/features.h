@@ -47,7 +47,6 @@ enum class Feature {
     Blacklist,       // 匿名奧客紀錄（客訴次數、暱稱）
     Ads,             // 廣告投放
     FinanceReport,   // 財務報表（篩選、產品分析、發票）
-    UserLog,         // 使用者紀錄
 };
 
 struct FeatureName {

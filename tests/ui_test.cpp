@@ -226,7 +226,7 @@ TEST(BackendTest, EveryBackFeatureIsOnTheDashboard) {
         ui::Feature::AcceptOrders, ui::Feature::StoreOrders,  ui::Feature::PrepTime,
         ui::Feature::OrderNotes,   ui::Feature::MenuEdit,     ui::Feature::ReplyReviews,
         ui::Feature::CustomerChat, ui::Feature::RefundReview, ui::Feature::Blacklist,
-        ui::Feature::Ads,          ui::Feature::FinanceReport, ui::Feature::UserLog,
+        ui::Feature::Ads,          ui::Feature::FinanceReport,
     };
     ui::setBackendAccessHandlers([](ui::Io&) { return true; }, [] {});
     EXPECT_EQ(pressAll(ui::renderBackend, back).size(), back.size());
@@ -433,7 +433,7 @@ TEST(BackendAccessTest, EveryBackendFeatureRequiresAuthentication) {
         ui::Feature::AcceptOrders, ui::Feature::StoreOrders,  ui::Feature::PrepTime,
         ui::Feature::OrderNotes,   ui::Feature::MenuEdit,     ui::Feature::ReplyReviews,
         ui::Feature::CustomerChat, ui::Feature::RefundReview, ui::Feature::Blacklist,
-        ui::Feature::Ads,          ui::Feature::FinanceReport, ui::Feature::UserLog,
+        ui::Feature::Ads,          ui::Feature::FinanceReport,
     };
     int authenticationCalls = 0;
     int logoutCalls = 0;
