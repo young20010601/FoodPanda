@@ -732,6 +732,14 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         }
     }
 
+    // 付款前先確認訂單檔讀得到：讀不到（格式錯誤、另一個視窗正在存）就不付款，免得付了錢訂單卻存不進去
+    std::string orderError;  // 後面存訂單時也用這個變數接錯誤訊息
+    if (!customer_orders::orders().refresh(orderError) || !customer_orders::orders().ready()) {
+        notice = ui::t("訂單資料暫時無法使用，這次沒有付款：", "Order data is unavailable; you were not charged: ") +
+                 orderError;
+        return;
+    }
+
     // 付款前先扣庫存：另一個視窗可能剛把餐點改成售完，或別的顧客剛買走最後幾份；棄單餐點不佔店家庫存
     std::vector<std::pair<int, int>> stockItems;
     for (const CartLine& line : customerCart.cart.items()) {
@@ -821,7 +829,6 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         order.stores.push_back(std::move(storeOrder));
     }
 
-    std::string orderError;
     const std::optional<int> orderId = customer_orders::orders().add(std::move(order), orderError);
     if (!orderId) {
         notice = ui::t("模擬付款成功，但訂單紀錄無法保存；購物車保留。請先確認資料檔，不要再次結帳。",
