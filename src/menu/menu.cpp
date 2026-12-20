@@ -335,8 +335,8 @@ std::string editMessage(EditResult result) {
             return ui::t("菜單資料正在被另一個視窗使用，存檔失敗，請再試一次。",
                          "Menu data is in use by another window. Not saved; please try again.");
         case EditResult::OutOfStock:
-            return ui::t("有餐點已售完、下架或庫存不足，請回購物車調整份數。",
-                         "Some items are sold out, removed, or low on stock. Adjust your cart.");
+            return ui::t("有餐點已售完、下架或庫存不足，請調整份數後再試一次。",
+                         "Some items are sold out, removed, or low on stock. Adjust the quantity and try again.");
     }
     return "";
 }
@@ -543,7 +543,8 @@ EditResult StoreCatalog::takeStock(const std::vector<std::pair<int, int>>& items
             edited_.insert(store->id);  // 不記成改過的話，預設店家自動同步會把庫存蓋回去
         }
     }
-    return save() ? EditResult::Ok : EditResult::Busy;
+    save();  // 跟 markEdited 一樣：存不進去時這次執行期間仍以記憶體為準
+    return EditResult::Ok;
 }
 
 EditResult StoreCatalog::removeItem(int itemId) {
