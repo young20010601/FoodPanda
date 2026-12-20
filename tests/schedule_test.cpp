@@ -284,6 +284,23 @@ TEST_F(ScheduleFileTest, BooksStepByStep) {
     EXPECT_EQ(mine[0]->note, "不要香菜");
 }
 
+TEST_F(ScheduleFileTest, LimitedItemCapsQuantityAndTakesStock) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    const int itemId = catalog_.storesIn("麵食").front()->items[0].id;
+    ASSERT_EQ(catalog_.setStock(itemId, 2), menu::EditResult::Ok);
+    // 份數打 3 超過剩下的 2 份要重打，改 2 份 → 選好了 → 明天 12:30 → 確認 → 不寫備註 → 不給小費
+    const std::string out = run(store, "1\n2\n1\n1\n3\n2\n\n2\n12:30\n1\n\n0\n0\n");
+    EXPECT_NE(out.find("要幾份（1～2）"), std::string::npos);
+    ASSERT_EQ(store.of(ME.studentId).size(), 1u);
+    EXPECT_EQ(catalog_.findItem(itemId)->stock, 0);  // 付款時扣掉
+
+    run(store, "2\n1\n1\n0\n");  // 取消預約，庫存加回去
+    EXPECT_TRUE(store.of(ME.studentId).empty());
+    EXPECT_EQ(catalog_.findItem(itemId)->stock, 2);
+}
+
 TEST_F(ScheduleFileTest, TooEarlyTimeIsRejected) {
     account::setCurrentUser(ME);
     schedule::ScheduleStore store;

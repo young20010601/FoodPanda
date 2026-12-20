@@ -194,7 +194,7 @@ void showStep(ui::Io& io, const std::string& title, const ui::Block& content) {
 }
 
 // 新增預約的每一步；任何一步按 Enter 或輸入結束都會取消，不會存任何東西
-void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog, const Clock& clock,
+void doBook(ui::Io& io, ScheduleStore& store, menu::StoreCatalog& catalog, const Clock& clock,
             const Payer& payer, const common::User& user, std::string& notice) {
     const std::string title = ui::t("新增預約", "New booking");
     const std::string cancelled = ui::t("已取消，沒有新增預約。", "Cancelled. Nothing was booked.");
@@ -292,14 +292,16 @@ void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog,
             continue;
         }
         const int already = existing == draft.lines.end() ? 0 : existing->quantity;
-        if (already >= MAX_QUANTITY) {
-            message = ui::t("同一道餐點最多 " + std::to_string(MAX_QUANTITY) + " 份。",
-                            "At most " + std::to_string(MAX_QUANTITY) + " of the same item.");
+        // 限量餐點最多只能訂到目前剩下的份數（付款時會扣庫存）
+        const int limit = item.stock > 0 ? std::min(MAX_QUANTITY, item.stock) : MAX_QUANTITY;
+        if (already >= limit) {
+            message = ui::t("「" + item.name + "」最多 " + std::to_string(limit) + " 份。",
+                            "At most " + std::to_string(limit) + " of " + item.name + ".");
             continue;
         }
         const auto quantity = askNumber(io, ui::t("「" + item.name + "」要幾份（1～", item.name + " quantity (1-") +
-                                                std::to_string(MAX_QUANTITY - already) + ui::t("）> ", ") > "),
-                                        1, MAX_QUANTITY - already);
+                                                std::to_string(limit - already) + ui::t("）> ", ") > "),
+                                        1, limit - already);
         if (quantity.kind == Reply::End) {
             notice = cancelled;
             return;
@@ -421,9 +423,23 @@ void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog,
     draft.tip = *tip;
     draft.paid += *tip;
 
-    // 第 9 步：付款
+    // 第 9 步：付款。付款前先扣庫存，付款失敗再加回去（另一個視窗可能剛把餐點買完）
+    std::vector<std::pair<int, int>> stockItems;
+    for (const Line& line : draft.lines) {
+        stockItems.emplace_back(line.itemId, line.quantity);
+    }
+    const menu::EditResult stockResult = catalog.takeStock(stockItems);
+    if (stockResult != menu::EditResult::Ok) {
+        notice = ui::paint(menu::editMessage(stockResult), ui::color::RED) + "\n" +
+                 ui::t("沒有新增預約。", "Nothing was booked.");
+        return;
+    }
     std::string payNotice;
     if (!payer(io, user.studentId, draft.paid, payNotice)) {
+        for (auto& item : stockItems) {
+            item.second = -item.second;
+        }
+        catalog.takeStock(stockItems);
         // 付款失敗的原因用紅字，下一行說明沒有新增預約（notice 用 '\n' 分行顯示）
         notice = ui::paint(payNotice.empty() ? ui::t("沒有完成付款。", "Payment was not completed.") : payNotice,
                            ui::color::RED) +
@@ -436,7 +452,7 @@ void doBook(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog,
 }
 
 // 一筆預約的詳細內容，可以取消
-void showDetail(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog, const Clock& clock, int id,
+void showDetail(ui::Io& io, ScheduleStore& store, menu::StoreCatalog& catalog, const Clock& clock, int id,
                 std::string& notice) {
     const Reservation* r = store.find(id);
     if (r == nullptr) {
@@ -477,14 +493,22 @@ void showDetail(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& cata
         return;
     }
     const int refund = r->paid;  // remove 之後 r 就失效了，先記下來
-    store.remove(id);
+    std::vector<std::pair<int, int>> stockItems;  // 取消後把付款時扣的庫存加回去
+    for (const Line& line : r->lines) {
+        stockItems.emplace_back(line.itemId, -line.quantity);
+    }
+    if (!store.remove(id)) {
+        notice = ui::t("這筆預約已經送出或不存在，無法取消。", "This booking was already submitted or no longer exists.");
+        return;
+    }
     notice = ui::t("已取消預約。", "Booking cancelled.");
-    if (refund > 0) {
+    if (refund > 0) {  // 付款功能上線前的舊預約沒付款、也沒扣庫存
+        catalog.takeStock(stockItems);
         notice += "\n" + money(refund) + ui::t(" 已退回信用卡（本機模擬）。", " refunded to your card (offline simulation).");
     }
 }
 
-ui::Block renderSchedule(ui::Hotkeys& keys, ScheduleStore& store, const menu::StoreCatalog& catalog, const Clock& clock,
+ui::Block renderSchedule(ui::Hotkeys& keys, ScheduleStore& store, menu::StoreCatalog& catalog, const Clock& clock,
                          const Payer& payer, std::string& notice) {
     ui::Block content;
     const common::User* user = account::currentUser();
@@ -560,7 +584,7 @@ bool payByCard(ui::Io& io, const std::string& studentId, int amount, std::string
     return true;
 }
 
-void runSchedule(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog, const Clock& clock,
+void runSchedule(ui::Io& io, ScheduleStore& store, menu::StoreCatalog& catalog, const Clock& clock,
                  const Payer& payer) {
     std::string notice;
     ui::runScreen(io, [&](ui::Hotkeys& keys) { return renderSchedule(keys, store, catalog, clock, payer, notice); });
