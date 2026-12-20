@@ -885,6 +885,12 @@ TEST(CartScreenTest, GroupOrderSharesOneDeliveryFeeAndKeepsPersonalCartsSeparate
     ui::Io createIo{createInput, createOutput};
     ui::openFeature(createIo, ui::Feature::MergeOrder);
     EXPECT_NE(createOutput.str().find("000001"), std::string::npos);
+    // 選完餐廳直接打開那家店的菜單（看得到餐點），從菜單返回後顯示拼單內容，「瀏覽菜單」按鈕直接指向這家店
+    const std::string created = createOutput.str();
+    const std::size_t menuPosition = created.find(selectedItem->name);
+    ASSERT_NE(menuPosition, std::string::npos);
+    EXPECT_NE(created.find("拼單已建立，代碼：000001", menuPosition), std::string::npos);
+    EXPECT_NE(created.find("瀏覽「" + selectedStore->name + "」菜單"), std::string::npos);
 
     account::setCurrentUser({"B12902002", "顧客乙", "資工系"});
     std::istringstream joinInput("2\n000001\n0\n");
@@ -892,6 +898,8 @@ TEST(CartScreenTest, GroupOrderSharesOneDeliveryFeeAndKeepsPersonalCartsSeparate
     ui::Io joinIo{joinInput, joinOutput};
     ui::openFeature(joinIo, ui::Feature::MergeOrder);
     EXPECT_NE(joinOutput.str().find("已加入拼單"), std::string::npos);
+    // 用代碼加入後也直接打開拼單那家店的菜單
+    EXPECT_NE(joinOutput.str().find(selectedItem->name), std::string::npos);
 
     const std::string selection = selectedStore->name + "｜" + selectedItem->name;
     for (const common::User& user : {common::User{"B12902001", "顧客甲", "資工系"},
