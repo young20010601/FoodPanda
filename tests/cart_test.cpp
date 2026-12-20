@@ -1217,7 +1217,7 @@ TEST(CartScreenTest, HomeCartSummaryFollowsCartForEachCustomer) {
     EXPECT_EQ(homeCartText(), "🛒 3 件 " + aliceSubtotal);
 
     // 甲用現金結帳（小費 0）：首頁變回空的，乙的購物車不受影響
-    std::istringstream pay("1\n0\n2\n0\n");
+    std::istringstream pay("1\n0\n3\n0\n");  // 1 小費 0；2 是寫備註，3 才是現金
     std::ostringstream payOutput;
     ui::Io payIo{pay, payOutput};
     ui::openFeature(payIo, ui::Feature::PlaceOrder);
