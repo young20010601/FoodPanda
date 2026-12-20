@@ -226,8 +226,13 @@ TEST_F(CustomerOrdersFileTest, MarksOnlyTheMatchingStoreCompleted) {
     const customer_orders::OrderRecord* order = store.find(*orderId);
     ASSERT_NE(order, nullptr);
     ASSERT_FALSE(order->stores.empty());
-    EXPECT_FALSE(store.markCompleted(order->stores.front().id, "B12902002", error));
-    EXPECT_TRUE(store.markCompleted(order->stores.front().id, ME, error)) << error;
+    // 店家還沒接單：不能確認收餐
+    EXPECT_FALSE(store.markCompleted(order->stores.front().id, ME, error));
+    EXPECT_EQ(error, "店家還沒接單，不能確認收餐。");
+    EXPECT_EQ(store.find(*orderId)->stores.front().status, customer_orders::OrderStatus::Paid);
+    ASSERT_TRUE(store.markDelivering(store.find(*orderId)->stores.front().id, 1, error)) << error;
+    EXPECT_FALSE(store.markCompleted(store.find(*orderId)->stores.front().id, "B12902002", error));
+    EXPECT_TRUE(store.markCompleted(store.find(*orderId)->stores.front().id, ME, error)) << error;
     EXPECT_EQ(store.find(*orderId)->stores.front().status, customer_orders::OrderStatus::Completed);
 }
 
@@ -511,4 +516,47 @@ TEST(OrderAgainHomeTest, BlankEnterShowsOrderFromOtherWindow) {
     EXPECT_NE(frames[0].find("還沒有訂單"), std::string::npos);
     EXPECT_NE(frames[1].find("新開的店"), std::string::npos) << frames[1];
     EXPECT_NE(frames[1].find("招牌麵×1 $75"), std::string::npos) << frames[1];
+}
+
+// 店家還沒接單：明細頁不顯示確認收餐按鈕、提示要等店家接單；店家接單（外送中）後才出現按鈕，按下去改成已完成
+TEST(CustomerOrdersScreenTest, ConfirmReceiptOnlyAfterRestaurantAccepts) {
+    OrderAgainFixture fixture("foodpanda_confirm_receipt_after_accept");
+    customer_orders::registerCustomerOrdersFeature(fixture.dir / "customer_orders.txt");
+    const std::string alice = "B12902041";
+    std::string error;
+    const auto orderId =
+        customer_orders::orders().add(oneStoreOrder(alice, "2026-12-20 12:00", 1, "甲店", "雞腿便當", 100, 1), error);
+    ASSERT_TRUE(orderId.has_value()) << error;
+    const int storeOrderId = customer_orders::orders().find(*orderId)->stores.front().id;
+    account::setCurrentUser({alice, "顧客甲", "資工系"});
+
+    // 從訂單列表找到這筆訂單的按鈕號碼，打開明細頁，再執行 extraInput
+    auto openDetail = [&](const std::string& extraInput) {
+        std::istringstream listIn("0\n");
+        std::ostringstream listOut;
+        ui::Io listIo{listIn, listOut};
+        ui::openFeature(listIo, ui::Feature::OrderHistory);
+        std::smatch match;
+        const std::string list = orderAgainPlain(listOut.str());
+        EXPECT_TRUE(std::regex_search(list, match, std::regex("(\\d+) #" + std::to_string(*orderId) + "\\b")));
+        std::istringstream detailIn(match[1].str() + "\n" + extraInput + "0\n0\n");
+        std::ostringstream detailOut;
+        ui::Io detailIo{detailIn, detailOut};
+        ui::openFeature(detailIo, ui::Feature::OrderHistory);
+        return orderAgainPlain(detailOut.str());
+    };
+
+    const std::string waiting = openDetail("");
+    EXPECT_NE(waiting.find("已付款，等待店家接單"), std::string::npos) << waiting;
+    EXPECT_NE(waiting.find("店家接單後才能確認收餐"), std::string::npos);
+    EXPECT_EQ(waiting.find("確認已收到這家店的餐點"), std::string::npos);
+
+    ASSERT_TRUE(customer_orders::orders().markDelivering(storeOrderId, 1, error)) << error;
+    const std::string delivering = openDetail("");
+    std::smatch button;
+    ASSERT_TRUE(std::regex_search(delivering, button, std::regex("(\\d+) 確認已收到這家店的餐點"))) << delivering;
+    const std::string confirmed = openDetail(button[1].str() + "\n");
+    EXPECT_NE(confirmed.find("已確認收到餐點"), std::string::npos);
+    EXPECT_EQ(customer_orders::orders().findStoreOrder(storeOrderId)->status,
+              customer_orders::OrderStatus::Completed);
 }

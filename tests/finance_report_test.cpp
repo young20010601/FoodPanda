@@ -81,6 +81,7 @@ TEST(FinanceReportTest, IsolatesStoresAndCountsPaidDeliveringAndCompleted) {
                                                          102, "套餐", 500, 1);
     const std::optional<int> completedId = store.add(completed, error);
     ASSERT_TRUE(completedId.has_value()) << error;
+    ASSERT_TRUE(store.markDelivering(store.find(*completedId)->stores.front().id, 1, error)) << error;
     ASSERT_TRUE(store.markCompleted(store.find(*completedId)->stores.front().id, "B12902001", error)) << error;
 
     customer_orders::OrderRecord delivering = draftOrder("2026-12-12 12:00", 1, 400, 50,

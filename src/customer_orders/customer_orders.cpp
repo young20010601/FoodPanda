@@ -536,6 +536,11 @@ bool OrderStore::markCompleted(int storeOrderId, const std::string& studentId, s
                 error = "這筆店家訂單已確認完成。";
                 return false;
             }
+            // 店家接單（外送中）之後才能確認收餐：還沒接單就完成的話，店家的待接訂單看不到這筆，餐點根本沒做
+            if (store.status == OrderStatus::Paid) {
+                error = "店家還沒接單，不能確認收餐。";
+                return false;
+            }
             const OrderStatus previousStatus = store.status;
             store.status = OrderStatus::Completed;
             if (!save(error)) {

@@ -26,6 +26,7 @@
 #include "payment/screen.h"
 #include "ranking/ranking.h"
 #include "customer_orders/customer_orders.h"
+#include "complaint/complaint.h"
 #include "customer_orders/screen.h"
 #include "partners/partners.h"
 #include "schedule/schedule.h"
@@ -597,6 +598,70 @@ std::string monthlyLimitNotice() {
     return ui::t("本月已刊登 " + std::to_string(MAX_ABANDONED_MEALS_PER_MONTH) + " 次棄單餐點，下個月 1 日才能再刊登。",
                  "You have listed " + std::to_string(MAX_ABANDONED_MEALS_PER_MONTH) +
                      " meals this month. You can list again on the 1st of next month.");
+}
+
+// 一份可以刊登成棄單的餐點（來自自己的某筆店家訂單）
+struct ListableMeal {
+    int storeOrderId = 0;
+    int storeId = 0;
+    std::string storeName;
+    int itemId = 0;
+    std::string itemName;
+    int unitPrice = 0;  // 訂購時的單價，棄單用它當原價打 8 折
+    int quantity = 0;   // 這筆訂單裡這個餐點共訂了幾份
+    int remaining = 0;  // 還可以刊登幾份（訂購份數扣掉已經刊登的）
+};
+
+// 這位顧客現在可以刊登的餐點：只看自己的訂單，而且要同時符合
+// 1. 今天（台灣時間）下的單：棄單是做好的熟食，隔天以後不能再賣
+// 2. 店家已接單（外送中或已完成）：還沒接單的餐點根本還沒做
+// 3. 那筆店家訂單沒有客訴或退款申請：不能拿了退款又把餐點賣掉
+// 4. 每份訂過的餐點只能刊登一次：訂 2 份最多刊登 2 次
+// 呼叫前先重讀訂單、客訴和棄單資料
+std::vector<ListableMeal> listableMeals(const std::string& studentId) {
+    const std::string today = schedule::formatTime(schedule::nowTaipei()).substr(0, 10);
+    std::vector<ListableMeal> meals;
+    for (const customer_orders::OrderRecord* order : customer_orders::orders().of(studentId)) {
+        if (order->orderedAt.size() < 10 || order->orderedAt.compare(0, 10, today) != 0) {
+            continue;
+        }
+        for (const customer_orders::StoreOrder& store : order->stores) {
+            if (store.status == customer_orders::OrderStatus::Paid ||
+                complaint::complaints().ofOrder(store.id) != nullptr) {
+                continue;
+            }
+            for (const customer_orders::OrderLine& line : store.items) {
+                if (line.quantity <= 0 || line.unitPrice <= 0) {
+                    continue;
+                }
+                // 同一筆訂單裡同一個餐點分成多列（例如一列原價、一列買來的棄單）：份數合併，單價取最低，不會賣得比付的貴
+                const auto existing = std::find_if(meals.begin(), meals.end(), [&](const ListableMeal& meal) {
+                    return meal.storeOrderId == store.id && meal.itemId == line.itemId;
+                });
+                if (existing != meals.end()) {
+                    if (existing->quantity <= std::numeric_limits<int>::max() - line.quantity) {
+                        existing->quantity += line.quantity;
+                    }
+                    existing->unitPrice = std::min(existing->unitPrice, line.unitPrice);
+                    continue;
+                }
+                meals.push_back({store.id, store.storeId, store.storeName, line.itemId, line.itemName, line.unitPrice,
+                                 line.quantity, 0});
+            }
+        }
+    }
+    for (ListableMeal& meal : meals) {
+        meal.remaining = meal.quantity - abandonedMeals().listedFromOrder(meal.storeOrderId, meal.itemId);
+    }
+    std::erase_if(meals, [](const ListableMeal& meal) { return meal.remaining <= 0; });
+    return meals;
+}
+
+// 重讀訂單和客訴（各自短暫上鎖，讀完就放掉），刊登前一定要用最新的資料判斷
+void refreshListingSources() {
+    std::string ignored;
+    customer_orders::orders().refresh(ignored);
+    complaint::complaints().reload();
 }
 
 std::vector<int> allocateProportionally(int amount, const std::vector<int>& weights,
@@ -1502,57 +1567,63 @@ void publishAbandonedMeal(ui::Io& io, std::string& notice) {
         return;
     }
 
-    const std::vector<common::Store>& stores = menu::catalog().stores();
-    if (stores.empty()) {
-        notice = ui::t("目前沒有可刊登餐點的店家。", "No restaurants are available for listing.");
+    // 只能刊登自己訂過、店家已接單的餐點（條件見 listableMeals），不能從菜單隨便挑一個
+    refreshListingSources();
+    const std::vector<ListableMeal> meals = listableMeals(user->studentId);
+    if (meals.empty()) {
+        notice = ui::t("目前沒有可以刊登的餐點：只能刊登自己今天的訂單裡、店家已接單的餐點；"
+                       "每份只能刊登一次，有客訴或退款申請的訂單不能刊登。",
+                       "Nothing to list: you can only list meals from your own orders placed today that the "
+                       "restaurant has accepted. Each portion can be listed once; orders with a complaint or "
+                       "refund request cannot be listed.");
         return;
     }
-    io.out << ui::t("選擇餐點所屬店家：\n", "Choose the restaurant:\n");
-    for (std::size_t index = 0; index < stores.size(); ++index) {
-        io.out << index + 1 << ". " << stores[index].name << '\n';
+    io.out << ui::t("選擇要刊登的餐點（來自你今天的訂單）：\n", "Choose a meal from today's orders:\n");
+    for (std::size_t index = 0; index < meals.size(); ++index) {
+        const ListableMeal& meal = meals[index];
+        io.out << index + 1 << ". " << meal.storeName << "｜" << meal.itemName << "  " << money(meal.unitPrice)
+               << ui::t("（訂單 #", " (order #") << meal.storeOrderId << ui::t("，還可以刊登 ", ", ")
+               << meal.remaining << ui::t(" 份）", " left to list)") << '\n';
     }
-    const auto storeChoice = ui::readInt(io, ui::t("店家編號（0 返回）> ", "Restaurant number (0 back) > "),
-                                     0, static_cast<int>(stores.size()));
-    if (!storeChoice || *storeChoice == 0) {
+    const auto choice = ui::readInt(io, ui::t("餐點編號（0 返回）> ", "Meal number (0 back) > "), 0,
+                                    static_cast<int>(meals.size()));
+    if (!choice || *choice == 0) {
         return;
     }
-    const common::Store& store = stores[static_cast<std::size_t>(*storeChoice - 1)];
-    if (store.items.empty()) {
-        notice = ui::t("這家店目前沒有可刊登的餐點。", "This restaurant has no menu items to list.");
-        return;
-    }
-
-    io.out << ui::t("選擇已完成的餐點：\n", "Choose the prepared meal:\n");
-    for (std::size_t index = 0; index < store.items.size(); ++index) {
-        const common::MenuItem& item = store.items[index];
-        io.out << index + 1 << ". " << item.name << "  " << money(item.price) << '\n';
-    }
-    const auto itemChoice = ui::readInt(io, ui::t("餐點編號（0 返回）> ", "Meal number (0 back) > "),
-                                    0, static_cast<int>(store.items.size()));
-    if (!itemChoice || *itemChoice == 0) {
-        return;
-    }
-    const common::MenuItem& item = store.items[static_cast<std::size_t>(*itemChoice - 1)];
+    // 按鍵只記編號：等使用者輸入的期間資料可能被另一個視窗改掉，鎖內再用編號重新找
+    const int storeOrderId = meals[static_cast<std::size_t>(*choice - 1)].storeOrderId;
+    const int itemId = meals[static_cast<std::size_t>(*choice - 1)].itemId;
     const auto confirmed =
-        ui::readInt(io, ui::t("確認這份餐點已做好且不再需要？（1 刊登，0 取消）> ",
-                         "Confirm this meal is prepared and no longer needed? (1 list, 0 cancel) > "),
+        ui::readInt(io, ui::t("確認這份餐點不再需要？（1 刊登，0 取消）> ",
+                         "Confirm you no longer need this meal? (1 list, 0 cancel) > "),
                 0, 1);
     if (!confirmed || *confirmed != 1) {
         return;
     }
 
+    refreshListingSources();  // 先重讀訂單和客訴（各自短暫上鎖就放掉），不會跟購物車的鎖疊在一起
     const auto locks = lockCartFiles(notice);
     if (!locks) {
         return;
     }
-    // 鎖內重讀過了，再算一次：另一個視窗可能剛用掉這個月的次數
+    // 鎖內重讀過棄單資料了，再算一次：另一個視窗可能剛用掉這個月的次數、剛刊登了同一份餐點
     const std::string now = schedule::formatTime(schedule::nowTaipei());
     if (abandonedMeals().publishedInMonth(user->studentId, now.substr(0, 7)) >= MAX_ABANDONED_MEALS_PER_MONTH) {
         notice = monthlyLimitNotice();
         return;
     }
-    const auto offerId = abandonedMeals().publish(user->studentId, store.id, store.name, item.id,
-                                                   item.name, item.price, now);
+    const std::vector<ListableMeal> latest = listableMeals(user->studentId);
+    const auto meal = std::find_if(latest.begin(), latest.end(), [&](const ListableMeal& candidate) {
+        return candidate.storeOrderId == storeOrderId && candidate.itemId == itemId;
+    });
+    if (meal == latest.end()) {
+        notice = ui::t("這份餐點已經不能刊登（可能已經刊登過、訂單有客訴或已經不是今天的訂單）。",
+                       "This meal can no longer be listed (already listed, complained about, or not from today).");
+        return;
+    }
+    const auto offerId = abandonedMeals().publish(user->studentId, meal->storeId, meal->storeName, meal->itemId,
+                                                   meal->itemName, meal->unitPrice, now, meal->storeOrderId,
+                                                   meal->quantity);
     if (!offerId) {
         notice = ui::t("無法建立棄單餐點刊登。", "Could not create the abandoned-meal listing.");
         return;
@@ -1564,8 +1635,8 @@ void publishAbandonedMeal(ui::Io& io, std::string& notice) {
     }
     const int left =
         MAX_ABANDONED_MEALS_PER_MONTH - abandonedMeals().publishedInMonth(user->studentId, now.substr(0, 7));
-    notice = ui::t("餐點已刊登：", "Meal listed: ") + store.name + "｜" + item.name +
-              ui::t("，售價 ", ", price ") + money(abandonedMealPrice(item.price)) +
+    notice = ui::t("餐點已刊登：", "Meal listed: ") + meal->storeName + "｜" + meal->itemName +
+              ui::t("，售價 ", ", price ") + money(abandonedMealPrice(meal->unitPrice)) +
               ui::t("（原價 8 折）。", " (80% of the original price).") +
               ui::t("本月還可以刊登 ", " Listings left this month: ") + std::to_string(left) + ui::t(" 次。", ".");
 }
@@ -1652,8 +1723,8 @@ ui::Block renderAbandonedMeals(CustomerCart& customerCart, ui::Hotkeys& keys,
         content.push_back(ui::paint(notice, ui::color::GRAY));
         content.push_back("");
     }
-    content.push_back(ui::t("已完成但不再需要的餐點，依原價 8 折提供；加入購物車後會保留。",
-                            "Prepared meals no longer needed are listed at 80% of the original price."));
+    content.push_back(ui::t("顧客今天訂了、店家已接單但不再需要的餐點，依原價 8 折提供；加入購物車後會保留。",
+                            "Meals customers ordered today but no longer need, at 80% of the original price."));
     content.push_back("");
 
     const common::User* user = account::currentUser();
@@ -1686,7 +1757,7 @@ ui::Block renderAbandonedMeals(CustomerCart& customerCart, ui::Hotkeys& keys,
     content.push_back(keys.add([&notice](ui::Io& io) {
                           publishAbandonedMeal(io, notice);
                       }) +
-                      " " + ui::t("刊登我已完成但不再需要的餐點", "List a prepared meal I no longer need") +
+                      " " + ui::t("刊登我今天訂了但不需要的餐點", "List a meal I ordered today but no longer need") +
                       ui::paint(ui::t("（本月還可以刊登 ", " (") + std::to_string(left) + ui::t(" 次）", " left this month)"),
                                 left > 0 ? ui::color::GRAY : ui::color::RED));
     return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("🍱 棄單餐點 8 折", "🍱 Prepared meals -20%"));

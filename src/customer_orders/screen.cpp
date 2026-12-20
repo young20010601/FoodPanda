@@ -55,13 +55,13 @@ std::string orderStatusName(const OrderRecord& order) {
     if (anyDelivering) {
         return ui::t("外送中", "Delivery in progress");
     }
-    return ui::t("已付款，待確認收餐", "Paid; awaiting receipt confirmation");
+    return ui::t("已付款，等待店家接單", "Paid; waiting for the restaurant to accept");
 }
 
 std::string storeOrderStatusName(OrderStatus status) {
     switch (status) {
         case OrderStatus::Paid:
-            return ui::t("已付款，待確認收餐", "Paid; awaiting receipt confirmation");
+            return ui::t("已付款，等待店家接單", "Paid; waiting for the restaurant to accept");
         case OrderStatus::Delivering:
             return ui::t("外送中", "Delivery in progress");
         case OrderStatus::Completed:
@@ -174,7 +174,12 @@ void runOrderDetails(ui::Io& io, OrderStore& store, int orderId, const std::stri
                 if (!existingComplaint->reply.empty()) {
                     content.push_back("  " + ui::t("店家回覆：", "Reply: ") + existingComplaint->reply);
                 }
-            } else if (storeOrder.status != OrderStatus::Completed) {
+            } else if (storeOrder.status == OrderStatus::Paid) {
+                // 店家還沒接單：餐點還沒做，不顯示確認收餐按鈕
+                content.push_back("  " + ui::paint(ui::t("店家接單後才能確認收餐。",
+                                                         "You can confirm receipt after the restaurant accepts."),
+                                                   ui::color::GRAY));
+            } else if (storeOrder.status == OrderStatus::Delivering) {
                 const int storeOrderId = storeOrder.id;
                 content.push_back(keys.add([&store, &notice, storeOrderId, studentId](ui::Io&) {
                                       std::string error;
