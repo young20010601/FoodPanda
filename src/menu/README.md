@@ -45,7 +45,7 @@ const auto hotpot = menu::catalog().storesIn("火鍋");  // 某個種類的店�
 | `menu.h` | `isValidName` | 店名、餐點名稱、商圈的格式檢查 |
 | `menu.h` | `defaultStores()` | 內建的 50 家預設店家（資料在 `default_stores.cpp`） |
 | `menu.h` | `defaultsFingerprint()` | 預設店家表的指紋；資料檔記錄的指紋不同時，`load` 會自動同步預設店家 |
-| `menu.h` | `addItem`、`renameItem`、`setPrice`、`setStock`、`removeItem`、`findItem`、`isEdited`、`editMessage` | 後台修改菜單（見下方「後台修改菜單」） |
+| `menu.h` | `addItem`、`renameItem`、`setPrice`、`setStock`、`takeStock`、`removeItem`、`findItem`、`isEdited`、`editMessage` | 後台修改菜單（見下方「後台修改菜單」） |
 | `menu.h` | `setSalePrice`、`clearSale`、`originalPrice` | 餐點特價（見下方「特價」） |
 | `menu.h` | `lowStockLabels(store)` | 後台「庫存不足」那一行的項目：庫存 0～5 份（`LOW_STOCK_LIMIT`）的餐點依菜單順序最多列 3 項，例如「滷蛋 剩 3」「排骨 售完」，多的寫「…等 N 項」；不限量不算。`registerMenuFeature` 會用 `ui::setLowStockProvider` 接上，只看目前登入的店家 |
 
@@ -97,6 +97,7 @@ data.removeItem(itemId);
 | `clearSale(itemId)` | 取消特價、恢復原價；沒在特價就什麼都不做 | `NoSuchItem` |
 | `originalPrice(itemId)` | 特價中回傳原價，沒在特價回傳空值（`std::optional<int>`） | |
 | `setStock(itemId, stock)` | 改庫存；`0` 售完時前台變灰色、按不到 | `NoSuchItem`、`BadStock` |
+| `takeStock({{itemId, 份數}, ...})` | 結帳用：一次扣多道餐點的庫存，不限量的不扣；有一道下架或不夠就整批不扣。份數傳負數是退回庫存（付款失敗時） | `OutOfStock`、`Busy` |
 | `removeItem(itemId)` | 刪除餐點 | `NoSuchItem` |
 | `findItem(itemId)` | 用餐點編號找餐點 | 找不到回傳 `nullptr` |
 | `isEdited(storeId)` | 這家店是不是在後台改過 | |

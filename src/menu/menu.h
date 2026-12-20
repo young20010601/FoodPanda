@@ -7,6 +7,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "common/store.h"
@@ -43,6 +44,7 @@ enum class EditResult {
     Full,           // 這家店的餐點編號用完了（最多 MAX_ITEMS_PER_STORE 道）
     BadSalePrice,   // 特價不是 1～原價減 1
     Busy,           // 另一個視窗正在存菜單，搶不到鎖；什麼都沒改
+    OutOfStock,     // 結帳扣庫存時有餐點已下架或剩下的份數不夠；什麼都沒改
 };
 // 給畫面顯示的說明（中英文跟著介面語言）
 std::string editMessage(EditResult result);
@@ -96,6 +98,9 @@ public:
     std::optional<int> originalPrice(int itemId) const;
     // stock：-1 不限量、0 售完、正數是剩幾份
     EditResult setStock(int itemId, int stock);
+    // 結帳用：上鎖重讀後一次扣掉多道餐點的庫存（餐點編號, 份數），不限量的餐點不扣。
+    // 任何一道已下架或份數不夠就整批不扣，回傳 OutOfStock。份數傳負數是把庫存加回去（付款失敗時用），已下架的略過
+    EditResult takeStock(const std::vector<std::pair<int, int>>& items);
     EditResult removeItem(int itemId);
     // 這家店是不是在後台改過（改過的店不會被預設店家自動同步蓋掉）
     bool isEdited(int storeId) const;

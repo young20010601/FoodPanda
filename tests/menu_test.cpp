@@ -381,6 +381,28 @@ TEST_F(MenuFileTest, AddedItemShowsOnMenuRightAwayAndIsSaved) {
     EXPECT_FALSE(reloaded.isEdited(1));
 }
 
+TEST_F(MenuFileTest, TakeStockIsAllOrNothingAndCanBeReturned) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    const int limited = catalog.findStore(1)->items[0].id;
+    const int unlimited = catalog.findStore(1)->items[1].id;
+    ASSERT_EQ(catalog.setStock(limited, 2), menu::EditResult::Ok);
+    ASSERT_EQ(catalog.setStock(unlimited, -1), menu::EditResult::Ok);
+
+    EXPECT_EQ(catalog.takeStock({{unlimited, 5}, {limited, 3}}), menu::EditResult::OutOfStock);
+    EXPECT_EQ(catalog.findItem(limited)->stock, 2);  // 有一道不夠就整批不扣
+    EXPECT_EQ(catalog.takeStock({{unlimited, 5}, {limited, 2}}), menu::EditResult::Ok);
+    EXPECT_EQ(catalog.findItem(limited)->stock, 0);
+    EXPECT_EQ(catalog.findItem(unlimited)->stock, -1);  // 不限量的不扣
+    EXPECT_EQ(catalog.takeStock({{limited, -2}}), menu::EditResult::Ok);  // 付款失敗退回
+    EXPECT_EQ(catalog.findItem(limited)->stock, 2);
+    EXPECT_EQ(catalog.takeStock({{99999, 1}}), menu::EditResult::OutOfStock);
+
+    menu::StoreCatalog reloaded;  // 有存進檔案
+    reloaded.load(path_);
+    EXPECT_EQ(reloaded.findItem(limited)->stock, 2);
+}
+
 TEST_F(MenuFileTest, EditPriceStockNameAndRemove) {
     menu::StoreCatalog catalog;
     catalog.load(path_);
