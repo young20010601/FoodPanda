@@ -201,7 +201,8 @@ std::vector<NoteEntry> activeNotes(const customer_orders::OrderStore& orders, in
     std::vector<NoteEntry> result;
     for (const customer_orders::OrderRecord* order : orders.ofStore(storeId)) {
         for (const customer_orders::StoreOrder& store : order->stores) {
-            if (store.storeId != storeId || store.status == customer_orders::OrderStatus::Completed) {
+            if (store.storeId != storeId || store.status == customer_orders::OrderStatus::Completed ||
+                store.status == customer_orders::OrderStatus::Cancelled) {
                 continue;
             }
             const auto found = notes.find(store.id);

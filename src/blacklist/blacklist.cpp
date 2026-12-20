@@ -284,17 +284,19 @@ bool BlacklistStore::load(const std::filesystem::path& path, std::string& error)
     return true;
 }
 
-void BlacklistStore::reloadLocked() {
+bool BlacklistStore::reloadLocked() {
     const std::optional<std::string> current = common::readFile(path_);
     if (path_.empty() || !current || *current == snapshot_) {
-        return;
+        return true;
     }
     // 讀進另一份再換掉：load 讀到一半發現格式錯誤時，手上的資料不會被清空
     BlacklistStore fresh;
     std::string error;
-    if (fresh.load(path_, error)) {
-        *this = std::move(fresh);
+    if (!fresh.load(path_, error)) {
+        return false;
     }
+    *this = std::move(fresh);
+    return true;
 }
 
 void BlacklistStore::refresh() {
@@ -385,7 +387,7 @@ AddResult BlacklistStore::addAlias(const std::string& studentId, const std::stri
     if (!isValidAliasName(name)) return AddResult::InvalidAlias;
     const auto lock = common::FileLock::acquire(path_);
     if (!lock) return AddResult::SaveFailed;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
-    reloadLocked();
+    if (!reloadLocked()) return AddResult::SaveFailed;  // 資料檔格式錯誤：不存檔，免得蓋掉別家店的紀錄
 
     const std::vector<CustomerAlias> existing = aliasesOf(normalizedId);
     const std::string normalizedName = normalizeName(name);
@@ -411,7 +413,7 @@ AddResult BlacklistStore::addRecord(const std::string& studentId, int aliasId, i
     if (storeId <= 0) return AddResult::InvalidStore;
     const auto lock = common::FileLock::acquire(path_);
     if (!lock) return AddResult::SaveFailed;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
-    reloadLocked();
+    if (!reloadLocked()) return AddResult::SaveFailed;  // 資料檔格式錯誤：不存檔，免得蓋掉別家店的紀錄
     const CustomerAlias* alias = findAlias(aliasId);
     if (alias == nullptr || alias->studentId != normalizedId) return AddResult::InvalidAlias;
 
@@ -432,7 +434,7 @@ AddResult BlacklistStore::updateRecord(int recordId, int storeId, int aliasId,
     if (!validTimestamp(occurredAt)) return AddResult::InvalidTime;
     const auto lock = common::FileLock::acquire(path_);
     if (!lock) return AddResult::SaveFailed;  // 另一個視窗拿著鎖太久：當成存不進去，什麼都不改
-    reloadLocked();
+    if (!reloadLocked()) return AddResult::SaveFailed;  // 資料檔格式錯誤：不存檔，免得蓋掉別家店的紀錄
     for (auto& record : records_) {
         if (record.id != recordId) continue;
         if (record.storeId != storeId) return AddResult::InvalidStore;
@@ -454,7 +456,7 @@ AddResult BlacklistStore::updateRecord(int recordId, int storeId, int aliasId,
 bool BlacklistStore::removeRecord(int recordId, int storeId) {
     const auto lock = common::FileLock::acquire(path_);
     if (!lock) return false;
-    reloadLocked();
+    if (!reloadLocked()) return false;
     for (std::size_t i = 0; i < records_.size(); ++i) {
         if (records_[i].id != recordId) continue;
         if (records_[i].storeId != storeId) return false;

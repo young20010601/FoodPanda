@@ -20,6 +20,9 @@ namespace {
 Lang currentLang = Lang::Zh;
 
 // 判斷 Unicode 碼位是不是全形（佔兩格）
+// 出處：範圍參考 Unicode UAX #11 East Asian Width 與 Markus Kuhn 的 wcwidth.c
+// （https://www.unicode.org/reports/tr11/ 、https://www.cl.cam.ac.uk/~mgk25/ucs/wcwidth.c），
+// emoji 碼位是本組依終端機實際顯示補上的
 bool isWide(std::uint32_t cp) {
     return (cp >= 0x1100 && cp <= 0x115F) || cp == 0x23F0 || cp == 0x2615 || cp == 0x26A1 ||
            (cp >= 0x2795 && cp <= 0x2797) ||  // ➕➖➗：emoji 樣式，終端機畫成 2 格

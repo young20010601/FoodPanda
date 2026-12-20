@@ -334,6 +334,9 @@ std::string editMessage(EditResult result) {
         case EditResult::Busy:
             return ui::t("菜單資料正在被另一個視窗使用，存檔失敗，請再試一次。",
                          "Menu data is in use by another window. Not saved; please try again.");
+        case EditResult::OutOfStock:
+            return ui::t("有餐點已售完、下架或庫存不足，請調整份數後再試一次。",
+                         "Some items are sold out, removed, or low on stock. Adjust the quantity and try again.");
     }
     return "";
 }
@@ -515,6 +518,33 @@ EditResult StoreCatalog::setStock(int itemId, int stock) {
     }
     store->items[index].stock = stock;
     return markEdited(store->id);
+}
+
+EditResult StoreCatalog::takeStock(const std::vector<std::pair<int, int>>& items) {
+    const auto lock = path_.empty() ? std::nullopt : common::FileLock::acquire(path_);
+    if (!path_.empty() && !lock) {
+        return EditResult::Busy;
+    }
+    reloadLocked();
+    // 先全部檢查過再扣，避免扣到一半才發現某道不夠
+    for (const auto& [itemId, quantity] : items) {
+        std::size_t index = 0;
+        const common::Store* store = storeOfItem(itemId, index);
+        if (quantity > 0 && (store == nullptr ||
+                             (store->items[index].stock >= 0 && store->items[index].stock < quantity))) {
+            return EditResult::OutOfStock;
+        }
+    }
+    for (const auto& [itemId, quantity] : items) {
+        std::size_t index = 0;
+        common::Store* store = storeOfItem(itemId, index);
+        if (store != nullptr && store->items[index].stock >= 0) {
+            store->items[index].stock -= quantity;
+            edited_.insert(store->id);  // 不記成改過的話，預設店家自動同步會把庫存蓋回去
+        }
+    }
+    save();  // 跟 markEdited 一樣：存不進去時這次執行期間仍以記憶體為準
+    return EditResult::Ok;
 }
 
 EditResult StoreCatalog::removeItem(int itemId) {

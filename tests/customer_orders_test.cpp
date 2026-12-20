@@ -278,8 +278,21 @@ TEST_F(CustomerOrdersFileTest, EstimatesEveryDeliveringStoreOrderAndReportsUnava
     EXPECT_EQ(estimates.front().orderId, *laterOrder);
     EXPECT_FALSE(estimates.front().eta.has_value());
     EXPECT_FALSE(estimates.front().error.empty());
-    EXPECT_EQ(estimates.back().eta, at("2026-12-10 12:25"));
+    // 從店家接單（開始外送）的時間起算，不是下單時間：店家晚接單，倒數也不會一接單就變成已送達
+    const std::string startedAt = store.find(*earlierOrder)->stores.front().deliveringAt;
+    ASSERT_TRUE(schedule::parseTime(startedAt).has_value());
+    EXPECT_EQ(estimates.back().eta, *schedule::parseTime(startedAt) + std::chrono::minutes{25});
     EXPECT_TRUE(estimates.back().error.empty());
+
+    // 接單時間有存進檔案；舊資料沒有第 13 欄時改用下單時間
+    customer_orders::OrderStore reloaded;
+    ASSERT_TRUE(reloaded.load(path_, error)) << error;
+    EXPECT_EQ(reloaded.find(*earlierOrder)->stores.front().deliveringAt, startedAt);
+    customer_orders::OrderRecord old = *reloaded.find(*earlierOrder);
+    old.stores.front().deliveringAt.clear();
+    const auto oldEstimates = customer_orders::deliveryEstimates({&old}, [](int) { return std::optional<int>{25}; });
+    ASSERT_EQ(oldEstimates.size(), 1U);
+    EXPECT_EQ(oldEstimates.front().eta, at("2026-12-10 12:25"));
 }
 
 TEST_F(CustomerOrdersFileTest, OrderDetailsShowCustomerNotePerStore) {
@@ -546,4 +559,35 @@ TEST(CustomerOrdersScreenTest, ConfirmReceiptOnlyAfterRestaurantAccepts) {
     EXPECT_NE(confirmed.find("已確認收到餐點"), std::string::npos);
     EXPECT_EQ(customer_orders::orders().findStoreOrder(storeOrderId)->status,
               customer_orders::OrderStatus::Completed);
+}
+
+// 店家接單前：顧客可以取消、店家可以拒單；改成 CANCELLED 後支出不算這筆，接過的單不能取消
+TEST_F(CustomerOrdersFileTest, CancelOrRejectOnlyBeforeAcceptedAndExcludesFromSpending) {
+    customer_orders::OrderStore store;
+    std::string error;
+    ASSERT_TRUE(store.load(path_, error)) << error;
+    const std::optional<int> first = store.add(draftOrder("2026-12-10 12:00", 180, 1), error);
+    const std::optional<int> second = store.add(draftOrder("2026-12-10 12:30", 100, 2), error);
+    const std::optional<int> third = store.add(draftOrder("2026-12-10 13:00", 50, 1), error);
+    ASSERT_TRUE(first && second && third) << error;
+    const int firstStore = store.find(*first)->stores.front().id;
+    const int secondStore = store.find(*second)->stores.front().id;
+    const int thirdStore = store.find(*third)->stores.front().id;
+
+    EXPECT_FALSE(store.cancelByCustomer(firstStore, "B12902099", error));  // 別人的訂單
+    EXPECT_TRUE(store.cancelByCustomer(firstStore, ME, error)) << error;
+    EXPECT_FALSE(store.cancelByCustomer(firstStore, ME, error));  // 已經取消
+    EXPECT_FALSE(store.rejectByStore(secondStore, 1, error));  // 不是這家店的單
+    EXPECT_TRUE(store.rejectByStore(secondStore, 2, error)) << error;
+    ASSERT_TRUE(store.markDelivering(thirdStore, 1, error)) << error;
+    EXPECT_FALSE(store.cancelByCustomer(thirdStore, ME, error));  // 店家已接單
+    EXPECT_FALSE(store.markDelivering(firstStore, 1, error));      // 取消的單不能再接
+
+    customer_orders::OrderStore reloaded;  // 狀態有存進檔案
+    ASSERT_TRUE(reloaded.load(path_, error)) << error;
+    EXPECT_EQ(reloaded.findStoreOrder(firstStore)->status, customer_orders::OrderStatus::Cancelled);
+    EXPECT_EQ(reloaded.findStoreOrder(secondStore)->status, customer_orders::OrderStatus::Cancelled);
+    customer_orders::SpendingSummary summary;
+    ASSERT_TRUE(reloaded.spendingSummary(ME, at("2026-12-10 18:00"), summary, error)) << error;
+    EXPECT_EQ(summary.today, reloaded.find(*third)->totalPaid);
 }

@@ -26,12 +26,14 @@
 - `B|學號|月上限`
 
 所有欄位以 `|` 分隔；文字不得含分隔符。寫檔使用暫存檔後替換原檔，失敗會保留原檔或嘗試回滾。
-店家狀態欄使用 `PAID`、`DELIVERING`、`COMPLETED`；既有 `PAID`／`COMPLETED` 資料可直接載入。
+店家狀態欄使用 `PAID`、`DELIVERING`、`COMPLETED`、`CANCELLED`；既有 `PAID`／`COMPLETED` 資料可直接載入。`CANCELLED`（2026-12-20）是店家接單前顧客用 `cancelByCustomer` 取消、或店家用 `rejectByStore` 拒單：只有 `PAID` 能取消，在鎖內重讀後才改；這家店的金額視為全額退回（本機模擬），`spendingSummary` 不算、財務報表不算營收、顧客訊息和訂單備註不列出。
+
+S 行可以多一欄（第 13 欄）「開始外送時間」`YYYY-MM-DD HH:MM`：店家接單（`markDelivering`）時記下，只有接過單的才寫。舊的 12 欄資料照樣能讀（`order_history` 也接受 12 或 13 欄）。
 
 ## 外送狀態與 ETA
 
 - 新付款訂單的逐店狀態為 `Paid`；店家配送流程須呼叫 `markDelivering(storeOrderId, storeId, error)` 才會轉成 `Delivering`。只允許該店已付款訂單轉換，存檔失敗會復原狀態。
-- `deliveryEstimates(orders, estimateMinutes)` 只估算 `Delivering` 訂單。呼叫端傳入對應顧客的訂單，以及回傳該店「備餐＋外送」分鐘數的估算函式。
+- `deliveryEstimates(orders, estimateMinutes)` 只估算 `Delivering` 訂單。送達時間從店家接單的時間起算（舊資料沒有接單時間才用下單時間），店家晚接單時顧客不會一接單就看到「已送達」。呼叫端傳入對應顧客的訂單，以及回傳該店「備餐＋外送」分鐘數的估算函式。
 - ETA = 訂單成立時間 + 估算分鐘數。回傳每筆外送中店家訂單；估算函式缺少、時間資料錯誤或分鐘數無效時，該筆 ETA 為空並附原因。
 - ETA 查詢不讀取目前時間；呼叫端可用 ETA 減現在時間顯示倒數。
 

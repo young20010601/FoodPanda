@@ -381,6 +381,28 @@ TEST_F(MenuFileTest, AddedItemShowsOnMenuRightAwayAndIsSaved) {
     EXPECT_FALSE(reloaded.isEdited(1));
 }
 
+TEST_F(MenuFileTest, TakeStockIsAllOrNothingAndCanBeReturned) {
+    menu::StoreCatalog catalog;
+    catalog.load(path_);
+    const int limited = catalog.findStore(1)->items[0].id;
+    const int unlimited = catalog.findStore(1)->items[1].id;
+    ASSERT_EQ(catalog.setStock(limited, 2), menu::EditResult::Ok);
+    ASSERT_EQ(catalog.setStock(unlimited, -1), menu::EditResult::Ok);
+
+    EXPECT_EQ(catalog.takeStock({{unlimited, 5}, {limited, 3}}), menu::EditResult::OutOfStock);
+    EXPECT_EQ(catalog.findItem(limited)->stock, 2);  // 有一道不夠就整批不扣
+    EXPECT_EQ(catalog.takeStock({{unlimited, 5}, {limited, 2}}), menu::EditResult::Ok);
+    EXPECT_EQ(catalog.findItem(limited)->stock, 0);
+    EXPECT_EQ(catalog.findItem(unlimited)->stock, -1);  // 不限量的不扣
+    EXPECT_EQ(catalog.takeStock({{limited, -2}}), menu::EditResult::Ok);  // 付款失敗退回
+    EXPECT_EQ(catalog.findItem(limited)->stock, 2);
+    EXPECT_EQ(catalog.takeStock({{99999, 1}}), menu::EditResult::OutOfStock);
+
+    menu::StoreCatalog reloaded;  // 有存進檔案
+    reloaded.load(path_);
+    EXPECT_EQ(reloaded.findItem(limited)->stock, 2);
+}
+
 TEST_F(MenuFileTest, EditPriceStockNameAndRemove) {
     menu::StoreCatalog catalog;
     catalog.load(path_);
@@ -469,7 +491,7 @@ TEST_F(MenuFileTest, MenuEditFeatureAddsItemForStorefront) {
     menu::registerMenuFeature(path_);
     store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
 
-    std::istringstream input("2\n1\nowner\nPass123!\nPass123!\n2\n120\n4\n新菜\n2\n1\n改名菜\n2\n125\n3\n0\n0\n0\n");
+    std::istringstream input("1\nstore7\n" + store_account::defaultPassword(7) + "\n2\n120\n4\n新菜\n2\n1\n改名菜\n2\n125\n3\n0\n0\n0\n");
     std::ostringstream output;
     StandardStreamRedirect redirect(input, output);
     ui::Io io{std::cin, std::cout};
@@ -503,7 +525,7 @@ TEST_F(MenuFileTest, MenuEditCanCancelPermanentDeletion) {
     menu::registerMenuFeature(path_);
     store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
 
-    std::istringstream input("2\n1\nowner\nPass123!\nPass123!\n1\n4\n0\n0\n0\n");
+    std::istringstream input("1\nstore7\n" + store_account::defaultPassword(7) + "\n1\n4\n0\n0\n0\n");
     std::ostringstream output;
     StandardStreamRedirect redirect(input, output);
     ui::Io io{std::cin, std::cout};
@@ -519,7 +541,7 @@ TEST_F(MenuFileTest, MenuEditConfirmsPermanentDeletion) {
     menu::registerMenuFeature(path_);
     store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
 
-    std::istringstream input("2\n1\nowner\nPass123!\nPass123!\n1\n4\n1\n0\n0\n");
+    std::istringstream input("1\nstore7\n" + store_account::defaultPassword(7) + "\n1\n4\n1\n0\n0\n");
     std::ostringstream output;
     StandardStreamRedirect redirect(input, output);
     ui::Io io{std::cin, std::cout};
@@ -923,7 +945,7 @@ TEST_F(MenuFileTest, MenuEditSetsSalePriceForStorefront) {
     store_account::registerStoreAccountFeature(dir_ / "data" / "store_accounts.txt");
 
     // 登入 → 1 雞腿飯 → 5 設定特價 80 → 再設一次，先輸入超過上限的 200 被要求重輸，再輸入 70 → 返回
-    std::istringstream input("2\n1\nowner\nPass123!\nPass123!\n1\n5\n80\n5\n200\n70\n0\n0\n0\n");
+    std::istringstream input("1\nstore7\n" + store_account::defaultPassword(7) + "\n1\n5\n80\n5\n200\n70\n0\n0\n0\n");
     std::ostringstream output;
     StandardStreamRedirect redirect(input, output);
     ui::Io io{std::cin, std::cout};

@@ -417,7 +417,7 @@ std::string groupOrderResultMessage(GroupOrderResult result) {
         case GroupOrderResult::InsufficientStock:
             return ui::t("拼單份數已超過目前庫存。", "The group quantity exceeds available stock.");
         case GroupOrderResult::QuantityOverflow:
-            return ui::t("餐點份數超出可計算範圍。", "The item quantity exceeds the supported range.");
+            return ui::t("每道餐點最多 " + std::to_string(MAX_ITEM_QUANTITY) + " 份。", "Each item is limited to " + std::to_string(MAX_ITEM_QUANTITY) + ".");
         case GroupOrderResult::ItemNotFound:
             return ui::t("找不到你的這項拼單餐點。", "Your group-order item could not be found.");
     }
@@ -627,6 +627,7 @@ std::vector<ListableMeal> listableMeals(const std::string& studentId) {
         }
         for (const customer_orders::StoreOrder& store : order->stores) {
             if (store.status == customer_orders::OrderStatus::Paid ||
+                store.status == customer_orders::OrderStatus::Cancelled ||
                 complaint::complaints().ofOrder(store.id) != nullptr) {
                 continue;
             }
@@ -732,10 +733,35 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         }
     }
 
+    // 付款前先確認訂單檔讀得到：讀不到（格式錯誤、另一個視窗正在存）就不付款，免得付了錢訂單卻存不進去
+    std::string orderError;  // 後面存訂單時也用這個變數接錯誤訊息
+    if (!customer_orders::orders().refresh(orderError) || !customer_orders::orders().ready()) {
+        notice = ui::t("訂單資料暫時無法使用，這次沒有付款：", "Order data is unavailable; you were not charged: ") +
+                 orderError;
+        return;
+    }
+
+    // 付款前先扣庫存：另一個視窗可能剛把餐點改成售完，或別的顧客剛買走最後幾份；棄單餐點不佔店家庫存
+    std::vector<std::pair<int, int>> stockItems;
+    for (const CartLine& line : customerCart.cart.items()) {
+        if (line.abandonedMealId == 0) {
+            stockItems.emplace_back(line.itemId, line.quantity);
+        }
+    }
+    const menu::EditResult stockResult = menu::catalog().takeStock(stockItems);
+    if (stockResult != menu::EditResult::Ok) {
+        notice = menu::editMessage(stockResult);
+        return;
+    }
+
     const payment::PaymentResult result =
         payment::completePayment(payment::cardStore(), user->studentId, method, cardId,
                                  *amount);
     if (!result.succeeded()) {
+        for (auto& item : stockItems) {
+            item.second = -item.second;  // 付款失敗，把剛扣的庫存加回去
+        }
+        menu::catalog().takeStock(stockItems);
         notice = payment::paymentErrorMessage(result.error);
         return;
     }
@@ -804,7 +830,6 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         order.stores.push_back(std::move(storeOrder));
     }
 
-    std::string orderError;
     const std::optional<int> orderId = customer_orders::orders().add(std::move(order), orderError);
     if (!orderId) {
         notice = ui::t("模擬付款成功，但訂單紀錄無法保存；購物車保留。請先確認資料檔，不要再次結帳。",
@@ -875,7 +900,7 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
                         ui::waitEnter(io);
                         return;
                     }
-                    const int maximum = stock < 0 ? std::numeric_limits<int>::max() : stock;
+                    const int maximum = stock < 0 ? MAX_ITEM_QUANTITY : std::min(stock, MAX_ITEM_QUANTITY);
                     const auto quantity = ui::readInt(
                         io, ui::t("輸入新的份數 > ", "Enter the new quantity > "), 1, maximum);
                     if (!quantity) {
@@ -887,12 +912,9 @@ ui::Block renderCart(CustomerCart& customerCart, ui::Hotkeys& keys, std::string&
                     }
                     const CartChangeResult result = customerCart.cart.setQuantity(itemId, *quantity, stock);
                     if (result != CartChangeResult::Ok) {
-                        io.out << ui::paint(
-                                     ui::t("份數超出目前庫存或餐點已售完。",
-                                           "Quantity exceeds stock or item is sold out."),
-                                     ui::color::RED)
-                               << '\n';
-                        ui::waitEnter(io);
+                        // 不在拿著鎖時等使用者按 Enter，錯誤改成下次重畫時顯示
+                        notice = ui::t("份數超出目前庫存或餐點已售完。",
+                                       "Quantity exceeds stock or item is sold out.");
                     } else if (!saveCustomerCarts()) {
                         notice = cartStorageNotice();
                     }
@@ -1385,7 +1407,7 @@ void runGroupItemsScreen(ui::Io& io, std::string& notice) {
             content.push_back(keys.add([&notice, itemId = groupLine.itemId,
                                         studentId](ui::Io& actionIo) {
                                   const int stock = availableStock(itemId);
-                                  const int maximum = stock < 0 ? std::numeric_limits<int>::max() : stock;
+                                  const int maximum = stock < 0 ? MAX_ITEM_QUANTITY : std::min(stock, MAX_ITEM_QUANTITY);
                                   if (maximum == 0) {
                                       notice = groupOrderResultMessage(GroupOrderResult::SoldOut);
                                       return;
@@ -1837,7 +1859,7 @@ void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::stri
                 if (!notice.empty()) {
                     notice += " ";
                 }
-                notice += ui::t("餐點數量超出可計算範圍。", "The item quantity exceeds the supported range.");
+                notice += ui::t("每道餐點最多 " + std::to_string(MAX_ITEM_QUANTITY) + " 份。", "Each item is limited to " + std::to_string(MAX_ITEM_QUANTITY) + ".");
                 break;
             case CartChangeResult::InvalidItem:
             case CartChangeResult::ItemNotFound:

@@ -184,7 +184,7 @@ void runDistanceScreen(ui::Io& io) {
                                                       ? ui::t("剩餘約 ", "About ") +
                                                             std::to_string(remaining) +
                                                             ui::t(" 分鐘", " min remaining")
-                                                      : ui::t("已送達", "Delivered"));
+                                                      : ui::t("預計已送達，請確認收餐", "Should have arrived; please confirm receipt"));
                             } else {
                                 content.push_back(ui::paint(delivery.error, ui::color::RED));
                             }

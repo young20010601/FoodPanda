@@ -160,7 +160,7 @@ bool isValidExpiryDate(const std::string& expiry, int currentYear, int currentMo
 }
 
 std::optional<int> totalWithTip(int amountDue, int tipAmount) {
-    if (amountDue < 0 || tipAmount < 0 ||
+    if (amountDue < 0 || tipAmount < 0 || tipAmount > MAX_TIP ||
         tipAmount > std::numeric_limits<int>::max() - amountDue) {
         return std::nullopt;
     }

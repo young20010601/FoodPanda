@@ -1,6 +1,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
 #include <thread>
@@ -196,4 +197,36 @@ TEST(BlacklistTest, MasksOnlyNicknameAndKeepsBehaviorValidation) {
     EXPECT_FALSE(blacklist::isValidBehavior(""));
     EXPECT_FALSE(blacklist::isValidBehavior("含|分隔符"));
     EXPECT_TRUE(blacklist::isValidBehavior("要求重做一次"));
+}
+
+// 資料檔中間有一行壞掉：不能用讀到一半的資料存檔，否則壞行後面別家店的紀錄會被刪掉
+TEST(BlacklistTest, BrokenLineBlocksSavingInsteadOfDroppingOtherRecords) {
+    TemporaryBlacklist file;
+    std::string error;
+    {
+        blacklist::BlacklistStore setup;
+        ASSERT_TRUE(setup.load(file.path(), error)) << error;
+        ASSERT_EQ(setup.addAlias("B12902001", "暴怒哥"), blacklist::AddResult::Ok);
+        const int alias = setup.aliasesOf("B12902001").front().id;
+        ASSERT_EQ(setup.addRecord("B12902001", alias, 2, "訂了不取", "2026-12-09 12:00"), blacklist::AddResult::Ok);
+    }
+    std::string content;
+    {
+        std::ifstream in(file.path(), std::ios::binary);
+        content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    const std::size_t firstLineEnd = content.find('\n');
+    ASSERT_NE(firstLineEnd, std::string::npos);
+    const std::string broken = content.substr(0, firstLineEnd + 1) + "BADLINE\n" + content.substr(firstLineEnd + 1);
+    {
+        std::ofstream out(file.path(), std::ios::binary | std::ios::trunc);
+        out << broken;
+    }
+
+    blacklist::BlacklistStore store;
+    EXPECT_FALSE(store.load(file.path(), error));
+    EXPECT_EQ(store.addAlias("B12902002", "催餐王"), blacklist::AddResult::SaveFailed);
+    std::ifstream in(file.path(), std::ios::binary);
+    const std::string after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(after, broken);  // 原檔一個字都沒少
 }

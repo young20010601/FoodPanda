@@ -62,6 +62,7 @@ bool isValidCardNumber(const std::string& cardNumber);
 bool isValidCvv(const std::string& cvv);
 std::optional<std::pair<int, int>> parseExpiryDate(const std::string& expiry);
 bool isValidExpiryDate(const std::string& expiry, int currentYear, int currentMonth);
+constexpr int MAX_TIP = 1000;  // 小費上限（新台幣元），避免輸入極大金額讓記帳統計溢位
 std::optional<int> totalWithTip(int amountDue, int tipAmount);
 
 class PaymentCardStore {

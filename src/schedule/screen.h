@@ -29,7 +29,7 @@ bool payByCard(ui::Io& io, const std::string& studentId, int amount, std::string
 
 // 預約訂餐畫面：沒登入時請使用者先登入；登入後可以新增（確認後要先用 payer 付款才算預約成功）、
 // 查看、取消自己的預約
-void runSchedule(ui::Io& io, ScheduleStore& store, const menu::StoreCatalog& catalog, const Clock& clock,
+void runSchedule(ui::Io& io, ScheduleStore& store, menu::StoreCatalog& catalog, const Clock& clock,
                  const Payer& payer = payByCard);
 
 // ── 時間到了自動送出訂單 ──

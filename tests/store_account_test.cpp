@@ -166,8 +166,18 @@ TEST_F(StoreAccountFileTest, FailedSavePreservesExistingAccountFile) {
     EXPECT_FALSE(reloaded.login("new-owner", "secret2").has_value());
 }
 
-TEST_F(StoreAccountFileTest, FirstClaimAutomaticallyLogsIn) {
-    std::istringstream input("2\n1\nowner.one\nsecret1\nsecret1\n");
+TEST_F(StoreAccountFileTest, DefaultAccountsLetEveryStoreLogIn) {
+    ASSERT_EQ(store_->createAccount(2, "owner.two", "secret2"), store_account::Result::Ok);
+    const int stores = static_cast<int>(menu::catalog().stores().size());
+    EXPECT_EQ(store_->addDefaultAccounts(), stores - 1);  // 已經有帳號的店不會被蓋掉
+    EXPECT_EQ(store_->addDefaultAccounts(), 0);
+    EXPECT_TRUE(store_->unclaimedStores().empty());
+    EXPECT_EQ(store_->login("owner.two", "secret2"), 2);
+    EXPECT_FALSE(store_->login("store2", store_account::defaultPassword(2)).has_value());
+    EXPECT_EQ(store_account::defaultPassword(1).size(), 8u);
+    EXPECT_NE(store_account::defaultPassword(1), store_account::defaultPassword(3));
+
+    std::istringstream input("1\nstore1\n" + store_account::defaultPassword(1) + "\n");
     std::ostringstream output;
     ui::Io io{input, output};
 
