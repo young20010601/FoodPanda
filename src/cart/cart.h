@@ -209,6 +209,8 @@ struct GroupOrder {
     int storeId = 0;
     std::vector<std::string> participants;
     std::vector<GroupOrderLine> items;
+    // 發起人已經把拼單餐點移到自己的購物車結帳：之後不能再加、改餐點，也不能再移一次或有人加入
+    bool checkedOut = false;
 };
 
 enum class GroupOrderResult {
@@ -224,6 +226,8 @@ enum class GroupOrderResult {
     InsufficientStock,
     QuantityOverflow,
     ItemNotFound,
+    EmptyGroup,
+    AlreadyCheckedOut,
 };
 
 class GroupOrderStore {
@@ -244,6 +248,9 @@ public:
     GroupOrderResult setQuantity(const std::string& studentId, int itemId, int quantity,
                                  int availableStock = -1);
     bool removeItem(const std::string& studentId, int itemId);
+    // 發起人把拼單標成「已由發起人結帳」：不是發起人回傳 NotCreator、沒有餐點回傳 EmptyGroup、
+    // 已經標過回傳 AlreadyCheckedOut。只改記憶體，呼叫端要拿著鎖、重讀過，再 save
+    GroupOrderResult checkout(const std::string& studentId);
 
     const GroupOrder* forStudent(const std::string& studentId) const;
     const GroupOrder* find(const std::string& code) const;

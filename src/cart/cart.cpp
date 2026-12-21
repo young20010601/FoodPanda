@@ -752,6 +752,19 @@ bool GroupOrderStore::load(const std::filesystem::path& path, std::string& error
             continue;
         }
 
+        if (fields[0] == "C" && fields.size() == 2) {
+            const auto group = std::find_if(
+                loadedGroups.begin(), loadedGroups.end(), [&fields](const GroupOrder& candidate) {
+                    return candidate.code == fields[1];
+                });
+            if (group == loadedGroups.end() || group->checkedOut) {
+                error = "併單結帳狀態資料列無效，原檔未覆寫。";
+                return false;
+            }
+            group->checkedOut = true;
+            continue;
+        }
+
         if (fields[0] == "I" && fields.size() == 5) {
             const auto group = std::find_if(
                 loadedGroups.begin(), loadedGroups.end(), [&fields](const GroupOrder& candidate) {
@@ -830,6 +843,9 @@ bool GroupOrderStore::save() const {
     for (const GroupOrder& group : groups_) {
         file << "G" << GROUP_SEPARATOR << group.code << GROUP_SEPARATOR << group.creatorStudentId
              << GROUP_SEPARATOR << group.storeId << '\n';
+        if (group.checkedOut) {
+            file << "C" << GROUP_SEPARATOR << group.code << '\n';
+        }
         for (const std::string& studentId : group.participants) {
             file << "M" << GROUP_SEPARATOR << group.code << GROUP_SEPARATOR << studentId << '\n';
         }
@@ -869,6 +885,9 @@ GroupOrderResult GroupOrderStore::join(const std::string& code, const std::strin
     });
     if (group == groups_.end()) {
         return GroupOrderResult::InvalidCode;
+    }
+    if (group->checkedOut) {
+        return GroupOrderResult::AlreadyCheckedOut;
     }
     group->participants.push_back(studentId);
     return GroupOrderResult::Ok;
@@ -918,6 +937,9 @@ GroupOrderResult GroupOrderStore::addItem(const std::string& studentId, int stor
     const GroupOrder* group = forStudent(studentId);
     if (group == nullptr) {
         return GroupOrderResult::NotParticipant;
+    }
+    if (group->checkedOut) {
+        return GroupOrderResult::AlreadyCheckedOut;
     }
     if (group->storeId != storeId) {
         return GroupOrderResult::StoreMismatch;
@@ -973,6 +995,9 @@ GroupOrderResult GroupOrderStore::setQuantity(const std::string& studentId, int 
     if (group == nullptr) {
         return GroupOrderResult::NotParticipant;
     }
+    if (group->checkedOut) {
+        return GroupOrderResult::AlreadyCheckedOut;
+    }
     const auto item = std::find_if(group->items.begin(), group->items.end(),
                                    [&studentId, itemId](const GroupOrderLine& line) {
                                        return line.studentId == studentId && line.itemId == itemId;
@@ -1002,7 +1027,7 @@ bool GroupOrderStore::removeItem(const std::string& studentId, int itemId) {
             break;
         }
     }
-    if (group == nullptr) {
+    if (group == nullptr || group->checkedOut) {
         return false;
     }
     const auto item = std::find_if(group->items.begin(), group->items.end(),
@@ -1014,6 +1039,23 @@ bool GroupOrderStore::removeItem(const std::string& studentId, int itemId) {
     }
     group->items.erase(item);
     return true;
+}
+
+GroupOrderResult GroupOrderStore::checkout(const std::string& studentId) {
+    for (GroupOrder& group : groups_) {
+        if (group.creatorStudentId != studentId) {
+            continue;
+        }
+        if (group.checkedOut) {
+            return GroupOrderResult::AlreadyCheckedOut;
+        }
+        if (group.items.empty()) {
+            return GroupOrderResult::EmptyGroup;
+        }
+        group.checkedOut = true;
+        return GroupOrderResult::Ok;
+    }
+    return GroupOrderResult::NotCreator;
 }
 
 const GroupOrder* GroupOrderStore::forStudent(const std::string& studentId) const {

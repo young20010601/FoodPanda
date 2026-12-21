@@ -770,3 +770,25 @@ TEST_F(ScheduleFileTest, SubmittedBookingSavesNoteForStoreOrder) {
 
     order_notes::setDataPath(order_notes::DEFAULT_PATH);
 }
+
+// 第 14 項：預約付款前也檢查月餐費上限；超過時 0 取消（不扣款、不預約），1 繼續付款
+TEST_F(ScheduleFileTest, MonthlyBudgetIsCheckedBeforeBookingPayment) {
+    customer_orders::registerCustomerOrdersFeature(dir_ / "data" / "customer_orders.txt");
+    std::string error;
+    ASSERT_TRUE(customer_orders::orders().setMonthlyBudget(ME.studentId, 1, error)) << error;
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    // 一路選到確認 → 不寫備註 → 小費 0 → 提醒超過上限 → 0 取消 → 返回
+    const std::string cancelled = run(store, "1\n2\n1\n1\n1\n\n2\n12:30\n1\n\n0\n0\n0\n0\n");
+    EXPECT_NE(cancelled.find("超過月上限"), std::string::npos);
+    EXPECT_TRUE(charged_.empty());
+    EXPECT_TRUE(store.of(ME.studentId).empty());
+    // 這次選 1 繼續：照常付款、預約成功
+    const std::string paid = run(store, "1\n2\n1\n1\n1\n\n2\n12:30\n1\n\n0\n1\n0\n0\n");
+    EXPECT_NE(paid.find("超過月上限"), std::string::npos);
+    EXPECT_EQ(charged_.size(), 1u);
+    EXPECT_NE(paid.find("預約成功"), std::string::npos);
+    // 換成空的訂單資料：這裡設的月上限不能留給之後的測試
+    customer_orders::registerCustomerOrdersFeature(dir_ / "empty_orders.txt");
+}

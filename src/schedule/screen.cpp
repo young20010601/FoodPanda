@@ -422,6 +422,11 @@ void doBook(ui::Io& io, ScheduleStore& store, menu::StoreCatalog& catalog, const
     }
     draft.tip = *tip;
     draft.paid += *tip;
+    // 付款前檢查月餐費上限（跟個人結帳同一個函式），超過時讓顧客決定要不要繼續
+    if (!cart::confirmMonthlyBudget(io, user.studentId, draft.paid)) {
+        notice = cancelled;
+        return;
+    }
 
     // 第 9 步：付款。付款前先扣庫存，付款失敗再加回去（另一個視窗可能剛把餐點買完）
     std::vector<std::pair<int, int>> stockItems;
