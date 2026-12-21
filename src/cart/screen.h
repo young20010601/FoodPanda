@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "cart/cart.h"
+#include "ui/widgets.h"
 
 namespace cart {
 
@@ -34,6 +35,10 @@ CartImportResult addCurrentMenuItems(const std::vector<CartLine>& items);
 std::vector<DeliveryCharge> checkoutDeliveryCharges(const std::vector<CartLine>& items);
 std::vector<Promotion> checkoutPromotions(const std::vector<CartLine>& items);
 std::string checkoutPricingError(PricingError error);
+// 付款前檢查月餐費上限：有設上限、而且這筆 amount 付下去本月餐費會超過上限時，先提醒並問要不要繼續
+// （1 繼續、0 取消；輸入結束當成取消）。沒設上限、沒超過，或算不出本月餐費時直接回傳 true。
+// 個人結帳和預約付款共用；問的時候沒有拿著任何鎖
+bool confirmMonthlyBudget(ui::Io& io, const std::string& studentId, int amount);
 
 }  // namespace cart
 

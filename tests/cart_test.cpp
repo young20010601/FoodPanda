@@ -1572,3 +1572,97 @@ TEST(CartScreenTest, FourthListingInAMonthIsBlockedAndOwnListingCannotBeBought) 
     EXPECT_EQ(saved.offers().size(), 3u);
     EXPECT_EQ(saved.publishedInMonth("B12902001", today().substr(0, 7)), 3);
 }
+
+// 第 14 項：付款前就檢查月餐費上限；超過時先提醒，0 取消（不付款、購物車不動），1 繼續付款
+TEST(CartScreenTest, MonthlyBudgetIsCheckedBeforePayment) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "foodpanda_budget_before_payment_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        bool animationsEnabled;
+        ~Cleanup() {
+            account::logout();
+            // 換成空的訂單資料：這裡設的月上限不能留給之後的測試
+            customer_orders::registerCustomerOrdersFeature(path / "empty_orders.txt");
+            ui::setLang(ui::Lang::Zh);
+            ui::setAnimationsEnabled(animationsEnabled);
+            std::filesystem::remove_all(path);
+        }
+    } cleanup{dir, ui::animationsEnabled()};
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    menu::registerMenuFeature(dir / "stores.txt");
+    payment::registerPaymentFeature(dir / "payment_cards.txt");
+    ranking::registerRankingFeature(dir / "dept_orders.txt");
+    customer_orders::registerCustomerOrdersFeature(dir / "customer_orders.txt");
+    cart::registerCartFeatures(dir / "cart_data.txt", dir / "group_orders.txt", dir / "abandoned_meals.txt");
+    const common::User user{"B12902001", "測試顧客", "資工系"};
+    account::setCurrentUser(user);
+    std::string error;
+    ASSERT_TRUE(customer_orders::orders().setMonthlyBudget(user.studentId, 1, error)) << error;
+
+    const common::Store& store = menu::catalog().stores().front();
+    ASSERT_FALSE(store.items.empty());
+    const auto addToCart = [&] {
+        std::istringstream in("0\n");
+        std::ostringstream out;
+        ui::Io io{in, out};
+        ui::openFeature(io, ui::Feature::Cart, store.name + "｜" + store.items.front().name);
+    };
+    addToCart();
+
+    // 小費 0 → 3 現金 → 提醒超過上限 → 0 取消
+    std::istringstream cancelInput("1\n0\n3\n0\n0\n");
+    std::ostringstream cancelOutput;
+    ui::Io cancelIo{cancelInput, cancelOutput};
+    ui::openFeature(cancelIo, ui::Feature::PlaceOrder);
+    EXPECT_NE(cancelOutput.str().find("超過月上限"), std::string::npos);
+    EXPECT_NE(cancelOutput.str().find("已取消付款，購物車沒有變動"), std::string::npos);
+    EXPECT_EQ(cancelOutput.str().find("已選擇現金付款"), std::string::npos);
+    EXPECT_TRUE(customer_orders::orders().of(user.studentId).empty());
+
+    // 同樣的購物車，這次選 1 繼續付款
+    std::istringstream payInput("1\n0\n3\n1\n0\n");
+    std::ostringstream payOutput;
+    ui::Io payIo{payInput, payOutput};
+    ui::openFeature(payIo, ui::Feature::PlaceOrder);
+    EXPECT_NE(payOutput.str().find("超過月上限"), std::string::npos);
+    EXPECT_NE(payOutput.str().find("已選擇現金付款"), std::string::npos);
+    EXPECT_EQ(customer_orders::orders().of(user.studentId).size(), 1u);
+
+    // 沒設上限的人不會被問
+    const common::User other{"B12902002", "另一位", "資工系"};
+    account::setCurrentUser(other);
+    addToCart();
+    std::istringstream otherInput("1\n0\n3\n0\n");
+    std::ostringstream otherOutput;
+    ui::Io otherIo{otherInput, otherOutput};
+    ui::openFeature(otherIo, ui::Feature::PlaceOrder);
+    EXPECT_EQ(otherOutput.str().find("超過月上限"), std::string::npos);
+    EXPECT_NE(otherOutput.str().find("已選擇現金付款"), std::string::npos);
+}
+
+// 第 15(b) 項：拼單頁不能付款，畫面清楚寫是「試算」、訂單還沒送出
+TEST(CartScreenTest, GroupOrderPageSaysItIsOnlyAnEstimate) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "foodpanda_group_estimate_text_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            account::logout();
+            ui::setLang(ui::Lang::Zh);
+            std::filesystem::remove_all(path);
+        }
+    } cleanup{dir};
+    ui::setLang(ui::Lang::Zh);
+    menu::registerMenuFeature(dir / "stores.txt");
+    cart::registerCartFeatures(dir / "cart_data.txt", dir / "group_orders.txt");
+    account::setCurrentUser({"B12902001", "顧客甲", "資工系"});
+    std::istringstream input("1\n1\n0\n");  // 建立拼單、選第 1 家店
+    std::ostringstream output;
+    ui::Io io{input, output};
+    ui::openFeature(io, ui::Feature::MergeOrder);
+    EXPECT_NE(output.str().find("這是拼單金額試算：拼單目前不能付款，訂單還沒有送出"), std::string::npos);
+    EXPECT_NE(output.str().find("多人拼單（金額試算）"), std::string::npos);
+    EXPECT_EQ(output.str().find("付款成功"), std::string::npos);
+}

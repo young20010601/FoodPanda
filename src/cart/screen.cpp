@@ -701,6 +701,31 @@ std::vector<int> allocateProportionally(int amount, const std::vector<int>& weig
     return allocations;
 }
 
+}  // namespace
+
+bool confirmMonthlyBudget(ui::Io& io, const std::string& studentId, int amount) {
+    customer_orders::OrderStore& store = customer_orders::orders();
+    std::string error;
+    store.refresh(error);  // 另一個視窗剛付的錢也算進去；讀失敗時沿用手上的資料
+    const std::optional<int> budget = store.monthlyBudgetOf(studentId);
+    customer_orders::SpendingSummary summary;
+    if (!budget || !store.spendingSummary(studentId, schedule::nowTaipei(), summary, error) ||
+        summary.thisMonth > std::numeric_limits<int>::max() - amount || summary.thisMonth + amount <= *budget) {
+        return true;
+    }
+    io.out << ui::paint(ui::t("提醒：這筆付款 ", "Reminder: after this payment of ") + money(amount) +
+                            ui::t(" 付完後，本月餐費會是 ", ", this month's spending will be ") +
+                            money(summary.thisMonth + amount) + ui::t("，超過月上限 ", ", over your monthly limit of ") +
+                            money(*budget) + ui::t("。", "."),
+                        ui::color::YELLOW)
+           << '\n';
+    const std::optional<int> choice =
+        ui::readInt(io, ui::t("仍要付款嗎？（1 繼續付款，0 取消）> ", "Pay anyway? (1 continue, 0 cancel) > "), 0, 1);
+    return choice && *choice == 1;
+}
+
+namespace {
+
 // notes：店家編號 → 給那家店的備註（結帳畫面每家店分開問），訂單存好後依逐店訂單編號存進 order_notes
 void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
                              payment::PaymentMethod method, int tipAmount,
@@ -722,6 +747,11 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         payment::totalWithTip(pricing.quote->amountDue, tipAmount);
     if (!amount) {
         notice = payment::paymentErrorMessage(payment::PaymentError::InvalidAmount);
+        return;
+    }
+    // 付款前就檢查月餐費上限，超過時讓顧客決定要不要繼續
+    if (!confirmMonthlyBudget(io, user->studentId, *amount)) {
+        notice = ui::t("已取消付款，購物車沒有變動。", "Payment cancelled; your cart is unchanged.");
         return;
     }
 
@@ -1193,6 +1223,11 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
         content.push_back(ui::paint(ui::t("拼單店家已不存在，無法計算摘要。", "The group restaurant no longer exists."),
                                     ui::color::RED));
     } else {
+        // 拼單只能試算、不能付款：清楚寫出來，免得以為已經送出訂單
+        content.push_back(ui::paint(ui::t("⚠ 這是拼單金額試算：拼單目前不能付款，訂單還沒有送出。",
+                                          "⚠ Estimate only: group orders cannot be paid yet, and no order has been placed."),
+                                    ui::color::YELLOW));
+        content.push_back("");
         content.push_back(ui::t("拼單代碼：", "Join code: ") + group.code);
         content.push_back(ui::t("餐廳：", "Restaurant: ") + store->name);
         content.push_back(ui::t("參與者餐點明細：", "Participant items:"));
@@ -1250,6 +1285,9 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
                 content.push_back(ui::paint(ui::t("拼單試算應付：", "Estimated group total: ") +
                                                 money(quote.amountDue),
                                             ui::color::BOLD));
+                content.push_back(ui::paint(ui::t("（僅供試算，不會扣款，也不會送單給店家）",
+                                                  "(Estimate only: no payment is taken and nothing is sent to the restaurant)"),
+                                            ui::color::GRAY));
             }
         } else {
             content.push_back("");
@@ -1327,7 +1365,7 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
                           }) +
                           " " + ui::t("解散拼單", "Disband group"));
     }
-    return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("👥 多人拼單", "👥 Group order"));
+    return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("👥 多人拼單（金額試算）", "👥 Group order (estimate)"));
 }
 
 void runCreateGroupFlow(ui::Io& io, std::string& notice) {
