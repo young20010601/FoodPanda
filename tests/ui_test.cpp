@@ -1347,6 +1347,38 @@ TEST(DeliveryCountdownTest, NoProviderOrNoOrderKeepsOutputIdentical) {
     }
 }
 
+// 首頁：先重新讀檔再算倒數。店家剛接的單在顧客輸入「~」回首頁的那一次重畫就看得到，不用再按一次 Enter
+TEST(DeliveryCountdownTest, HomeReadsDataBeforeCountdown) {
+    FakeDelivery fake;
+    static FakeDelivery* target = nullptr;  // static：refresher 會一直留在清單裡，測試結束後不能再碰 fake
+    static bool accepted = false;
+    accepted = false;
+    target = &fake;
+    ui::addDataRefresher([] {
+        if (target != nullptr && accepted) {
+            target->status = ui::DeliveryStatus{1, ETA_T0 + std::chrono::minutes{5}};
+        }
+    });
+    ui::setAnimationsEnabled(false);
+    std::vector<ui::DeliveryPhase> shown;
+    std::istringstream in("1\n~\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::runHome(io, [&](ui::Hotkeys& keys) {
+        shown.push_back(ui::currentDelivery().phase);
+        return ui::Block{keys.add([](ui::Io& inner) {
+            accepted = true;  // 顧客在別的畫面時，店家在另一個視窗接單
+            ui::runScreen(inner, [](ui::Hotkeys&) { return ui::Block{"別的畫面"}; });
+        }) + " 功能"};
+    }, {"首頁", "Home"});
+    target = nullptr;
+    ui::setAnimationsEnabled(true);
+    ASSERT_EQ(shown.size(), 2U);
+    EXPECT_EQ(shown[0], ui::DeliveryPhase::None);
+    EXPECT_EQ(shown[1], ui::DeliveryPhase::OnTheWay);
+    EXPECT_TRUE(contains(out.str(), "外送中・約 5 分鐘送達"));
+}
+
 TEST(DeliveryCountdownTest, RoundsUpAndUpdatesOnEveryRedraw) {
     FakeDelivery fake;
     fake.status = ui::DeliveryStatus{1, ETA_T0 + std::chrono::minutes{12} + std::chrono::seconds{30}};

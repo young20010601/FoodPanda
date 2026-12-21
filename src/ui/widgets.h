@@ -189,7 +189,8 @@ using TextHandler = std::function<void(Io&, const std::string&)>;
 void runScreen(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title = {},
                const TextHandler& onText = {});
 // 前台、後台首頁的畫面迴圈：跟 runScreen 一樣，另外接住 GoHome（任何畫面輸入「~」）後重畫首頁；
-// 每次畫首頁前先釋放重新讀檔時留著的舊資料（見 common::retire），再 refreshData()
+// 每次畫首頁前先釋放重新讀檔時留著的舊資料（見 common::retire），再 refreshData()，
+// 讀完才算外送倒數，倒數跟畫面上其他資料一樣新
 void runHome(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTitle& title);
 // 按下回饋停留的時間，預設 150 毫秒；測試設成 0
 void setPressDelay(std::chrono::milliseconds delay);
