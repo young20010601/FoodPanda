@@ -79,6 +79,7 @@
 
 - **資料從哪來**：ui 不依賴訂單模組，用註冊回呼（`setDeliveryProvider`），跟首頁 🔔 的 `setReminderCounter` 一樣。provider 回傳訂單編號和預計送達時間（`std::chrono::system_clock::time_point`），ui 用 `setClock` 可替換的現在時間算剩餘分鐘（`std::chrono::ceil<minutes>`，剩不到 1 分鐘顯示 1）。
 - **什麼時候更新**：`runScreen` 每次重畫前算一次（`refreshDelivery`），結果存在 `currentDelivery()`；同一次的按下回饋重畫和首頁底列都用這個結果，不會再問一次 provider，所以「已送達」不會在按下時閃掉，導覽列和底列也一定一致。
+- **首頁先讀檔再算倒數**：`runHome` 每次重畫先 `refreshData()`，再問 provider。原本順序相反，店家接單後顧客輸入 `~` 回首頁，🔔 已經有通知，倒數卻還是舊的「沒有外送中的訂單」，要再按一次 Enter 才對。按下回饋的重畫不重新讀檔，跟正在顯示的那一頁用同一份資料。
 - **已送達只顯示一次**：記住顯示過「已送達」的訂單編號，同一筆不再顯示；`setDeliveryProvider` 重新註冊時清掉。
 - **只在前台**：`runFrontend` 用「建構時開、解構時關」的物件包住，不管怎麼離開前台都會關掉。
 - **版面**：導覽列那一行 = 灰色路徑（左）+ 綠色倒數（右，對齊第 92 格）；路徑可用寬度是 92 − 倒數寬度 − 2 格間隔，超過就用 `breadcrumbText` 從左邊截斷。沒有導覽列的畫面只在有倒數時加一個空行和倒數那一行。

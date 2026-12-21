@@ -15,8 +15,9 @@ namespace accept_orders {
 using NicknameLookup = std::function<std::string(const std::string& studentId)>;
 
 // 接單畫面：selected 是後台待接訂單點進來的編號（例如 "#12"）。
-// 按 1 接單：呼叫 markDelivering 把這筆改成外送中並存檔；按 2 拒單：呼叫 rejectByStore 改成已取消並通知顧客；按 0 返回。
-// 接單成功回傳那筆訂單（呼叫端用來送通知），沒接單回傳 nullopt
+// 按 1 接單：呼叫 markDelivering 把這筆改成外送中並存檔；按 2 拒單：呼叫 rejectByStore 改成已取消；按 0 返回。
+// 接單、拒單成功的當下就用 pickup::notify 通知顧客，之後按 0 或「~」離開都不影響。
+// 接單成功回傳那筆訂單，沒接單回傳 nullopt
 std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderStore& orders, int storeId,
                                            const std::string& selected, const NicknameLookup& nicknameOf);
 

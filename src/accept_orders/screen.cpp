@@ -82,8 +82,14 @@ std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderSto
                     if (!error.empty()) {
                         content.push_back(ui::paint(error, ui::color::RED));
                     }
-                    content.push_back(keys.add([&](ui::Io&) {
+                    content.push_back(keys.add([&, studentId = fresh->order->studentId,
+                                                storeName = fresh->store->storeName](ui::Io&) {
                         accepted = orders.markDelivering(*storeOrderId, storeId, error);
+                        if (accepted) {
+                            // 接單成功當下就通知（前台 🔔 跳數字），不能等離開畫面：輸入「~」回首頁時後面的程式不會執行。
+                            // 送不出去（格式不對）不影響已經接好的單
+                            pickup::notify(studentId, storeName, "店家已接單，餐點外送中");
+                        }
                     }) + " " + ui::t("接單並開始外送", "Accept and start delivery"));
                     // 拒單（例如今日休息、餐點不供應）：訂單改成已取消並通知顧客；信用卡全額退款，現金還沒收不用退
                     content.push_back(keys.add([&, studentId = fresh->order->studentId,
@@ -147,12 +153,7 @@ void registerAcceptOrdersFeature() {
         };
         std::string refreshError;
         customer_orders::orders().refresh(refreshError);  // 進入時重新讀檔：顧客可能剛確認收餐或又下了單
-        const std::optional<PendingEntry> accepted =
-            runAcceptOrder(io, customer_orders::orders(), *storeId, ui::selectedItem(), nicknameOf);
-        if (accepted) {
-            // 通知顧客：前台 🔔 會跳數字。送不出去（格式不對）不影響已經接好的單
-            pickup::notify(accepted->order->studentId, accepted->store->storeName, "店家已接單，餐點外送中");
-        }
+        runAcceptOrder(io, customer_orders::orders(), *storeId, ui::selectedItem(), nicknameOf);
     });
 }
 

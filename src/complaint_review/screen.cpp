@@ -7,6 +7,8 @@
 #include "account/account.h"
 #include "common/input.h"
 #include "complaint/screen.h"
+#include "menu/screen.h"
+#include "pickup/pickup.h"
 #include "store_account/screen.h"
 #include "ui/app.h"
 #include "ui/features.h"
@@ -52,6 +54,18 @@ void addSummary(ui::Block& content, const complaint::Complaint& c, const std::st
                       ui::paint(complaint::statusName(c.status, c.refund), statusColor(c.status)));
     addIndented(content, nicknameOf(c.studentId) + "  " + schedule::formatTime(c.time) + "  " + refundText(c.refund),
                 ui::color::GRAY);
+}
+
+// 通知顧客處理結果：前台 🔔 會跳數字。通知只是提醒，送不出去也不影響已經處理好的客訴
+void notifyCustomer(const std::string& studentId, int storeId, complaint::Status status, int refund) {
+    const common::Store* shop = menu::catalog().findStore(storeId);
+    std::string result = "客訴已處理";
+    if (status == complaint::Status::Rejected) {
+        result = "客訴已駁回";
+    } else if (refund > 0) {
+        result = "客訴已同意退款 $" + std::to_string(refund);
+    }
+    pickup::notify(studentId, shop ? shop->name : "店家", result + "，請到「客訴」看店家回覆");
 }
 
 struct Notice {
@@ -136,11 +150,16 @@ Notice doReview(ui::Io& io, complaint::ComplaintStore& store, int complaintId) {
     if (readChoice(io, ui::t("1 確認  0 取消 > ", "1 Confirm  0 Cancel > "), 1) != 1) {
         return {ui::t("已取消，客訴仍待處理。", "Cancelled. Still pending.")};
     }
+    // resolve 會重新讀檔，c 可能失效：通知要用的資料先複製一份
+    const std::string studentId = c->studentId;
+    const int storeId = c->storeId;
+    const int refund = c->refund;
     if (!store.resolve(complaintId, status, reply)) {
         // 另一個程式可能已經處理過，或存不進資料檔
         return {ui::t("處理失敗：可能已被處理或存檔失敗，請重新查看。", "Failed: already handled or could not save."),
                 ui::color::RED};
     }
+    notifyCustomer(studentId, storeId, status, refund);
     return {ui::t("已處理，顧客在前台「我的客訴」馬上看得到。", "Done. The customer can see it now.")};
 }
 

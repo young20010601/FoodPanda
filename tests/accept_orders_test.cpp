@@ -82,10 +82,14 @@ protected:
         std::filesystem::remove_all(dir_);
         std::string error;
         ASSERT_TRUE(orders_.load(dir_ / "customer_orders.txt", error)) << error;
+        pickup::notices().load(dir_ / "pickups.txt");  // 接單、拒單會送通知：寫到暫存檔
         ui::setLang(ui::Lang::Zh);
     }
 
-    void TearDown() override { std::filesystem::remove_all(dir_); }
+    void TearDown() override {
+        pickup::notices() = pickup::NoticeStore{};  // 全域的通知不要留著已經刪掉的暫存路徑
+        std::filesystem::remove_all(dir_);
+    }
 
     // 新增一筆訂單，回傳那家店的逐店訂單編號
     int addOrder(const std::string& orderedAt, int storeId, int total = 100, int quantity = 1) {
@@ -179,6 +183,33 @@ TEST_F(AcceptOrdersTest, ScreenAcceptsOrderAndItLeavesPendingList) {
     EXPECT_EQ(reloaded.findStoreOrder(id)->status, customer_orders::OrderStatus::Delivering);
 }
 
+// 接單後不按 0、直接輸入「~」回首頁：顧客一樣收得到 🔔 通知，而且只有一則；沒接單就按 0 不通知
+TEST_F(AcceptOrdersTest, AcceptNotifiesCustomerEvenWhenLeavingWithTilde) {
+    const int id = addOrder("2026-12-14 12:00", 1);
+    const auto runFromHome = [&](const std::string& input) {
+        std::istringstream in(input);
+        std::ostringstream out;
+        ui::Io io{in, out};
+        ui::setAnimationsEnabled(false);
+        ui::runHome(io, [&](ui::Hotkeys& keys) {
+            return ui::Block{keys.add([&](ui::Io& inner) {
+                accept_orders::runAcceptOrder(inner, orders_, 1, "#" + std::to_string(id),
+                                              [](const std::string&) { return std::string("小明"); });
+            }) + " 接單"};
+        }, {"後台首頁", "Dashboard"});
+    };
+    runFromHome("1\n0\n0\n");  // 進接單畫面、返回、離開首頁
+    EXPECT_TRUE(pickup::notices().of(ME).empty());
+
+    runFromHome("1\n1\n~\n0\n");  // 進接單畫面、接單、~ 回首頁、離開首頁
+    EXPECT_EQ(orders_.findStoreOrder(id)->status, customer_orders::OrderStatus::Delivering);
+    pickup::NoticeStore customer;  // 顧客視窗重新讀檔
+    customer.load(dir_ / "pickups.txt");
+    ASSERT_EQ(customer.of(ME).size(), 1U);
+    EXPECT_EQ(customer.of(ME).front()->storeName, "測試便當店");
+    EXPECT_EQ(customer.of(ME).front()->message, "店家已接單，餐點外送中");
+}
+
 // 店家打開接單畫面後，顧客視窗又下了一筆單（檔案被改過）：接單時重新讀檔，
 // 回傳的訂單用編號重新找過，學號和店名正確，顧客新下的單也還在
 TEST_F(AcceptOrdersTest, AcceptAfterOtherWindowAddedOrderReturnsFreshEntry) {
@@ -220,7 +251,6 @@ TEST_F(AcceptOrdersTest, ScreenBackWithoutAcceptingKeepsOrderPending) {
 
 // 拒單：現金訂單顧客還沒付錢，畫面和 🔔 通知都不能寫「退款」；信用卡訂單照舊寫全額退款
 TEST_F(AcceptOrdersTest, RejectMentionsRefundOnlyForCardOrders) {
-    pickup::notices().load(dir_ / "pickups.txt");
     for (const auto method : {payment::PaymentMethod::Cash, payment::PaymentMethod::CreditCard}) {
         customer_orders::OrderRecord draft = draftOrder("2026-12-14 12:00", 1);
         draft.paymentMethod = method;
