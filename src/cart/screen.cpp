@@ -863,7 +863,12 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
     const auto locks = lockCartFiles(lockNotice);  // 搶不到鎖時跟存檔失敗一樣，提醒不要重複結帳
     customerCart.cart.clear();
     const bool cartSaved = locks && saveCustomerCarts();
-    notice = payment::paymentErrorMessage(payment::PaymentError::None) + noteNotice;
+    // 現金是外送員到了才收，不能寫「付款成功」；只改顯示文字，訂單狀態照舊
+    notice = (method == payment::PaymentMethod::Cash
+                  ? ui::t("已選擇現金付款，請在外送員抵達時進行現金付款。",
+                          "Cash payment selected. Please pay the courier in cash on arrival.")
+                  : payment::paymentErrorMessage(payment::PaymentError::None)) +
+             noteNotice;
     const std::string budgetNotice = customer_orders::budgetAlert(user->studentId, schedule::nowTaipei());
     if (!budgetNotice.empty()) {
         notice += " " + budgetNotice;

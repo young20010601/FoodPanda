@@ -539,7 +539,7 @@ TEST(CartScreenTest, AllocatesStudentDiscountOnlyToPartnerStoresInPaidOrder) {
     ui::Io checkoutIo{checkoutInput, checkoutOutput};
     ui::openFeature(checkoutIo, ui::Feature::PlaceOrder);
     const std::string checkoutText = checkoutOutput.str();
-    EXPECT_NE(checkoutText.find("付款成功"), std::string::npos);
+    EXPECT_NE(checkoutText.find("已選擇現金付款"), std::string::npos);
     EXPECT_NE(checkoutText.find("備註不能含「|」，請重新輸入。"), std::string::npos);
     EXPECT_NE(checkoutText.find("📝 第一家備註"), std::string::npos);  // 寫好後結帳畫面顯示在那家店下面
     EXPECT_EQ(checkoutText.find("備註沒有存到"), std::string::npos);
@@ -622,7 +622,7 @@ TEST(CartScreenTest, CashAndSelectedCardPaymentsClearCartAndRecordOrders) {
     std::ostringstream cashOutput;
     ui::Io cashIo{cashInput, cashOutput};
     ui::openFeature(cashIo, ui::Feature::PlaceOrder);
-    EXPECT_NE(cashOutput.str().find("付款成功"), std::string::npos);
+    EXPECT_NE(cashOutput.str().find("已選擇現金付款"), std::string::npos);
     EXPECT_NE(cashOutput.str().find("小費請輸入 0 到"), std::string::npos);
     EXPECT_NE(cashOutput.str().find("小費：$25"), std::string::npos);
     const int deliveryFee =
@@ -1305,7 +1305,7 @@ TEST(CartScreenTest, HomeCartSummaryFollowsCartForEachCustomer) {
     std::ostringstream payOutput;
     ui::Io payIo{pay, payOutput};
     ui::openFeature(payIo, ui::Feature::PlaceOrder);
-    ASSERT_NE(payOutput.str().find("付款成功"), std::string::npos);
+    ASSERT_NE(payOutput.str().find("已選擇現金付款"), std::string::npos);
     EXPECT_EQ(homeCartText(), "🛒 購物車是空的");
     account::setCurrentUser(bob);
     EXPECT_EQ(homeCartText(), "🛒 1 件 $" + std::to_string(second.price));
