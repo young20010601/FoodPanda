@@ -22,6 +22,10 @@ struct StoreCard {
     int distanceM = 0;  // 距離（公尺）
     std::string promo;  // 優惠文字，可空白
 };
+// 店家卡片的「⭐ 評分 (評論數)  🛵 N 分」和「外送 $費用 · 距離」兩行文字（含顏色）：
+// 首頁推薦卡和收藏店家畫面共用，格式保證一樣
+std::string storeRatingLine(const StoreCard& s);
+std::string storeFeeLine(const StoreCard& s);
 struct PastOrder {
     std::string store;
     std::string item;

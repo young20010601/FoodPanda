@@ -352,36 +352,43 @@ void runMenu(ui::Io& io, const StoreCatalog& data, const std::string& storeName)
     ui::runScreen(io, [&data, notFound](ui::Hotkeys& keys) { return renderStoreList(data, keys, notFound); });
 }
 
-std::vector<ui::StoreCard> homeCards(const StoreCatalog& data) {
+namespace {
+
+// 一家店的首頁卡片（商圈估算，還沒套 distance 的估算）：homeCards 和 storeCard 共用
+ui::StoreCard areaCard(const common::Store& s) {
     // 各商圈到台大總圖的大約距離（公尺），用來估算送達時間和外送費；不在表上的商圈算 1000 公尺
     struct AreaDistance {
         std::string area;
         int meters;
     };
     static const std::vector<AreaDistance> distances = {{"溫州街", 600}, {"公館", 700}, {"118巷", 900}};
+    int meters = 1000;
+    for (const auto& d : distances) {
+        if (d.area == s.area) {
+            meters = d.meters;
+        }
+    }
+    // 備餐時間用店家在後台設定的值（沒設定 15 分鐘），再加上每 100 公尺 1 分鐘
+    const int minutes = prep_time::minutesOf(s.id).value_or(prep_time::DEFAULT_MINUTES) + meters / 100;
+    // 外送費用結帳頁同一個函式（依商圈固定收）；目錄裡找不到這家店時沿用原本的估算
+    cart::CartLine line;
+    line.storeId = s.id;
+    const std::vector<cart::DeliveryCharge> charges = cart::checkoutDeliveryCharges({line});
+    const int fee = charges.empty() ? (meters <= 700 ? 15 : 25) : charges.front().amount;
+    // 評分、評論數跟店家評論頁同一個來源（review 的 summary）；沒有評論時 count 是 0，首頁顯示「尚無評論」
+    const review::Summary rating = review::reviews().summary(s.id);
+    return {icon(s.category), s.name, rating.average10, rating.count, minutes, fee, meters, ""};
+}
+
+}  // namespace
+
+std::vector<ui::StoreCard> homeCards(const StoreCatalog& data) {
     std::vector<ui::StoreCard> cards;
     for (const std::string category : {"便當", "麵食", "飲料"}) {
         const auto stores = data.storesIn(category);
-        if (stores.empty()) {
-            continue;
+        if (!stores.empty()) {
+            cards.push_back(areaCard(*stores.front()));
         }
-        const common::Store& s = *stores.front();
-        int meters = 1000;
-        for (const auto& d : distances) {
-            if (d.area == s.area) {
-                meters = d.meters;
-            }
-        }
-        // 備餐時間用店家在後台設定的值（沒設定 15 分鐘），再加上每 100 公尺 1 分鐘
-        const int minutes = prep_time::minutesOf(s.id).value_or(prep_time::DEFAULT_MINUTES) + meters / 100;
-        // 外送費用結帳頁同一個函式（依商圈固定收）；目錄裡找不到這家店時沿用原本的估算
-        cart::CartLine line;
-        line.storeId = s.id;
-        const std::vector<cart::DeliveryCharge> charges = cart::checkoutDeliveryCharges({line});
-        const int fee = charges.empty() ? (meters <= 700 ? 15 : 25) : charges.front().amount;
-        // 評分、評論數跟店家評論頁同一個來源（review 的 summary）；沒有評論時 count 是 0，首頁顯示「尚無評論」
-        const review::Summary rating = review::reviews().summary(s.id);
-        cards.push_back({icon(s.category), s.name, rating.average10, rating.count, minutes, fee, meters, ""});
     }
     return cards;
 }
@@ -389,6 +396,28 @@ std::vector<ui::StoreCard> homeCards(const StoreCatalog& data) {
 std::function<std::optional<HomeDistance>(const common::Store&)>& homeDistanceProvider() {
     static std::function<std::optional<HomeDistance>(const common::Store&)> provider;
     return provider;
+}
+
+namespace {
+
+// 有 distance 的估算就換掉商圈估算的距離和送達時間；算不出來（nullopt）保留商圈估算，0 m 是店就在起點那一區
+void applyHomeDistance(ui::StoreCard& card, const common::Store& store) {
+    if (!homeDistanceProvider()) {
+        return;
+    }
+    const std::optional<HomeDistance> estimate = homeDistanceProvider()(store);
+    if (estimate && estimate->meters >= 0 && estimate->minutes > 0) {
+        card.distanceM = estimate->meters;
+        card.minutes = estimate->minutes;
+    }
+}
+
+}  // namespace
+
+ui::StoreCard storeCard(const common::Store& store) {
+    ui::StoreCard card = areaCard(store);
+    applyHomeDistance(card, store);
+    return card;
 }
 
 void setHomeDistanceProvider(std::function<std::optional<HomeDistance>(const common::Store&)> provider) {
@@ -403,16 +432,9 @@ void registerMenuFeature(const std::filesystem::path& path) {
     // 推薦店家卡每次畫首頁時重算：所有 refresher（菜單、評論）都重讀完才呼叫，評分看得到另一個視窗剛寫的評論
     ui::setRecommendedProvider([] {
         std::vector<ui::StoreCard> cards = homeCards(catalog());
-        if (homeDistanceProvider()) {
-            for (ui::StoreCard& card : cards) {
-                const common::Store* store = catalog().findStore(card.name);
-                const std::optional<HomeDistance> estimate =
-                    store == nullptr ? std::nullopt : homeDistanceProvider()(*store);
-                if (estimate && estimate->meters >= 0 && estimate->minutes > 0) {
-                    // 算不出來（nullopt）就保留商圈估算；0 m 是店就在起點那一區
-                    card.distanceM = estimate->meters;
-                    card.minutes = estimate->minutes;
-                }
+        for (ui::StoreCard& card : cards) {
+            if (const common::Store* store = catalog().findStore(card.name)) {
+                applyHomeDistance(card, *store);
             }
         }
         return cards;

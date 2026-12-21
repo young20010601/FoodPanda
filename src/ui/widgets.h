@@ -160,7 +160,7 @@ bool hasDeliveryProvider();
 // 現在時間，預設 std::chrono::system_clock::now；測試換成假的時間，傳空的 function 恢復預設
 using Clock = std::function<std::chrono::system_clock::time_point()>;
 void setClock(Clock clock);
-// 「最後更新 HH:MM:SS」：用 setClock 的時間換成本機時間，給可以按 Enter 重新整理的畫面顯示
+// 「最後更新 HH:MM:SS」：用 setClock 的時間換成台灣時間（UTC+8，跟 schedule::nowTaipei 一樣），給可以按 Enter 重新整理的畫面顯示
 std::string lastUpdatedText();
 // 外送倒數只在前台顯示：runFrontend 期間開啟，後台、入口畫面不顯示
 void setDeliveryCountdownVisible(bool visible);

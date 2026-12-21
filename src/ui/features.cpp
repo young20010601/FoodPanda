@@ -121,7 +121,7 @@ FeatureName featureName(Feature feature) {
         case Feature::MergeOrder: return {"併單", "Merge orders"};
         case Feature::Discount: return {"自動折價", "Best price"};
         case Feature::Payment: return {"付款", "Payment"};
-        case Feature::PlaceOrder: return {"送出訂單", "Place order"};
+        case Feature::PlaceOrder: return {"結帳", "Checkout"};  // 個人結帳和拼單金額試算共用這個標題
         case Feature::OrderHistory: return {"訂單與記帳", "My spending"};
         case Feature::DeliveryMap: return {"外送地圖", "Delivery map"};
         case Feature::PickupReminder: return {"取餐提醒", "Pickup alerts"};

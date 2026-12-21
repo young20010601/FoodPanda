@@ -1,11 +1,22 @@
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <regex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "account/account.h"
+#include "common/safe_file.h"
+#include "menu/screen.h"
+#include "search/favorites.h"
 #include "search/screen.h"
 #include "search/search.h"
+#include "ui/app.h"
+#include "ui/features.h"
 #include "ui/widgets.h"
 
 namespace {
@@ -242,4 +253,232 @@ TEST(SearchFlowTest, SearchOpenStoreResearchAndPage) {
     // 「雞」：店名符合 1 家（雞腿王）+ 餐點 2 道 + 麵店 22 道 = 25 筆；第 11 筆是麵店8 的雞肉麵
     EXPECT_EQ(opened, (std::vector<std::string>{"池上便當", "麵店8"}));
     EXPECT_NE(out.str().find("第 2／3 頁"), std::string::npos);
+}
+
+// ── 收藏店家 ──
+namespace {
+
+const common::User FAVORITE_USER{"B12902001", "小明", "資工系"};
+
+std::string readAll(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+void writeAll(const std::filesystem::path& path, const std::string& text) {
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+// 暫存資料夾：預設店家目錄、收藏檔；登入 FAVORITE_USER。結束時全部換回來
+class FavoritesTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        originalCatalog_ = menu::catalog();
+        dir_ = std::filesystem::temp_directory_path() /
+               ("foodpanda_favorites_" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
+        std::filesystem::remove_all(dir_);
+        std::filesystem::create_directories(dir_);
+        ASSERT_GE(menu::catalog().load(dir_ / "stores.txt"), 0);
+        ASSERT_GE(menu::catalog().stores().size(), 3u);
+        path_ = dir_ / "favorites.txt";
+        search::setFavoritesPath(path_);
+        menu::setHomeDistanceProvider({});
+        account::setCurrentUser(FAVORITE_USER);
+        ui::setLang(ui::Lang::Zh);
+        ui::setAnimationsEnabled(false);
+    }
+    void TearDown() override {
+        account::logout();
+        search::setFavoritesPath(search::FAVORITES_PATH);
+        menu::setHomeDistanceProvider({});
+        menu::catalog() = originalCatalog_;
+        ui::setFullScreenEnabled(false);
+        ui::setScreenSize(ui::DEFAULT_SCREEN);
+        ui::setLang(ui::Lang::Zh);
+        ui::setAnimationsEnabled(true);
+        std::filesystem::remove_all(dir_);
+    }
+
+    const common::Store& store(std::size_t i) const { return menu::catalog().stores()[i]; }
+
+    // 用 input 跑收藏畫面，回傳輸出；opened 記下打開的店
+    std::string run(const std::string& input) {
+        std::istringstream in(input);
+        std::ostringstream out;
+        ui::Io io{in, out};
+        search::runFavorites(io, [this](ui::Io&, const std::string& name) { opened_.push_back(name); });
+        return out.str();
+    }
+
+    std::filesystem::path dir_;
+    std::filesystem::path path_;
+    menu::StoreCatalog originalCatalog_;
+    std::vector<std::string> opened_;
+};
+
+}  // namespace
+
+TEST_F(FavoritesTest, MissingFileIsEmptyAndAddRemoveDuplicate) {
+    search::FavoriteStore favorites(path_);
+    ASSERT_TRUE(favorites.refresh());  // 檔案不存在：當作沒有收藏，不報錯
+    EXPECT_TRUE(favorites.storesOf("B12902001").empty());
+
+    EXPECT_EQ(favorites.add("B12902001", 3), search::FavoriteResult::Done);
+    EXPECT_EQ(favorites.add("B12902001", 1), search::FavoriteResult::Done);
+    EXPECT_EQ(favorites.add("B12902001", 3), search::FavoriteResult::AlreadyFavorite);  // 不能重複
+    EXPECT_EQ(favorites.add("B12902002", 3), search::FavoriteResult::Done);              // 別人收藏同一家可以
+    EXPECT_EQ(favorites.storesOf("B12902001"), (std::vector<int>{3, 1}));
+    EXPECT_EQ(readAll(path_), "B12902001\t3\nB12902001\t1\nB12902002\t3\n");
+
+    EXPECT_EQ(favorites.remove("B12902001", 3), search::FavoriteResult::Done);
+    EXPECT_EQ(favorites.remove("B12902001", 3), search::FavoriteResult::NotFavorite);
+    EXPECT_EQ(favorites.storesOf("B12902001"), (std::vector<int>{1}));
+    EXPECT_EQ(favorites.storesOf("B12902002"), (std::vector<int>{3}));  // 別人的不受影響
+    EXPECT_EQ(readAll(path_), "B12902001\t1\nB12902002\t3\n");
+    // 沒有留下鎖或暫存檔
+    EXPECT_FALSE(std::filesystem::exists(common::lockPathOf(path_)));
+}
+
+TEST_F(FavoritesTest, BrokenLinesAndOtherCustomersAreKeptWhenSaving) {
+    writeAll(path_, "B12902001\t2\n壞掉的一行\nB12902002\tabc\n\tB12902001\nB12902003\t5\r\nB12902001\t0\n");
+    search::FavoriteStore favorites(path_);
+    ASSERT_TRUE(favorites.refresh());
+    EXPECT_EQ(favorites.storesOf("B12902001"), (std::vector<int>{2}));
+    EXPECT_EQ(favorites.storesOf("B12902003"), (std::vector<int>{5}));  // Windows 換行也讀得懂
+
+    EXPECT_EQ(favorites.add("B12902001", 4), search::FavoriteResult::Done);
+    EXPECT_EQ(favorites.remove("B12902001", 2), search::FavoriteResult::Done);
+    // 壞行原樣留著（包含 \r），別人的收藏也在
+    EXPECT_EQ(readAll(path_), "壞掉的一行\nB12902002\tabc\n\tB12902001\nB12902003\t5\r\nB12902001\t0\nB12902001\t4\n");
+}
+
+TEST_F(FavoritesTest, TwoWindowsDoNotOverwriteEachOther) {
+    // 兩個視窗各自讀過檔：A 加的、B 加的都要留下來；B 看不到 A 剛加的，也不能重複加
+    search::FavoriteStore windowA(path_);
+    search::FavoriteStore windowB(path_);
+    ASSERT_TRUE(windowA.refresh());
+    ASSERT_TRUE(windowB.refresh());
+    EXPECT_EQ(windowA.add("B12902001", 1), search::FavoriteResult::Done);
+    EXPECT_EQ(windowB.add("B12902001", 2), search::FavoriteResult::Done);
+    EXPECT_EQ(windowB.add("B12902001", 1), search::FavoriteResult::AlreadyFavorite);
+    EXPECT_EQ(windowA.remove("B12902001", 2), search::FavoriteResult::Done);  // A 沒看過 2 也能移除
+    search::FavoriteStore check(path_);
+    ASSERT_TRUE(check.refresh());
+    EXPECT_EQ(check.storesOf("B12902001"), (std::vector<int>{1}));
+}
+
+TEST_F(FavoritesTest, ConcurrentSavesLoseNothing) {
+    // 兩個視窗同時一直存檔：每一筆都要留下來，沒有重複
+    constexpr int PER_WINDOW = 30;
+    auto addMany = [this](int first) {
+        search::FavoriteStore window(path_);
+        for (int i = 0; i < PER_WINDOW; ++i) {
+            EXPECT_EQ(window.add("B12902001", first + i), search::FavoriteResult::Done);
+        }
+    };
+    std::thread a(addMany, 1);
+    std::thread b(addMany, 1001);
+    a.join();
+    b.join();
+    search::FavoriteStore check(path_);
+    ASSERT_TRUE(check.refresh());
+    EXPECT_EQ(check.storesOf("B12902001").size(), static_cast<std::size_t>(PER_WINDOW * 2));
+}
+
+TEST_F(FavoritesTest, NotLoggedInAsksToLogIn) {
+    account::logout();
+    const std::string text = run("0\n");
+    EXPECT_NE(text.find("收藏店家要先登入"), std::string::npos);
+    EXPECT_EQ(text.find("敬請期待"), std::string::npos);
+}
+
+TEST_F(FavoritesTest, FeatureIsRegisteredAndEmptyListShowsHint) {
+    search::registerFavoritesFeature();
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::openFeature(io, ui::Feature::Favorites);
+    EXPECT_NE(out.str().find("還沒有收藏的店家，按 1 新增收藏"), std::string::npos);
+    EXPECT_EQ(out.str().find("敬請期待"), std::string::npos);
+}
+
+TEST_F(FavoritesTest, AddBySearchOpenMenuAndRemove) {
+    const std::string first = store(0).name;
+    const std::string second = store(1).name;
+    // 1 新增 → 搜第一家店名 → 選 1 加入；2 新增（現在 1 是店、2 新增、3 移除）→ 搜第二家 → 選 1；
+    // 1 打開第一家的菜單；再新增第一家（重複）；4 移除 → 1 移除第一家；0 離開
+    const std::string text =
+        run("1\n" + first + "\n1\n2\n" + second + "\n1\n1\n3\n" + first + "\n1\n4\n1\n0\n");
+    EXPECT_NE(text.find("已收藏「" + first + "」"), std::string::npos);
+    EXPECT_NE(text.find("已收藏「" + second + "」"), std::string::npos);
+    EXPECT_NE(text.find("「" + first + "」已經收藏過了"), std::string::npos);
+    EXPECT_NE(text.find("已移除「" + first + "」"), std::string::npos);
+    EXPECT_EQ(opened_, (std::vector<std::string>{first}));  // 跟搜尋一樣用店名打開菜單
+    search::FavoriteStore check(path_);
+    ASSERT_TRUE(check.refresh());
+    EXPECT_EQ(check.storesOf(FAVORITE_USER.studentId), (std::vector<int>{store(1).id}));
+}
+
+TEST_F(FavoritesTest, NumbersMatchHomeCardsAndDeletedStoresAreHidden) {
+    // 首頁推薦卡跟收藏用同一個 menu::storeCard：沒有 distance 估算時等於 homeCards 的卡
+    for (const ui::StoreCard& home : menu::homeCards(menu::catalog())) {
+        const common::Store* s = menu::catalog().findStore(home.name);
+        ASSERT_NE(s, nullptr);
+        const ui::StoreCard card = menu::storeCard(*s);
+        EXPECT_EQ(card.rating10, home.rating10);
+        EXPECT_EQ(card.reviews, home.reviews);
+        EXPECT_EQ(card.fee, home.fee);
+        EXPECT_EQ(card.distanceM, home.distanceM);
+        EXPECT_EQ(card.minutes, home.minutes);
+    }
+    // 有 distance 估算時套用估算（首頁推薦卡也是）
+    menu::setHomeDistanceProvider([](const common::Store&) { return menu::HomeDistance{1234, 21}; });
+    EXPECT_EQ(menu::storeCard(store(0)).distanceM, 1234);
+    EXPECT_EQ(menu::storeCard(store(0)).minutes, 21);
+
+    // 收藏畫面顯示的就是這兩行；已經不存在的店（編號 99999）不顯示、不報錯
+    writeAll(path_, "B12902001\t99999\nB12902001\t" + std::to_string(store(0).id) + "\n");
+    const ui::StoreCard card = menu::storeCard(store(0));
+    const std::string text = run("0\n");
+    EXPECT_NE(text.find(ui::storeRatingLine(card)), std::string::npos);
+    EXPECT_NE(text.find(ui::storeFeeLine(card)), std::string::npos);
+    EXPECT_NE(text.find("1234 m"), std::string::npos) << "距離跟首頁同格式";
+    EXPECT_EQ(text.find("錯誤"), std::string::npos);
+}
+
+TEST_F(FavoritesTest, EnterShowsFavoriteAddedInAnotherWindow) {
+    search::registerFavoritesFeature();  // 註冊重新讀檔
+    writeAll(path_, "B12902001\t" + std::to_string(store(0).id) + "\n");
+    // 進來後按 1 打開第一家（假的打開動作裡模擬另一個視窗加了第二家），回來後直接按 Enter 重新整理
+    std::istringstream in("1\n\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    std::string beforeRefresh;
+    search::runFavorites(io, [&](ui::Io&, const std::string&) {
+        search::FavoriteStore other(path_);
+        EXPECT_EQ(other.add("B12902001", store(1).id), search::FavoriteResult::Done);
+        beforeRefresh = out.str();
+    });
+    const std::string afterRefresh = out.str().substr(beforeRefresh.size());
+    EXPECT_NE(afterRefresh.find(store(1).name), std::string::npos);
+}
+
+TEST_F(FavoritesTest, EveryLineFitsScreenWidthInBothLanguages) {
+    writeAll(path_, "B12902001\t" + std::to_string(store(0).id) + "\nB12902001\t" + std::to_string(store(1).id) + "\n");
+    for (const std::size_t cols : {std::size_t{100}, std::size_t{160}}) {
+        ui::setFullScreenEnabled(true);
+        ui::setScreenSize({cols, cols == 100 ? std::size_t{40} : std::size_t{45}});
+        for (const auto lang : {ui::Lang::Zh, ui::Lang::En}) {
+            ui::setLang(lang);
+            // 清單、搜尋結果（很多家）、找不到、移除畫面
+            for (const std::string input : {"0\n", "3\n便當\n0\n", "3\n公館\n0\n", "3\n披薩\n0\n", "4\n0\n"}) {
+                // 全螢幕用游標定位印每一列：用定位碼和換行切開，每一段都不能超過畫面寬度
+                const std::string text = run(input);
+                const std::regex rowBreak("\x1b\\[[0-9]+;[0-9]+H|\n");
+                for (std::sregex_token_iterator it(text.begin(), text.end(), rowBreak, -1), end; it != end; ++it) {
+                    EXPECT_LE(ui::displayWidth(it->str()), cols) << input << it->str();
+                }
+            }
+        }
+    }
 }

@@ -207,10 +207,11 @@ TEST(FeatureTest, UnregisteredShowsComingSoonWithItem) {
     EXPECT_EQ(ui::selectedItem(), "醉月拉麵");
 }
 
+// 「為你推薦 → 看全部」打開店家清單（Feature::Menu），首頁沒有 Feature::Recommend 的入口
 TEST(FrontendTest, EveryFrontFeatureIsOnTheHomeScreen) {
     const std::vector<ui::Feature> front = {
         ui::Feature::Register,       ui::Feature::Search,       ui::Feature::Menu,
-        ui::Feature::Filter,         ui::Feature::Reviews,      ui::Feature::Recommend,
+        ui::Feature::Filter,         ui::Feature::Reviews,
         ui::Feature::Favorites,      ui::Feature::Partners,     ui::Feature::Roulette,
         ui::Feature::Distance,       ui::Feature::DeptRanking,  ui::Feature::AbandonedDeals,
         ui::Feature::Cart,           ui::Feature::MergeOrder,   ui::Feature::Discount,

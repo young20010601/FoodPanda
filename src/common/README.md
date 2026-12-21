@@ -29,7 +29,7 @@ if (!choice) {
 
 | 函式／類別 | 用途 |
 | --- | --- |
-| `std::optional<FileLock> FileLock::acquire(file, options = {})` | 搶 `file` 的鎖（建立 `file.lock` 目錄）；搶不到時每 20 毫秒重試，8 秒還搶不到回傳 `std::nullopt`。鎖目錄 5 秒沒更新就當成程式被關掉留下的，自動清掉。離開範圍時自動放掉 |
+| `std::optional<FileLock> FileLock::acquire(file, options = {})` | 搶 `file` 的鎖（建立 `file.lock` 目錄）；搶不到時每 20 毫秒重試，8 秒還搶不到回傳 `std::nullopt`。鎖目錄 5 秒沒更新就當成程式被關掉留下的，自動清掉。拿到鎖時在鎖目錄裡寫一個只屬於這次的識別碼（`owner` 檔，亂數＋時間）；離開範圍時先確認識別碼還是自己的才刪，拿太久被別的視窗當成過期接手時，不會刪到別人的鎖 |
 | `bool writeFileAtomically(file, content)` | 先寫 `file.tmp`、關檔確認沒出錯，再用 `rename` 蓋過原檔；失敗時刪掉 `.tmp`、回傳 `false`，原檔不動 |
 | `std::optional<std::string> readFile(file)` | 整個檔讀成字串；不存在、讀失敗或長度跟檔案大小不同（讀的同時被改）回傳 `std::nullopt` |
 | `std::filesystem::path lockPathOf(file)` | `file` 的鎖目錄路徑（`file.lock`） |

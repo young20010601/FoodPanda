@@ -53,6 +53,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `app.h` | `setCustomerUnreadMessageCounter(counter)` | 前台快速功能列「📩 店家訊息」圖示後面的紅色未讀數改由 `counter()` 即時提供（0 不顯示）；沒設定時不顯示數字（customer_chat 模組使用） |
 | `app.h` | `setPendingOrdersProvider(provider)` | 後台「📥 待接訂單」改由 `provider()` 即時提供，每次畫後台時呼叫；最多畫前 3 筆，標題括號顯示總筆數；沒設定時沿用 `StoreDashboard::pending`（accept_orders 模組使用） |
 | `app.h` | `setOrderCountCounter(counter)` | 後台「📦 今日訂單」的單數改由 `counter()` 即時提供；沒設定時沿用 `StoreDashboard::todayOrders`（accept_orders 模組使用） |
+| `app.h` | `storeRatingLine(card)`、`storeFeeLine(card)` | 店家卡片的「⭐ 評分 (評論數)  🛵 N 分」和「外送 $費用 · 距離」文字；首頁推薦卡和 search 的收藏店家共用，格式一致 |
 | `app.h` | `setRecommendedProvider(provider)` | 「為你推薦」店家卡改由 `provider()` 提供，每次畫首頁（含直接按 Enter）都重新呼叫；之後再呼叫 `setRecommended` 會取消 provider（最後設定的為準）。卡片的距離 `distanceM` 是 0 時顯示「就在附近」（英文 Nearby），其他顯示「N m」。menu 模組使用 |
 | `app.h` | `setOrderAgainProvider(provider)` | 「再點一次」改由 `provider()` 提供（最多 4 筆 `PastOrder`）。固定 4 格、各佔一個號碼，後面的號碼不會因訂單筆數改變；回傳空的時第 1 格顯示「還沒有訂單」，沒用到的格子顯示「（空）逛逛店家 →」（打開店家列表）。customer_orders 模組使用 |
 | `app.h` | `setLocationProvider(provider)` | 左上「📍 位置」名稱改由 `provider()` 提供，超過 12 格會截斷；回傳空字串或沒設定時用 `HomeData::location`（台大總圖）。distance 模組使用 |
