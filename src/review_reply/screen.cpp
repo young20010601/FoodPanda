@@ -5,6 +5,8 @@
 #include <vector>
 
 #include "complaint/screen.h"
+#include "menu/screen.h"
+#include "pickup/pickup.h"
 #include "store_account/screen.h"
 #include "ui/app.h"
 #include "ui/features.h"
@@ -63,6 +65,13 @@ struct Notice {
     const char* color = ui::color::GREEN;
 };
 
+// 通知顧客店家回覆了評論：前台 🔔 會跳數字。通知只是提醒，送不出去也不影響已經存好的回覆
+void notifyCustomer(const std::string& studentId, int storeId, bool edited) {
+    const common::Store* shop = menu::catalog().findStore(storeId);
+    pickup::notify(studentId, shop ? shop->name : "店家",
+                   edited ? "店家修改了評論回覆，請到「評論」查看" : "店家回覆了您的評論，請到「評論」查看");
+}
+
 // 顯示這則評論，讀回覆直到合法或取消；回傳要顯示在列表上的訊息
 Notice doReply(ui::Io& io, review::ReviewStore& store, int reviewId) {
     const review::Review* r = store.find(reviewId);
@@ -78,6 +87,10 @@ Notice doReply(ui::Io& io, review::ReviewStore& store, int reviewId) {
     const std::string title = r->reply.empty() ? ui::t("回覆評論", "Reply") : ui::t("修改回覆", "Edit reply");
     ui::clearScreen(io.out);
     printBlock(io, ui::box(content, boxWidth(), ui::color::LINE, "⭐ " + title));
+    // reply 會重新讀檔，r 可能失效：通知要用的資料先複製一份
+    const std::string studentId = r->studentId;
+    const int storeId = r->storeId;
+    const std::string oldReply = r->reply;
     while (true) {
         const auto text = ui::readLine(io, ui::t("回覆 > ", "Reply > "));
         if (!text || *text == "0") {
@@ -92,6 +105,9 @@ Notice doReply(ui::Io& io, review::ReviewStore& store, int reviewId) {
         }
         if (!store.reply(reviewId, *text)) {
             return {ui::t("回覆存檔失敗，請稍後再試。", "Could not save the reply. Please try again."), ui::color::RED};
+        }
+        if (*text != oldReply) {  // 送出一模一樣的回覆就不再通知一次
+            notifyCustomer(studentId, storeId, !oldReply.empty());
         }
         return {ui::t("已回覆，顧客在前台馬上看得到。", "Reply posted. Customers can see it now.")};
     }
