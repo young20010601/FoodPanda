@@ -40,6 +40,6 @@ accept_orders::registerAcceptOrdersFeature();
 
 ## 尚未完成
 
-- 拒單（2026-12-20）：接單畫面按 2「拒單並全額退款」呼叫 `customer_orders::OrderStore::rejectByStore`，訂單改成 `CANCELLED`、記帳和營收都不算，並用 `pickup::notify` 通知顧客；退款是本機模擬，取消的單不會把庫存加回去
+- 拒單（2026-12-20）：接單畫面按 2「拒單並全額退款」（現金訂單顯示「拒單（現金未收，不需退款）」，結果和 🔔 通知也不寫退款）呼叫 `customer_orders::OrderStore::rejectByStore`，訂單改成 `CANCELLED`、記帳和營收都不算，並用 `pickup::notify` 通知顧客；退款是本機模擬，取消的單不會把庫存加回去
 - 接單和開始外送是同一步，沒有「備餐中」狀態
 - 訂單沒有自取／外送之分，待接清單一律顯示「🛵 外送」；備註用 `order_notes::noteOf` 查，沒有備註顯示「（無備註）」

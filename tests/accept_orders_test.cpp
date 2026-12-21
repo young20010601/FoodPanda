@@ -15,6 +15,7 @@
 #include "customer_orders/customer_orders.h"
 #include "menu/screen.h"
 #include "payment/payment.h"
+#include "pickup/pickup.h"
 #include "schedule/schedule.h"
 #include "store_account/screen.h"
 #include "store_account/store_account.h"
@@ -215,6 +216,35 @@ TEST_F(AcceptOrdersTest, ScreenBackWithoutAcceptingKeepsOrderPending) {
                                                         [](const std::string&) { return std::string("小明"); });
     EXPECT_FALSE(accepted.has_value());
     EXPECT_EQ(orders_.findStoreOrder(id)->status, customer_orders::OrderStatus::Paid);
+}
+
+// 拒單：現金訂單顧客還沒付錢，畫面和 🔔 通知都不能寫「退款」；信用卡訂單照舊寫全額退款
+TEST_F(AcceptOrdersTest, RejectMentionsRefundOnlyForCardOrders) {
+    pickup::notices().load(dir_ / "pickups.txt");
+    for (const auto method : {payment::PaymentMethod::Cash, payment::PaymentMethod::CreditCard}) {
+        customer_orders::OrderRecord draft = draftOrder("2026-12-14 12:00", 1);
+        draft.paymentMethod = method;
+        std::string error;
+        const auto orderId = orders_.add(draft, error);
+        ASSERT_TRUE(orderId.has_value()) << error;
+        const int id = orders_.find(*orderId)->stores.front().id;
+        std::istringstream in("2\n0\n");
+        std::ostringstream out;
+        ui::Io io{in, out};
+        EXPECT_FALSE(accept_orders::runAcceptOrder(io, orders_, 1, "#" + std::to_string(id),
+                                                   [](const std::string&) { return std::string("小明"); }));
+        EXPECT_EQ(orders_.findStoreOrder(id)->status, customer_orders::OrderStatus::Cancelled);
+        ASSERT_FALSE(pickup::notices().of(ME).empty());
+        const std::string message = pickup::notices().of(ME).front()->message;
+        if (method == payment::PaymentMethod::Cash) {
+            EXPECT_NE(out.str().find("顧客還沒付款，不需退款"), std::string::npos);
+            EXPECT_EQ(out.str().find("全額退"), std::string::npos);
+            EXPECT_EQ(message, "店家無法接單，訂單已取消，不需付款");
+        } else {
+            EXPECT_NE(out.str().find("款項已全額退回顧客"), std::string::npos);
+            EXPECT_EQ(message, "店家無法接單，訂單已取消並全額退款");
+        }
+    }
 }
 
 TEST_F(AcceptOrdersTest, ScreenShowsMessageForOtherStoreOrMissingOrder) {

@@ -325,10 +325,10 @@ TEST_F(CustomerOrdersFileTest, OrderDetailsShowCustomerNotePerStore) {
     customer_orders::runCustomerOrders(io, store, [] { return at("2026-12-10 13:00"); });
     const std::string text = out.str();
     EXPECT_NE(text.find("📝 備註：不要香菜"), std::string::npos);
-    // 第二家沒寫備註：明細裡從它的標題到它的「店家實付」之間沒有備註
+    // 第二家沒寫備註：明細裡從它的標題到它的「店家應付」（現金、還沒送達）之間沒有備註
     const std::size_t secondStore = text.find("#" + std::to_string(saved->stores[1].id) + "  測試麵店");
     ASSERT_NE(secondStore, std::string::npos);
-    const std::size_t secondTotal = text.find("店家實付", secondStore);
+    const std::size_t secondTotal = text.find("店家應付", secondStore);
     ASSERT_NE(secondTotal, std::string::npos);
     EXPECT_EQ(text.substr(secondStore, secondTotal - secondStore).find("📝"), std::string::npos);
 }
@@ -452,7 +452,7 @@ TEST(OrderAgainHomeTest, ShowsRecentStoresAndMatchesOrderDetails) {
     EXPECT_NE(section.find("雞腿便當×2 $200"), std::string::npos) << section;
     EXPECT_EQ(section.find("還沒有訂單"), std::string::npos);
 
-    // 跟「訂單與記帳」明細頁比對：點進最新那筆，店家實付和餐點一樣
+    // 跟「訂單與記帳」明細頁比對：點進最新那筆，店家金額和餐點一樣（現金還沒送達，寫「應付」）
     std::istringstream listIn("0\n");
     std::ostringstream listOut;
     ui::Io listIo{listIn, listOut};
@@ -467,7 +467,7 @@ TEST(OrderAgainHomeTest, ShowsRecentStoresAndMatchesOrderDetails) {
     const std::string detail = orderAgainPlain(detailOut.str());
     EXPECT_NE(detail.find("甲店"), std::string::npos);
     EXPECT_NE(detail.find("雞腿便當 ×2"), std::string::npos);
-    EXPECT_NE(detail.find("店家實付：$200"), std::string::npos);
+    EXPECT_NE(detail.find("店家應付：$200"), std::string::npos);
 }
 
 // 沒有訂單、沒登入、檔案不存在、檔案有壞行：都顯示「還沒有訂單」，不會當掉；兩個顧客互不影響
@@ -547,7 +547,9 @@ TEST(CustomerOrdersScreenTest, ConfirmReceiptOnlyAfterRestaurantAccepts) {
     };
 
     const std::string waiting = openDetail("");
-    EXPECT_NE(waiting.find("已付款，等待店家接單"), std::string::npos) << waiting;
+    EXPECT_NE(waiting.find("等待店家接單（現金，送達時付款）"), std::string::npos) << waiting;
+    EXPECT_EQ(waiting.find("已付款"), std::string::npos) << waiting;  // 現金還沒收
+    EXPECT_NE(waiting.find("應付總額：$100"), std::string::npos) << waiting;
     EXPECT_NE(waiting.find("店家接單後才能確認收餐"), std::string::npos);
     EXPECT_EQ(waiting.find("確認已收到這家店的餐點"), std::string::npos);
 
@@ -559,6 +561,53 @@ TEST(CustomerOrdersScreenTest, ConfirmReceiptOnlyAfterRestaurantAccepts) {
     EXPECT_NE(confirmed.find("已確認收到餐點"), std::string::npos);
     EXPECT_EQ(customer_orders::orders().findStoreOrder(storeOrderId)->status,
               customer_orders::OrderStatus::Completed);
+    // 收到餐點時已經付現：改成「實付」
+    const std::string completed = openDetail("");
+    EXPECT_NE(completed.find("實付總額：$100"), std::string::npos) << completed;
+    EXPECT_NE(completed.find("店家實付：$100"), std::string::npos) << completed;
+    EXPECT_EQ(completed.find("應付總額"), std::string::npos) << completed;
+}
+
+// 取消還沒接的單：現金還沒付，寫「不需付款」；信用卡已經付了，寫「款項已退回」。
+// 一筆現金訂單有兩家店、取消其中一家：應付總額只剩另一家
+TEST_F(CustomerOrdersFileTest, CashOrderNeverShowsPaidOrRefundedBeforeDelivery) {
+    customer_orders::OrderStore store;
+    std::string error;
+    ASSERT_TRUE(store.load(path_, error)) << error;
+    account::setCurrentUser({ME, "小明", "資工系"});
+    // 「2」是最新那筆訂單；明細裡「1」是第一個取消按鈕
+    const auto cancelFirst = [&store] {
+        std::istringstream in("2\n1\n0\n0\n");
+        std::ostringstream out;
+        ui::Io io{in, out};
+        customer_orders::runCustomerOrders(io, store, [] { return at("2026-12-10 13:00"); });
+        return orderAgainPlain(out.str());
+    };
+
+    customer_orders::OrderRecord twoStores = draftOrder("2026-12-10 12:00", 100, 1);
+    twoStores.stores.push_back(draftOrder("2026-12-10 12:00", 80, 2).stores.front());
+    twoStores.itemSubtotal = twoStores.totalPaid = 180;
+    ASSERT_TRUE(store.add(twoStores, error)) << error;
+    const std::string partial = cancelFirst();
+    EXPECT_NE(partial.find("應付總額：$180"), std::string::npos) << partial;  // 取消前
+    EXPECT_NE(partial.find("應付總額：$80"), std::string::npos) << partial;   // 取消一家後
+    EXPECT_NE(partial.find("已取消這家店的訂單，不需付款。"), std::string::npos) << partial;
+
+    ASSERT_TRUE(store.add(draftOrder("2026-12-10 12:10", 100, 1), error)) << error;
+    const std::string cash = cancelFirst();
+    EXPECT_NE(cash.find("已取消，不需付款  原訂單金額 $100"), std::string::npos) << cash;
+    for (const std::string wrong : {"已付款", "款項已退回", "實付"}) {
+        EXPECT_EQ(cash.find(wrong), std::string::npos) << wrong << "\n" << cash;
+    }
+
+    customer_orders::OrderRecord card = draftOrder("2026-12-10 12:20", 100, 1);
+    card.paymentMethod = payment::PaymentMethod::CreditCard;
+    ASSERT_TRUE(store.add(card, error)) << error;
+    const std::string cardText = cancelFirst();
+    EXPECT_NE(cardText.find("已付款，等待店家接單"), std::string::npos) << cardText;
+    EXPECT_NE(cardText.find("實付總額：$100"), std::string::npos) << cardText;
+    EXPECT_NE(cardText.find("已取消這家店的訂單，款項已退回"), std::string::npos) << cardText;
+    account::logout();
 }
 
 // 店家接單前：顧客可以取消、店家可以拒單；改成 CANCELLED 後支出不算這筆，接過的單不能取消
