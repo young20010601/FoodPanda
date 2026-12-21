@@ -23,9 +23,11 @@
 - `customer_orders::OrderStore::markCompleted()`：確認某筆店家訂單已收餐；只接受外送中（店家已接單）的訂單，還沒接單回傳錯誤「店家還沒接單，不能確認收餐。」；已取消的單也不能完成。
 - `customer_orders::OrderStore::markDeliveredByStore(storeOrderId, storeId, error)`：店家在後台訂單詳情標記送達；只接受這家店外送中的單，改成 `COMPLETED`。顧客一直沒按確認收餐，訂單也能結束。
 - `customer_orders::deliveryEstimates()`：依傳入的使用者訂單和各店備餐／外送分鐘，回傳每筆外送中店家訂單的 ETA；無法估算時回傳明確原因。
-- `customer_orders::OrderStore::spendingSummary()`：取得日、週、月支出；已取消的店家金額和店家同意的客訴退款都會扣掉。
+- `customer_orders::OrderStore::spendingSummary()`：取得日、週、月支出；已取消的店家金額和店家同意的客訴退款都會扣掉。棄單轉賣的金額算進買家的支出、從原顧客的支出扣掉（扣到 0 為止）。
 - `customer_orders::approvedRefund(storeOrder)`：這筆逐店訂單已同意的客訴退款，最多退到餐點淨額（不含運費、小費）。財務報表、店家訂單紀錄、顧客記帳共用，三邊金額一致；客訴申請時的上限也是餐點淨額。
 - `customer_orders::OrderStore::setMonthlyBudget()`／`monthlyBudgetOf()`：設定或查詢顧客月上限。
+- `customer_orders::OrderStore::recordResale(resale, error)`：記一筆棄單轉賣（`ResaleRecord`：棄單刊登編號、買家、原顧客、時間、店名、餐點名、金額）；上鎖重讀後寫入，同一份棄單只能記一次。轉賣不建立店家訂單。
+- `customer_orders::OrderStore::resalesOf(studentId)`：這位顧客買到或賣出的棄單，新的在前；訂單與記帳頁顯示「購買棄單」「棄單已轉賣」。
 - `customer_orders::budgetAlert()`：取得結帳後是否需要顯示月上限提醒。
 - `cart::addCurrentMenuItems()`：重訂時查目前菜單與庫存並加入購物車。
 

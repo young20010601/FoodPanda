@@ -664,3 +664,58 @@ TEST_F(CustomerOrdersFileTest, StoreMarksOnlyItsDeliveringOrderAsDelivered) {
     EXPECT_EQ(reloaded.findStoreOrder(deliveringStore)->status, customer_orders::OrderStatus::Completed);
     EXPECT_EQ(reloaded.findStoreOrder(paidStore)->status, customer_orders::OrderStatus::Cancelled);
 }
+
+// 棄單轉賣：買家的消費加上棄單價，原顧客的消費當成退款扣掉；同一份棄單只能記一次（另一個視窗也一樣）；
+// 存檔讀回來還在；不改任何店家訂單
+TEST(CustomerOrdersResaleTest, ResaleCountsForBuyerRefundsSellerAndIsRecordedOnce) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "foodpanda_resale_record_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::filesystem::remove_all(path); }
+    } cleanup{dir};
+    const std::filesystem::path path = dir / "customer_orders.txt";
+    const std::string BUYER = "B12902002";
+
+    customer_orders::OrderStore store;
+    std::string error;
+    ASSERT_TRUE(store.load(path, error)) << error;
+    ASSERT_TRUE(store.add(draftOrder("2026-12-10 12:00", 100), error).has_value()) << error;
+    customer_orders::OrderStore otherWindow;
+    ASSERT_TRUE(otherWindow.load(path, error)) << error;
+
+    const customer_orders::ResaleRecord resale{7, BUYER, ME, "2026-12-10 12:30", "測試便當店", "招牌便當", 80};
+    ASSERT_TRUE(store.recordResale(resale, error)) << error;
+    EXPECT_FALSE(store.recordResale(resale, error));
+    EXPECT_EQ(error, "這份棄單已經轉賣過了。");
+    EXPECT_FALSE(otherWindow.recordResale(resale, error));  // 另一個視窗手上是舊資料：鎖內重讀後一樣擋下
+    customer_orders::ResaleRecord own = resale;
+    own.abandonedMealId = 8;
+    own.buyerStudentId = ME;
+    EXPECT_FALSE(store.recordResale(own, error));  // 不能買自己的棄單
+
+    customer_orders::SpendingSummary buyer;
+    customer_orders::SpendingSummary seller;
+    ASSERT_TRUE(store.spendingSummary(BUYER, at("2026-12-10 18:00"), buyer, error)) << error;
+    ASSERT_TRUE(store.spendingSummary(ME, at("2026-12-10 18:00"), seller, error)) << error;
+    EXPECT_EQ(buyer.today, 80);
+    EXPECT_EQ(buyer.thisMonth, 80);
+    EXPECT_EQ(seller.today, 20);
+    EXPECT_EQ(seller.thisWeek, 20);
+    EXPECT_EQ(seller.thisMonth, 20);
+    EXPECT_TRUE(store.of(BUYER).empty());  // 買家沒有店家訂單
+    ASSERT_EQ(store.ofStore(1).size(), 1u);
+    EXPECT_EQ(store.ofStore(1).front()->totalPaid, 100);  // 原店家的訂單不變
+
+    customer_orders::OrderStore reloaded;
+    ASSERT_TRUE(reloaded.load(path, error)) << error;
+    ASSERT_EQ(reloaded.resalesOf(BUYER).size(), 1u);
+    ASSERT_EQ(reloaded.resalesOf(ME).size(), 1u);
+    EXPECT_EQ(reloaded.resalesOf(ME).front()->amount, 80);
+    EXPECT_TRUE(reloaded.resalesOf("B12902003").empty());
+
+    // 同一份棄單出現兩次的檔案是壞資料：不讀
+    std::ofstream(path, std::ios::app) << "R|7|B12902003|B12902001|2026-12-10 13:00|80|測試便當店|招牌便當\n";
+    customer_orders::OrderStore broken;
+    EXPECT_FALSE(broken.load(path, error));
+}
