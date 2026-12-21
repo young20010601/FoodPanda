@@ -5,7 +5,7 @@
 - 首頁 🔔 打開「取餐提醒」：列出到時間的預約、最近 10 則取餐通知
 - 🔔 的數字 = 沒看過的取餐通知 + 到時間的預約
 - 提供 `pickup::notify` 給之後的下單、接單功能送「餐點好了」的通知
-- 目前呼叫 `notify` 的模組：schedule（預約時間到、送出訂單時）、accept_orders（店家接單時送「店家已接單，餐點外送中」）
+- 目前呼叫 `notify` 的模組：schedule（預約時間到、送出訂單時）、accept_orders（店家接單、拒單）、order_history（標記已送達）、customer_chat（店家傳訊息）、complaint_review（客訴處理結果）、review_reply（店家回覆評論）
 
 ## 設計理由
 

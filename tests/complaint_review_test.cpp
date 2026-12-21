@@ -2,11 +2,14 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include "complaint/complaint.h"
 #include "complaint_review/screen.h"
+#include "menu/screen.h"
+#include "pickup/pickup.h"
 #include "ui/widgets.h"
 
 namespace {
@@ -24,10 +27,15 @@ protected:
         std::filesystem::remove_all(dir_);
         path_ = dir_ / "data" / "complaints.txt";
         store_.load(path_);
+        menu::catalog().load(dir_ / "data" / "stores.txt");  // 通知上的店名從菜單查
+        pickup::notices().load(dir_ / "data" / "pickups.txt");
         ui::setLang(ui::Lang::Zh);
         ui::setAnimationsEnabled(false);
     }
-    void TearDown() override { std::filesystem::remove_all(dir_); }
+    void TearDown() override {
+        pickup::notices() = pickup::NoticeStore{};  // 全域的通知不要留著已經刪掉的暫存路徑
+        std::filesystem::remove_all(dir_);
+    }
 
     // 新增一筆客訴，minute 越大越新；回傳客訴編號
     int addComplaint(int storeId, int minute, int refund = 50, const std::string& text = "便當少一顆滷蛋") {
@@ -127,6 +135,34 @@ TEST_F(ComplaintReviewTest, CancelAtEveryStepKeepsPending) {
     const std::string out = run("1\n1\n好\n0\n0\n");  // 確認按 0
     EXPECT_NE(out.find("已取消，客訴仍待處理"), std::string::npos);
     EXPECT_EQ(status(id), complaint::Status::Pending);
+}
+
+// 處理完馬上通知顧客（🔔）：同意退款、沒申請退款的已處理、駁回各有自己的文字；取消不通知
+TEST_F(ComplaintReviewTest, ResolvingNotifiesCustomer) {
+    const std::string me = "B12902001";
+    struct Case {
+        int refund;
+        std::string choice;
+        std::string message;
+    };
+    const std::vector<Case> cases = {
+        {50, "1", "客訴已同意退款 $50，請到「客訴」看店家回覆"},
+        {0, "1", "客訴已處理，請到「客訴」看店家回覆"},
+        {50, "2", "客訴已駁回，請到「客訴」看店家回覆"},
+    };
+    std::size_t sent = 0;
+    for (const Case& c : cases) {
+        addComplaint(SHOP, static_cast<int>(sent) + 1, c.refund);  // 最新的在最前面，號碼一定是 1
+        run("1\n" + c.choice + "\n了解\n0\n0\n");                 // 確認按 0 取消
+        EXPECT_EQ(pickup::notices().of(me).size(), sent);
+        run("1\n" + c.choice + "\n了解\n1\n0\n");
+        ++sent;
+        pickup::NoticeStore customer;  // 顧客視窗重新讀檔
+        customer.load(dir_ / "data" / "pickups.txt");
+        ASSERT_EQ(customer.of(me).size(), sent);
+        EXPECT_EQ(customer.of(me).front()->message, c.message);
+        EXPECT_EQ(customer.of(me).front()->storeName, menu::catalog().findStore(SHOP)->name);
+    }
 }
 
 TEST_F(ComplaintReviewTest, ResolvedHasNoActions) {

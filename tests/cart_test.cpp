@@ -3,10 +3,13 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <regex>
 #include <sstream>
+#include <streambuf>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -1309,6 +1312,123 @@ TEST(CartScreenTest, HomeCartSummaryFollowsCartForEachCustomer) {
     EXPECT_EQ(homeCartText(), "🛒 購物車是空的");
     account::setCurrentUser(bob);
     EXPECT_EQ(homeCartText(), "🛒 1 件 $" + std::to_string(second.price));
+}
+
+namespace {
+
+// 照順序一行一行給輸入；給第 i 行之前先執行 before(i)：模擬顧客看著畫面時，店家視窗做了事
+class ScriptedLines : public std::streambuf {
+public:
+    ScriptedLines(std::vector<std::string> lines, std::function<void(std::size_t)> before)
+        : lines_(std::move(lines)), before_(std::move(before)) {}
+
+protected:
+    int_type underflow() override {
+        if (gptr() < egptr()) {
+            return traits_type::to_int_type(*gptr());
+        }
+        if (next_ >= lines_.size()) {
+            return traits_type::eof();
+        }
+        before_(next_);
+        current_ = lines_[next_++] + "\n";
+        setg(current_.data(), current_.data(), current_.data() + current_.size());
+        return traits_type::to_int_type(*gptr());
+    }
+
+private:
+    std::vector<std::string> lines_;
+    std::function<void(std::size_t)> before_;
+    std::size_t next_ = 0;
+    std::string current_;
+};
+
+}  // namespace
+
+// 餐點已經在購物車裡，店家視窗才改特價：購物車、結帳、首頁都要變成新價；
+// 結帳畫面開著時才改價，按付款不會照舊價收，要顧客看過新金額再付一次，庫存只扣一次
+TEST(CartScreenTest, StorePriceChangeUpdatesItemsAlreadyInCart) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "foodpanda_cart_price_change_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        bool animationsEnabled;
+        ~Cleanup() {
+            account::logout();
+            ui::setLang(ui::Lang::Zh);
+            ui::setAnimationsEnabled(animationsEnabled);
+            std::filesystem::remove_all(path);
+        }
+    } cleanup{dir, ui::animationsEnabled()};
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    menu::registerMenuFeature(dir / "stores.txt");
+    payment::registerPaymentFeature(dir / "payment_cards.txt");
+    ranking::registerRankingFeature(dir / "dept_orders.txt");
+    customer_orders::registerCustomerOrdersFeature(dir / "customer_orders.txt");
+    cart::registerCartFeatures(dir / "cart_data.txt", dir / "group_orders.txt", dir / "abandoned_meals.txt");
+
+    const common::Store& store = menu::catalog().stores().front();
+    const std::string selection = store.name + "｜" + store.items.front().name;
+    const int itemId = store.items.front().id;
+    const int price = store.items.front().price;
+    ASSERT_GT(price, 30);
+    const common::User user{"B12902061", "顧客甲", "資工系"};
+    account::setCurrentUser(user);
+    addToCart(selection);
+    ASSERT_EQ(cartPageSubtotal(), "$" + std::to_string(price));
+
+    menu::StoreCatalog storeWindow;  // 另一個程式（店家視窗）
+    storeWindow.load(dir / "stores.txt");
+    ASSERT_EQ(storeWindow.setStock(itemId, 5), menu::EditResult::Ok);
+    ASSERT_EQ(storeWindow.setSalePrice(itemId, 30), menu::EditResult::Ok);
+    EXPECT_EQ(cartPageSubtotal(), "$30");  // 直接進購物車頁就是新價
+
+    ASSERT_EQ(storeWindow.setSalePrice(itemId, 25), menu::EditResult::Ok);
+    ui::refreshData();  // 在首頁直接按 Enter
+    EXPECT_EQ(homeCartText(), "🛒 1 件 $25");
+
+    // 1、0：小費 0；3：現金付款。第一次按付款之前店家又改價，第二次按才付款
+    ScriptedLines script({"1", "0", "3", "3", "0"}, [&](std::size_t line) {
+        if (line == 2) {
+            ASSERT_EQ(storeWindow.setSalePrice(itemId, 20), menu::EditResult::Ok);
+        }
+        if (line == 3) {
+            EXPECT_TRUE(customer_orders::orders().of(user.studentId).empty());  // 第一次沒有成立訂單
+            storeWindow.refresh();
+            EXPECT_EQ(storeWindow.findItem(itemId)->stock, 5);  // 庫存有加回去
+        }
+    });
+    std::istream in(&script);
+    std::ostringstream out;
+    ui::Io io{in, out};
+    ui::openFeature(io, ui::Feature::PlaceOrder);
+    const std::string text = plainText(out.str());
+    EXPECT_NE(text.find("餐點小計 $25"), std::string::npos) << text;
+    EXPECT_NE(text.find("店家剛更新了菜單，這次沒有付款"), std::string::npos) << text;
+    EXPECT_NE(text.find("餐點小計 $20"), std::string::npos) << text;
+    const auto history = customer_orders::orders().of(user.studentId);
+    ASSERT_EQ(history.size(), 1u);
+    EXPECT_EQ(history.front()->itemSubtotal, 20);
+    EXPECT_EQ(history.front()->stores.front().items.front().unitPrice, 20);
+    storeWindow.refresh();
+    EXPECT_EQ(storeWindow.findItem(itemId)->stock, 4);
+}
+
+// 棄單餐點的 8 折價是刊登時定的，店家改價不影響；沒變的、不合理的價格不改
+TEST(CartTest, UpdateMenuItemLeavesAbandonedMealsAlone) {
+    cart::Cart items;
+    cart::CartLine abandoned = burger(1, 80);
+    abandoned.abandonedMealId = 7;
+    ASSERT_EQ(items.addItem(burger(2)), cart::CartChangeResult::Ok);
+    ASSERT_EQ(items.addItem(abandoned), cart::CartChangeResult::Ok);
+    EXPECT_FALSE(items.updateMenuItem(101, "招牌便當", 100));
+    EXPECT_FALSE(items.updateMenuItem(101, "招牌便當", 0));
+    EXPECT_FALSE(items.updateMenuItem(999, "招牌便當", 50));
+    EXPECT_TRUE(items.updateMenuItem(101, "招牌便當", 50));
+    EXPECT_EQ(items.items()[0].unitPrice, 50);
+    EXPECT_EQ(items.items()[0].quantity, 2);
+    EXPECT_EQ(items.items()[1].unitPrice, 80);
 }
 
 // 購物車檔有壞行、另一個視窗改了檔案：首頁跟購物車頁一致、不會當掉；

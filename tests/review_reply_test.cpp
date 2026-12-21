@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include "menu/screen.h"
+#include "pickup/pickup.h"
 #include "review/review.h"
 #include "review_reply/screen.h"
 #include "ui/widgets.h"
@@ -24,10 +26,15 @@ protected:
         std::filesystem::remove_all(dir_);
         path_ = dir_ / "data" / "reviews.txt";
         store_.load(path_);
+        menu::catalog().load(dir_ / "data" / "stores.txt");  // 通知上的店名從菜單查
+        pickup::notices().load(dir_ / "data" / "pickups.txt");
         ui::setLang(ui::Lang::Zh);
         ui::setAnimationsEnabled(false);
     }
-    void TearDown() override { std::filesystem::remove_all(dir_); }
+    void TearDown() override {
+        pickup::notices() = pickup::NoticeStore{};  // 全域的通知不要留著已經刪掉的暫存路徑
+        std::filesystem::remove_all(dir_);
+    }
 
     // 新增一則評論，minute 越大越新；回傳評論編號
     int addReview(int storeId, int minute, const std::string& text = "好吃") {
@@ -124,6 +131,29 @@ TEST_F(ReviewReplyTest, SaveFailureShowsRedAndKeepsReply) {
     EXPECT_EQ(reply(id), "");
     EXPECT_NE(out.find(ui::paint("回覆存檔失敗，請稍後再試。", ui::color::RED)), std::string::npos);
     EXPECT_EQ(out.find("顧客在前台馬上看得到"), std::string::npos);
+    EXPECT_TRUE(pickup::notices().of("B12902001").empty());  // 沒存成功就不通知
+}
+
+// 回覆存好馬上通知顧客（🔔）：第一次回覆和修改回覆文字不同；取消、內容沒變都不通知
+TEST_F(ReviewReplyTest, ReplyNotifiesCustomer) {
+    const std::string me = "B12902001";
+    addReview(SHOP, 1);
+    run("1\n0\n0\n");
+    EXPECT_TRUE(pickup::notices().of(me).empty());
+
+    run("1\n謝謝光臨\n0\n");
+    ASSERT_EQ(pickup::notices().of(me).size(), 1U);
+    EXPECT_EQ(pickup::notices().of(me).front()->message, "店家回覆了您的評論，請到「評論」查看");
+    EXPECT_EQ(pickup::notices().of(me).front()->storeName, menu::catalog().findStore(SHOP)->name);
+
+    run("1\n謝謝光臨\n0\n");
+    EXPECT_EQ(pickup::notices().of(me).size(), 1U);
+
+    run("1\n謝謝，歡迎再來\n0\n");
+    pickup::NoticeStore customer;  // 顧客視窗重新讀檔
+    customer.load(dir_ / "data" / "pickups.txt");
+    ASSERT_EQ(customer.of(me).size(), 2U);
+    EXPECT_EQ(customer.of(me).front()->message, "店家修改了評論回覆，請到「評論」查看");
 }
 
 TEST_F(ReviewReplyTest, CancelKeepsReply) {

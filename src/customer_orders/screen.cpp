@@ -35,6 +35,55 @@ std::string money(int amount) {
     return "$" + std::to_string(amount);
 }
 
+// 現金是外送員送到才收錢：在那之前（等待接單、外送中）不能寫「已付款」「實付」，取消了也沒有款項可以退
+bool isCash(const OrderRecord& order) { return order.paymentMethod == payment::PaymentMethod::Cash; }
+
+std::string waitingStatusName(bool cash) {
+    return cash ? ui::t("等待店家接單（現金，送達時付款）", "Waiting for the restaurant to accept (cash on delivery)")
+                : ui::t("已付款，等待店家接單", "Paid; waiting for the restaurant to accept");
+}
+
+// 整筆訂單的金額和它的名稱：信用卡下單時就付清，照舊是「實付」；現金還有沒送到的店家時是「應付」，不含已取消的店家
+struct OrderAmount {
+    std::string label;
+    std::string totalLabel;  // 明細頁那一行用的完整名稱
+    int amount = 0;
+};
+
+OrderAmount orderAmount(const OrderRecord& order) {
+    const OrderAmount paid{ui::t("實付 ", "Paid "), ui::t("實付總額：", "Paid total: "), order.totalPaid};
+    if (!isCash(order)) {
+        return paid;
+    }
+    int active = 0;
+    bool anyActive = false;
+    bool allCompleted = true;
+    for (const StoreOrder& store : order.stores) {
+        if (store.status == OrderStatus::Cancelled) {
+            continue;
+        }
+        anyActive = true;
+        active += store.totalPaid;  // 各店加起來就是訂單總額，存檔時檢查過，不會超出 int
+        allCompleted = allCompleted && store.status == OrderStatus::Completed;
+    }
+    if (!anyActive) {
+        return {ui::t("原訂單金額 ", "Order amount "), ui::t("原訂單金額：", "Order amount: "), order.totalPaid};
+    }
+    if (allCompleted) {
+        return {paid.label, paid.totalLabel, active};
+    }
+    return {ui::t("應付 ", "Due "), ui::t("應付總額：", "Total due: "), active};
+}
+
+// 逐店金額的名稱，規則跟 orderAmount 一樣
+std::string storeAmountLabel(const StoreOrder& store, bool cash) {
+    if (!cash || store.status == OrderStatus::Completed) {
+        return ui::t("店家實付：", "Store total: ");
+    }
+    return store.status == OrderStatus::Cancelled ? ui::t("原訂單金額：", "Order amount: ")
+                                                  : ui::t("店家應付：", "Store total due: ");
+}
+
 std::string orderStatusName(const OrderRecord& order) {
     bool allCompleted = true;
     bool anyCompleted = false;
@@ -50,7 +99,8 @@ std::string orderStatusName(const OrderRecord& order) {
         anyDelivering = anyDelivering || store.status == OrderStatus::Delivering;
     }
     if (!anyActive) {
-        return ui::t("已取消，款項已退回", "Cancelled; refunded");
+        return isCash(order) ? ui::t("已取消，不需付款", "Cancelled; nothing to pay")
+                             : ui::t("已取消，款項已退回", "Cancelled; refunded");
     }
     if (allCompleted) {
         return ui::t("已完成", "Completed");
@@ -64,19 +114,20 @@ std::string orderStatusName(const OrderRecord& order) {
     if (anyDelivering) {
         return ui::t("外送中", "Delivery in progress");
     }
-    return ui::t("已付款，等待店家接單", "Paid; waiting for the restaurant to accept");
+    return waitingStatusName(isCash(order));
 }
 
-std::string storeOrderStatusName(OrderStatus status) {
+std::string storeOrderStatusName(OrderStatus status, bool cash) {
     switch (status) {
         case OrderStatus::Paid:
-            return ui::t("已付款，等待店家接單", "Paid; waiting for the restaurant to accept");
+            return waitingStatusName(cash);
         case OrderStatus::Delivering:
             return ui::t("外送中", "Delivery in progress");
         case OrderStatus::Completed:
             return ui::t("已完成", "Completed");
         case OrderStatus::Cancelled:
-            return ui::t("已取消，款項已退回（本機模擬）", "Cancelled; refunded (offline simulation)");
+            return cash ? ui::t("已取消，不需付款", "Cancelled; nothing to pay")
+                        : ui::t("已取消，款項已退回（本機模擬）", "Cancelled; refunded (offline simulation)");
     }
     return ui::t("狀態無法辨識", "Status unavailable");
 }
@@ -144,17 +195,19 @@ void runOrderDetails(ui::Io& io, OrderStore& store, int orderId, const std::stri
             content.push_back("");
         }
         content.push_back(ui::t("交易編號：#", "Transaction #: ") + std::to_string(order->id));
-        content.push_back(ui::t("付款時間：", "Paid at: ") + order->orderedAt);
+        const bool cash = isCash(*order);
+        content.push_back((cash ? ui::t("下單時間：", "Ordered at: ") : ui::t("付款時間：", "Paid at: ")) +
+                          order->orderedAt);
         content.push_back(ui::t("付款方式：", "Payment method: ") +
-                          (order->paymentMethod == payment::PaymentMethod::Cash ? ui::t("現金", "Cash")
-                                                                              : ui::t("模擬信用卡", "Simulated card")));
+                          (cash ? ui::t("現金（送達時付款）", "Cash (on delivery)")
+                                : ui::t("模擬信用卡", "Simulated card")));
         content.push_back(ui::t("餐點小計：", "Items: ") + money(order->itemSubtotal));
         content.push_back(ui::t("運費：", "Delivery: ") + money(order->deliveryFee));
         content.push_back(ui::t("商品折扣：", "Item discount: ") + money(order->itemDiscount));
         content.push_back(ui::t("運費折抵：", "Delivery discount: ") + money(order->deliveryDiscount));
         content.push_back(ui::t("小費：", "Tip: ") + money(order->tip));
-        content.push_back(ui::paint(ui::t("實付總額：", "Paid total: ") + money(order->totalPaid),
-                                    ui::color::BOLD));
+        const OrderAmount total = orderAmount(*order);
+        content.push_back(ui::paint(total.totalLabel + money(total.amount), ui::color::BOLD));
         content.push_back("");
 
         // 顧客下單時寫給店家的備註（存在 order_notes，依逐店訂單編號查）。每次重畫讀一次整個檔；
@@ -177,8 +230,8 @@ void runOrderDetails(ui::Io& io, OrderStore& store, int orderId, const std::stri
                                       noteLines[i]);
                 }
             }
-            content.push_back("  " + ui::t("店家實付：", "Store total: ") + money(storeOrder.totalPaid) + "  " +
-                              storeOrderStatusName(storeOrder.status));
+            content.push_back("  " + storeAmountLabel(storeOrder, cash) + money(storeOrder.totalPaid) + "  " +
+                              storeOrderStatusName(storeOrder.status, cash));
             const complaint::Complaint* existingComplaint = complaint::complaints().ofOrder(storeOrder.id);
             if (existingComplaint != nullptr) {
                 content.push_back("  " + ui::t("售後：", "After-sales: ") +
@@ -187,17 +240,22 @@ void runOrderDetails(ui::Io& io, OrderStore& store, int orderId, const std::stri
                     content.push_back("  " + ui::t("店家回覆：", "Reply: ") + existingComplaint->reply);
                 }
             } else if (storeOrder.status == OrderStatus::Paid) {
-                // 店家還沒接單：餐點還沒做，不顯示確認收餐按鈕；可以取消，款項全額退回
+                // 店家還沒接單：餐點還沒做，不顯示確認收餐按鈕；可以取消（信用卡全額退回，現金還沒付）
                 content.push_back("  " + ui::paint(ui::t("店家接單後才能確認收餐。",
                                                          "You can confirm receipt after the restaurant accepts."),
                                                    ui::color::GRAY));
                 const int storeOrderId = storeOrder.id;
-                content.push_back(keys.add([&store, &notice, storeOrderId, studentId](ui::Io&) {
+                content.push_back(keys.add([&store, &notice, storeOrderId, studentId, cash](ui::Io&) {
                                       std::string error;
-                                      notice = store.cancelByCustomer(storeOrderId, studentId, error)
-                                                   ? ui::t("已取消這家店的訂單，款項已退回（本機模擬）。",
-                                                           "Order cancelled; refunded (offline simulation).")
-                                                   : error;
+                                      if (!store.cancelByCustomer(storeOrderId, studentId, error)) {
+                                          notice = error;
+                                      } else if (cash) {
+                                          notice = ui::t("已取消這家店的訂單，不需付款。",
+                                                         "Order cancelled; nothing to pay.");
+                                      } else {
+                                          notice = ui::t("已取消這家店的訂單，款項已退回（本機模擬）。",
+                                                         "Order cancelled; refunded (offline simulation).");
+                                      }
                                   }) +
                                   " " + ui::t("取消這家店的訂單（店家接單前可取消）", "Cancel this store order (before it is accepted)"));
             } else if (storeOrder.status == OrderStatus::Cancelled) {
@@ -330,15 +388,16 @@ void runCustomerOrders(ui::Io& io, OrderStore& store, const schedule::Clock& clo
         const std::vector<const OrderRecord*> history = store.of(studentId);
         if (history.empty()) {
             content.push_back("");
-            content.push_back(ui::t("目前沒有已付款訂單。", "There are no paid orders yet."));
+            content.push_back(ui::t("目前沒有訂單。", "There are no orders yet."));
         }
         for (const OrderRecord* order : history) {
+            const OrderAmount total = orderAmount(*order);
             const ui::Block card = ui::card(
                 keys, [&, orderId = order->id](ui::Io& actionIo) {
                     runOrderDetails(actionIo, store, orderId, studentId);
                 },
                 {order->orderedAt, storesSummary(*order),
-                 orderStatusName(*order) + "  " + ui::t("實付 ", "Paid ") + money(order->totalPaid)},
+                 orderStatusName(*order) + "  " + total.label + money(total.amount)},
                 72, ui::color::LINE, "#" + std::to_string(order->id));
             content.insert(content.end(), card.begin(), card.end());
             content.push_back("");

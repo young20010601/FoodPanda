@@ -333,6 +333,24 @@ CartChangeResult Cart::setQuantity(int itemId, int quantity, int availableStock)
     return CartChangeResult::ItemNotFound;
 }
 
+bool Cart::updateMenuItem(int itemId, const std::string& itemName, int unitPrice) {
+    if (itemName.empty() || unitPrice <= 0) {
+        return false;
+    }
+    for (CartLine& line : items_) {
+        if (line.itemId != itemId || line.abandonedMealId != 0) {
+            continue;
+        }
+        if (line.itemName == itemName && line.unitPrice == unitPrice) {
+            return false;
+        }
+        line.itemName = itemName;
+        line.unitPrice = unitPrice;
+        return true;
+    }
+    return false;
+}
+
 bool Cart::removeItem(int itemId) {
     return removeItem(itemId, 0);
 }

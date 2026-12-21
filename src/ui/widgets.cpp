@@ -898,6 +898,12 @@ void runScreenLoop(Io& io, const std::function<Block(Hotkeys&)>& render, const P
     bool newScreen = true;  // 剛進來算換到新畫面；之後只有動作換過畫面（清過畫面）才算
     std::size_t pageIndex = 0;  // 全螢幕時內容超過一頁，目前在第幾頁（從 0 開始）
     while (true) {
+        if (home) {
+            // 回到首頁時沒有畫面拿著舊資料的指標：放掉重新讀檔時留著的舊資料，再讀最新的。
+            // 要在算外送倒數之前讀，倒數和底列的外送狀態才會跟 🔔 一樣是最新的
+            common::releaseRetired();
+            refreshData();
+        }
         Hotkeys keys;
         // 每次重畫算一次外送倒數；同一次的按下回饋重畫沿用同一個結果，「已送達」不會閃掉
         const std::string countdown = countdownText(refreshDelivery());
@@ -1001,15 +1007,9 @@ void runHome(Io& io, const std::function<Block(Hotkeys&)>& render, const PageTit
         HomeDepth(const HomeDepth&) = delete;
         HomeDepth& operator=(const HomeDepth&) = delete;
     } depth;
-    const auto homeRender = [&render](Hotkeys& keys) {
-        // 回到首頁時沒有畫面拿著舊資料的指標：放掉重新讀檔時留著的舊資料，再讀最新的
-        common::releaseRetired();
-        refreshData();
-        return render(keys);
-    };
     while (true) {
         try {
-            runScreenLoop(io, homeRender, title, {}, true);
+            runScreenLoop(io, render, title, {}, true);
             return;
         } catch (const GoHome&) {
             // 任何畫面輸入「~」：中間的畫面都已經離開（沒存的資料不存），重新進入首頁

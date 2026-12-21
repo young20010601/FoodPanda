@@ -51,6 +51,8 @@ std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderSto
     ui::Block details = detailsOf(*entry);
     bool accepted = false;
     bool rejected = false;
+    // 現金是送達時才收：拒單時顧客還沒付錢，不能寫「退款」
+    const bool cash = entry->order->paymentMethod == payment::PaymentMethod::Cash;
     std::string error;
     ui::runScreen(
         io,
@@ -58,10 +60,13 @@ std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderSto
             ui::Block content;
             if (accepted || rejected) {
                 content = details;
-                content.push_back(ui::paint(accepted ? ui::t("已接單，訂單改成外送中。", "Accepted. The order is now out for delivery.")
-                                                     : ui::t("已拒單，款項已全額退回顧客（本機模擬）。",
-                                                             "Rejected. The customer was fully refunded (offline simulation)."),
-                                            ui::color::GREEN));
+                const std::string result =
+                    accepted ? ui::t("已接單，訂單改成外送中。", "Accepted. The order is now out for delivery.")
+                    : cash   ? ui::t("已拒單；這筆是現金訂單，顧客還沒付款，不需退款。",
+                                     "Rejected. This was a cash order, so there is nothing to refund.")
+                             : ui::t("已拒單，款項已全額退回顧客（本機模擬）。",
+                                     "Rejected. The customer was fully refunded (offline simulation).");
+                content.push_back(ui::paint(result, ui::color::GREEN));
                 content.push_back(ui::paint(ui::t("按 0 回到後台", "Press 0 to go back"), ui::color::GRAY));
             } else {
                 // 重新讀檔再用編號找（直接按 Enter 就重新整理）：另一個視窗可能剛接走或改了這筆單；讀失敗時沿用手上的資料
@@ -77,17 +82,25 @@ std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderSto
                     if (!error.empty()) {
                         content.push_back(ui::paint(error, ui::color::RED));
                     }
-                    content.push_back(keys.add([&](ui::Io&) {
+                    content.push_back(keys.add([&, studentId = fresh->order->studentId,
+                                                storeName = fresh->store->storeName](ui::Io&) {
                         accepted = orders.markDelivering(*storeOrderId, storeId, error);
+                        if (accepted) {
+                            // 接單成功當下就通知（前台 🔔 跳數字），不能等離開畫面：輸入「~」回首頁時後面的程式不會執行。
+                            // 送不出去（格式不對）不影響已經接好的單
+                            pickup::notify(studentId, storeName, "店家已接單，餐點外送中");
+                        }
                     }) + " " + ui::t("接單並開始外送", "Accept and start delivery"));
-                    // 拒單（例如今日休息、餐點不供應）：訂單改成已取消、全額退款，並通知顧客
+                    // 拒單（例如今日休息、餐點不供應）：訂單改成已取消並通知顧客；信用卡全額退款，現金還沒收不用退
                     content.push_back(keys.add([&, studentId = fresh->order->studentId,
                                                 storeName = fresh->store->storeName](ui::Io&) {
                         rejected = orders.rejectByStore(*storeOrderId, storeId, error);
                         if (rejected) {
-                            pickup::notify(studentId, storeName, "店家無法接單，訂單已取消並全額退款");
+                            pickup::notify(studentId, storeName, cash ? "店家無法接單，訂單已取消，不需付款"
+                                                                      : "店家無法接單，訂單已取消並全額退款");
                         }
-                    }) + " " + ui::t("拒單並全額退款", "Reject and refund in full"));
+                    }) + " " + (cash ? ui::t("拒單（現金未收，不需退款）", "Reject (cash not collected)")
+                                       : ui::t("拒單並全額退款", "Reject and refund in full")));
                 }
             }
             return ui::box(content, boxWidth(), ui::color::LINE, "📥 " + ui::t("接單", "Accept order"));
@@ -140,12 +153,7 @@ void registerAcceptOrdersFeature() {
         };
         std::string refreshError;
         customer_orders::orders().refresh(refreshError);  // 進入時重新讀檔：顧客可能剛確認收餐或又下了單
-        const std::optional<PendingEntry> accepted =
-            runAcceptOrder(io, customer_orders::orders(), *storeId, ui::selectedItem(), nicknameOf);
-        if (accepted) {
-            // 通知顧客：前台 🔔 會跳數字。送不出去（格式不對）不影響已經接好的單
-            pickup::notify(accepted->order->studentId, accepted->store->storeName, "店家已接單，餐點外送中");
-        }
+        runAcceptOrder(io, customer_orders::orders(), *storeId, ui::selectedItem(), nicknameOf);
     });
 }
 
