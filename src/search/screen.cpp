@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "menu/screen.h"
+#include "search/favorites.h"
 #include "ui/features.h"
 
 namespace search {
@@ -133,6 +134,7 @@ void runSearch(ui::Io& io, const std::vector<common::Store>& stores, const Store
 }
 
 void registerSearchFeature() {
+    registerFavoritesFeature();  // 首頁的「💖 收藏店家」也由 search 負責
     ui::registerFeature(ui::Feature::Search, [](ui::Io& io) {
         runSearch(io, menu::catalog().stores(),
                   [](ui::Io& inner, const std::string& storeName) { ui::openFeature(inner, ui::Feature::Menu, storeName); });

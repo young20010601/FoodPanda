@@ -14,6 +14,7 @@ namespace search {
 
 // 把「搜尋」功能（ui::Feature::Search，首頁按 3）接到介面上。main 一開始呼叫一次（要在 menu 之後）。
 // 搜尋 menu::catalog() 的店家和餐點，選結果時用 ui::openFeature(io, ui::Feature::Menu, 店名) 開菜單
+// 也會接上首頁的「💖 收藏店家」（見 search/favorites.h 的 registerFavoritesFeature）
 void registerSearchFeature();
 
 // 選了一筆結果時要做的事：打開那家店的菜單。正式程式是 ui::openFeature(Menu)，測試換成記錄店名的假函式
