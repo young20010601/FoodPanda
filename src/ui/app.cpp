@@ -253,14 +253,8 @@ Block storeCard(Hotkeys& keys, const StoreCard& s, std::size_t width) {
     const std::size_t inner = width - 4;
     Block content = {
         s.icon + " " + paint(fit(s.name, inner - 6), color::BOLD),
-        // 還沒有評論（reviews 是 0）就不顯示星等，免得出現「⭐ 0.0 (0)」
-        (s.reviews > 0 ? "⭐ " + rating(s.rating10) + paint(" (" + std::to_string(s.reviews) + ")", color::GRAY)
-                       : paint(t("尚無評論", "No reviews"), color::GRAY)) +
-            "  🛵 " + std::to_string(s.minutes) + t(" 分", " min"),
-        // 0 m（店就在顧客設定的那一區）顯示「就在附近」，其他照原本顯示公尺數
-        paint(t("外送 ", "Fee ") + money(s.fee) + " · " +
-                  (s.distanceM == 0 ? t("就在附近", "Nearby") : std::to_string(s.distanceM) + " m"),
-              color::GRAY),
+        storeRatingLine(s),
+        storeFeeLine(s),
         s.promo.empty() ? "" : paint("🎁 " + fit(s.promo, inner - 3), color::RED),
     };
     return card(keys, opener(Feature::Menu, s.name), content, width, color::LINE);
@@ -268,7 +262,7 @@ Block storeCard(Hotkeys& keys, const StoreCard& s, std::size_t width) {
 
 Block recommended(Hotkeys& keys) {
     Block result = {sectionTitle("⭐ " + t("為你推薦", "Recommended for you"),
-                                 keys.add(opener(Feature::Recommend)) + t(" 看全部 →", " See all →"))};
+                                 keys.add(opener(Feature::Menu)) + t(" 看全部 →", " See all →"))};
     const std::vector<StoreCard> stores = recommendedProvider() ? recommendedProvider()() : home().recommended;
     std::vector<Block> cards;
     for (std::size_t i = 0; i < stores.size() && i < 3; ++i) {
@@ -435,6 +429,20 @@ Block inbox(Hotkeys& keys) {
 }
 
 }  // namespace
+
+std::string storeRatingLine(const StoreCard& s) {
+    // 還沒有評論（reviews 是 0）就不顯示星等，免得出現「⭐ 0.0 (0)」
+    return (s.reviews > 0 ? "⭐ " + rating(s.rating10) + paint(" (" + std::to_string(s.reviews) + ")", color::GRAY)
+                          : paint(t("尚無評論", "No reviews"), color::GRAY)) +
+           "  🛵 " + std::to_string(s.minutes) + t(" 分", " min");
+}
+
+std::string storeFeeLine(const StoreCard& s) {
+    // 0 m（店就在顧客設定的那一區）顯示「就在附近」，其他照原本顯示公尺數
+    return paint(t("外送 ", "Fee ") + money(s.fee) + " · " +
+                     (s.distanceM == 0 ? t("就在附近", "Nearby") : std::to_string(s.distanceM) + " m"),
+                 color::GRAY);
+}
 
 void setHomeData(const HomeData& data) { home() = data; }
 

@@ -4,7 +4,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
-#include <ctime>
+#include <cstdio>
 #include <istream>
 #include <ostream>
 #include <thread>
@@ -18,6 +18,7 @@ namespace ui {
 namespace {
 
 Lang currentLang = Lang::Zh;
+constexpr int TAIPEI_UTC_OFFSET_HOURS = 8;  // 台灣沒有日光節約時間，跟 schedule::nowTaipei 一樣固定加 8 小時
 
 // 判斷 Unicode 碼位是不是全形（佔兩格）
 // 出處：範圍參考 Unicode UAX #11 East Asian Width 與 Markus Kuhn 的 wcwidth.c
@@ -862,13 +863,14 @@ bool hasDeliveryProvider() { return static_cast<bool>(deliveryProvider); }
 void setClock(Clock clock) { clockNow = std::move(clock); }
 
 std::string lastUpdatedText() {
-    const std::time_t seconds =
-        std::chrono::system_clock::to_time_t(clockNow ? clockNow() : std::chrono::system_clock::now());
-    const std::tm* local = std::localtime(&seconds);  // 本機時間（電腦設定的時區）
-    char text[9] = "--:--:--";
-    if (local != nullptr) {
-        std::strftime(text, sizeof text, "%H:%M:%S", local);
-    }
+    // 台灣時間：跟 schedule::nowTaipei() 同一個規則（UTC＋8 小時，不看電腦設定的時區），但保留秒數；
+    // 測試用 setClock 換成假的時間
+    const auto now = std::chrono::floor<std::chrono::seconds>(clockNow ? clockNow() : std::chrono::system_clock::now());
+    const auto taipei = now + std::chrono::hours{TAIPEI_UTC_OFFSET_HOURS};
+    const std::chrono::hh_mm_ss<std::chrono::seconds> time{taipei - std::chrono::floor<std::chrono::days>(taipei)};
+    char text[9];
+    std::snprintf(text, sizeof text, "%02d:%02d:%02d", static_cast<int>(time.hours().count()),
+                  static_cast<int>(time.minutes().count()), static_cast<int>(time.seconds().count()));
     return t("最後更新 ", "Updated ") + text;
 }
 
