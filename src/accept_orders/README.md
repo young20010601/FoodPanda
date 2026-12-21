@@ -4,7 +4,7 @@
 
 - 訂單狀態從已付款（`PAID`）改成外送中（`DELIVERING`）並存檔（呼叫 `customer_orders::OrderStore::markDelivering`）
 - 顧客前台開始顯示「🛵 外送中・約 N 分鐘送達」（prep_time 註冊的倒數只算外送中的訂單）
-- 顧客 🔔 多一則「店家已接單，餐點外送中」（呼叫 `pickup::notify`）
+- 顧客 🔔 多一則「店家已接單，餐點外送中」（按下接單的當下就呼叫 `pickup::notify`，之後按 0 或 `~` 離開都收得到）
 - 訂單從待接清單消失；訂單歷史顯示「配送中」
 
 後台儀表板這兩項也由本模組換成目前登入店家的真資料：
@@ -29,7 +29,7 @@ accept_orders::registerAcceptOrdersFeature();
 | 檔案 | 函式 | 用途 |
 | --- | --- | --- |
 | `screen.h` | `registerAcceptOrdersFeature()` | 註冊 `ui::Feature::AcceptOrders`，並用 `ui::setPendingOrdersProvider`、`ui::setOrderCountCounter` 接上後台待接訂單和今日訂單 |
-| `screen.h` | `runAcceptOrder(io, orders, storeId, selected, nicknameOf)` | 接單畫面；`selected` 是 `"#12"` 這種編號，`nicknameOf` 依學號查暱稱。接單成功回傳那筆訂單，否則 `nullopt`。每次重畫都重新讀訂單檔，直接按 Enter 就重新整理，底部顯示「最後更新 HH:MM:SS」 |
+| `screen.h` | `runAcceptOrder(io, orders, storeId, selected, nicknameOf)` | 接單畫面；`selected` 是 `"#12"` 這種編號，`nicknameOf` 依學號查暱稱。接單、拒單成功的當下就通知顧客；接單成功回傳那筆訂單，否則 `nullopt`。每次重畫都重新讀訂單檔，直接按 Enter 就重新整理，底部顯示「最後更新 HH:MM:SS」 |
 | `accept_orders.h` | `pendingOrders(orders, storeId)` | 這家店的待接訂單（`PAID`），由舊到新 |
 | `accept_orders.h` | `findPending(orders, storeId, storeOrderId)` | 在這家店的待接訂單裡找一筆；已接過、別家店、不存在都回傳 `nullopt` |
 | `accept_orders.h` | `parseOrderId(text)` | `"#12"` → `12` |
