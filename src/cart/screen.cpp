@@ -420,6 +420,11 @@ std::string groupOrderResultMessage(GroupOrderResult result) {
             return ui::t("每道餐點最多 " + std::to_string(MAX_ITEM_QUANTITY) + " 份。", "Each item is limited to " + std::to_string(MAX_ITEM_QUANTITY) + ".");
         case GroupOrderResult::ItemNotFound:
             return ui::t("找不到你的這項拼單餐點。", "Your group-order item could not be found.");
+        case GroupOrderResult::EmptyGroup:
+            return ui::t("拼單裡還沒有餐點，不能結帳。", "The group order has no items yet, so it cannot be checked out.");
+        case GroupOrderResult::AlreadyCheckedOut:
+            return ui::t("這筆拼單已由發起人結帳，不能再加餐點或再移一次；要另外點餐請先退出或解散拼單。",
+                         "Already checked out by the creator; leave or disband the group to order again.");
     }
     return ui::t("拼單操作失敗。", "The group-order action failed.");
 }
@@ -1202,6 +1207,70 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
     return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("🧾 結帳明細", "🧾 Checkout"));
 }
 
+void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notice);
+
+// 發起人把整筆拼單的餐點加進自己的購物車（照購物車原本的規則：別家店的餐點可以同時放，
+// 份數或庫存超過就整筆不移），再把拼單標成「已由發起人結帳」。三個資料檔全程鎖著、先重讀，
+// 成員同時加餐點時不是先存進拼單一起移走，就是在拼單標記之後被擋下，不會遺失或重複。
+// 成功回傳 true（鎖已放掉），呼叫端接著打開一般結帳畫面
+bool moveGroupToCart(std::string& notice) {
+    const auto locks = lockCartFiles(notice);
+    if (!locks) {
+        return false;
+    }
+    const common::User* user = account::currentUser();
+    const GroupOrder* group = user == nullptr ? nullptr : groupOrders().forStudent(user->studentId);
+    if (group == nullptr) {
+        notice = groupOrderResultMessage(GroupOrderResult::NotParticipant);
+        return false;
+    }
+    if (group->creatorStudentId != user->studentId) {
+        notice = ui::t("只有發起人可以結帳。", "Only the group creator can check out.");
+        return false;
+    }
+    if (group->checkedOut || group->items.empty()) {
+        notice = groupOrderResultMessage(group->checkedOut ? GroupOrderResult::AlreadyCheckedOut
+                                                           : GroupOrderResult::EmptyGroup);
+        return false;
+    }
+    const GroupSummary summary = buildGroupSummary(*group);
+    if (!summary.error.empty()) {
+        notice = summary.error;
+        return false;
+    }
+    CustomerCart& customerCart = customerCarts()[user->studentId];
+    const Cart previousCart = customerCart.cart;
+    const GroupOrderStore previousGroups = groupOrders();
+    for (const CartLine& line : summary.items) {
+        if (customerCart.cart.addItem(line, availableStock(line.itemId)) != CartChangeResult::Ok) {
+            customerCart.cart = previousCart;
+            notice = ui::t("購物車原有份數加上拼單會超過庫存或每道 " + std::to_string(MAX_ITEM_QUANTITY) +
+                               " 份上限，沒有移動；請先調整購物車。",
+                           "Cart quantities plus the group exceed stock or the " +
+                               std::to_string(MAX_ITEM_QUANTITY) + "-per-item limit; nothing moved.");
+            return false;
+        }
+    }
+    // 先存拼單標記再存購物車；任何一個存不了就兩邊都還原，不會只移一半
+    if (groupOrders().checkout(user->studentId) != GroupOrderResult::Ok || !saveGroupOrders()) {
+        customerCart.cart = previousCart;
+        groupOrders() = previousGroups;
+        notice = groupOrderNotice().empty() ? groupOrderResultMessage(GroupOrderResult::AlreadyCheckedOut)
+                                            : groupOrderNotice();
+        return false;
+    }
+    if (!saveCustomerCarts()) {
+        customerCart.cart = previousCart;
+        groupOrders() = previousGroups;
+        saveGroupOrders();
+        notice = cartStorageNotice();
+        return false;
+    }
+    notice = ui::t("拼單餐點已移到你的購物車，拼單已標成「已由發起人結帳」。",
+                   "Group items moved to your cart; the group is marked as checked out.");
+    return true;
+}
+
 // 打開目前登入顧客所在拼單那家店的菜單（建立或加入拼單後直接選餐）；
 // 店家不存在或不在拼單中時打開完整店家列表。呼叫前要先放掉資料檔的鎖，菜單會等使用者輸入
 void openGroupStoreMenu(ui::Io& io) {
@@ -1223,10 +1292,16 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
         content.push_back(ui::paint(ui::t("拼單店家已不存在，無法計算摘要。", "The group restaurant no longer exists."),
                                     ui::color::RED));
     } else {
-        // 拼單只能試算、不能付款：清楚寫出來，免得以為已經送出訂單
-        content.push_back(ui::paint(ui::t("⚠ 這是拼單金額試算：拼單目前不能付款，訂單還沒有送出。",
-                                          "⚠ Estimate only: group orders cannot be paid yet, and no order has been placed."),
-                                    ui::color::YELLOW));
+        // 這一頁只是試算：寫清楚要怎麼下單，免得以為已經送出訂單
+        if (group.checkedOut) {
+            content.push_back(ui::paint(ui::t("✔ 這筆拼單已由發起人結帳：餐點已移到發起人的購物車，不能再加餐點。",
+                                              "✔ Checked out by the creator: items moved to their cart; no more changes."),
+                                        ui::color::GREEN));
+        } else {
+            content.push_back(ui::paint(ui::t("⚠ 拼單金額試算；要下單請由發起人按「移到我的購物車結帳」一次付清。",
+                                              "⚠ Estimate only. To order, the creator picks \"Move to my cart and check out\"."),
+                                        ui::color::YELLOW));
+        }
         content.push_back("");
         content.push_back(ui::t("拼單代碼：", "Join code: ") + group.code);
         content.push_back(ui::t("餐廳：", "Restaurant: ") + store->name);
@@ -1285,8 +1360,8 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
                 content.push_back(ui::paint(ui::t("拼單試算應付：", "Estimated group total: ") +
                                                 money(quote.amountDue),
                                             ui::color::BOLD));
-                content.push_back(ui::paint(ui::t("（僅供試算，不會扣款，也不會送單給店家）",
-                                                  "(Estimate only: no payment is taken and nothing is sent to the restaurant)"),
+                content.push_back(ui::paint(ui::t("（這裡只是試算；發起人移到購物車結帳後才會付款、送單）",
+                                                  "(Estimate only; you pay when the creator checks out from the cart)"),
                                             ui::color::GRAY));
             }
         } else {
@@ -1364,6 +1439,17 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
                               }
                           }) +
                           " " + ui::t("解散拼單", "Disband group"));
+    }
+    // 放在最後，原本的按鍵編號不變
+    if (isCreator && !group.checkedOut) {
+        content.push_back(keys.add([&notice](ui::Io& io) {
+                              if (moveGroupToCart(notice)) {
+                                  CustomerCart* customerCart = currentCart();
+                                  runCheckoutScreen(io, *customerCart, notice);
+                                  notice.clear();
+                              }
+                          }) +
+                          " " + ui::t("移到我的購物車結帳", "Move to my cart and check out"));
     }
     return ui::box(content, ui::screenWidth(), ui::color::LINE, ui::t("👥 多人拼單（金額試算）", "👥 Group order (estimate)"));
 }
@@ -1572,7 +1658,7 @@ void runCartScreen(ui::Io& io, CustomerCart& customerCart, std::string notice = 
     });
 }
 
-void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notice = {}) {
+void runCheckoutScreen(ui::Io& io, CustomerCart& customerCart, std::string notice) {
     if (customerCart.cart.empty()) {
         ui::runScreen(io, [](ui::Hotkeys&) {
             return ui::box({ui::t("購物車目前是空的，請先從菜單選餐。", "Your cart is empty. Choose items from a menu.")},
@@ -1948,7 +2034,9 @@ void openPersonalCheckoutFeature(ui::Io& io) {
 void openCheckoutFeature(ui::Io& io) {
     refreshCartFiles();  // 進入時重新讀檔：看得到剛被別人加進拼單的狀態
     const common::User* user = account::currentUser();
-    if (user != nullptr && groupOrders().forStudent(user->studentId) != nullptr) {
+    const GroupOrder* group = user == nullptr ? nullptr : groupOrders().forStudent(user->studentId);
+    // 發起人已經把拼單移到購物車：結帳走一般購物車結帳；其他人還是看拼單狀態
+    if (group != nullptr && !(group->checkedOut && group->creatorStudentId == user->studentId)) {
         runGroupOrderScreen(io);
         return;
     }

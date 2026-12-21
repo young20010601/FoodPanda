@@ -1662,7 +1662,247 @@ TEST(CartScreenTest, GroupOrderPageSaysItIsOnlyAnEstimate) {
     std::ostringstream output;
     ui::Io io{input, output};
     ui::openFeature(io, ui::Feature::MergeOrder);
-    EXPECT_NE(output.str().find("這是拼單金額試算：拼單目前不能付款，訂單還沒有送出"), std::string::npos);
+    EXPECT_NE(output.str().find("拼單金額試算；要下單請由發起人按「移到我的購物車結帳」一次付清"), std::string::npos);
     EXPECT_NE(output.str().find("多人拼單（金額試算）"), std::string::npos);
     EXPECT_EQ(output.str().find("付款成功"), std::string::npos);
+}
+
+TEST(GroupOrderStoreTest, CheckoutIsCreatorOnlyNeedsItemsHappensOnceAndPersists) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "foodpanda_group_checkout_store_test";
+    std::filesystem::remove_all(dir);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::filesystem::remove_all(path); }
+    } cleanup{dir};
+    const std::filesystem::path path = dir / "group_orders.txt";
+
+    cart::GroupOrderStore store;
+    std::string error;
+    ASSERT_TRUE(store.load(path, error)) << error;
+    const auto code = store.create("B12902001", 1);
+    ASSERT_TRUE(code.has_value());
+    ASSERT_EQ(store.join(*code, "B12902002"), cart::GroupOrderResult::Ok);
+    EXPECT_EQ(store.checkout("B12902001"), cart::GroupOrderResult::EmptyGroup);
+    ASSERT_EQ(store.addItem("B12902002", 1, 101, 1), cart::GroupOrderResult::Ok);
+    EXPECT_EQ(store.checkout("B12902002"), cart::GroupOrderResult::NotCreator);
+    EXPECT_EQ(store.checkout("B12902001"), cart::GroupOrderResult::Ok);
+    EXPECT_EQ(store.checkout("B12902001"), cart::GroupOrderResult::AlreadyCheckedOut);
+    ASSERT_TRUE(store.save());
+
+    // 存檔再讀回來還是「已結帳」：不能加、改、刪餐點，也不能有新成員加入；成員還是可以退出
+    cart::GroupOrderStore loaded;
+    ASSERT_TRUE(loaded.load(path, error)) << error;
+    const cart::GroupOrder* group = loaded.find(*code);
+    ASSERT_NE(group, nullptr);
+    EXPECT_TRUE(group->checkedOut);
+    EXPECT_EQ(loaded.checkout("B12902001"), cart::GroupOrderResult::AlreadyCheckedOut);
+    EXPECT_EQ(loaded.addItem("B12902002", 1, 101, 1), cart::GroupOrderResult::AlreadyCheckedOut);
+    EXPECT_EQ(loaded.addItem("B12902001", 1, 102, 1), cart::GroupOrderResult::AlreadyCheckedOut);
+    EXPECT_EQ(loaded.setQuantity("B12902002", 101, 3), cart::GroupOrderResult::AlreadyCheckedOut);
+    EXPECT_FALSE(loaded.removeItem("B12902002", 101));
+    EXPECT_EQ(loaded.join(*code, "B12902003"), cart::GroupOrderResult::AlreadyCheckedOut);
+    ASSERT_EQ(loaded.find(*code)->items.size(), 1u);
+    EXPECT_EQ(loaded.leave("B12902002"), cart::GroupOrderResult::Ok);
+
+    // 指到不存在拼單的結帳狀態列是壞資料：不讀、不覆寫
+    std::ofstream(path, std::ios::app) << "C|000099\n";
+    const std::string before = common::readFile(path).value_or("");
+    cart::GroupOrderStore broken;
+    EXPECT_FALSE(broken.load(path, error));
+    EXPECT_EQ(common::readFile(path).value_or(""), before);
+}
+
+namespace {
+
+// 拼單結帳畫面測試共用：準備一家有庫存的店，發起人 B12902001 建好拼單、B12902002 加入
+struct GroupCheckoutFixture {
+    std::filesystem::path dir;
+    std::filesystem::path cartPath;
+    std::filesystem::path groupPath;
+    const common::Store* store = nullptr;
+    std::vector<const common::MenuItem*> items;
+    std::string code;
+
+    explicit GroupCheckoutFixture(const std::string& name)
+        : dir(std::filesystem::temp_directory_path() / name),
+          cartPath(dir / "cart_data.txt"),
+          groupPath(dir / "group_orders.txt") {
+        std::filesystem::remove_all(dir);
+        ui::setLang(ui::Lang::Zh);
+        menu::registerMenuFeature(dir / "stores.txt");
+        for (const common::Store& candidate : menu::catalog().stores()) {
+            items.clear();
+            for (const common::MenuItem& item : candidate.items) {
+                if (item.stock < 0 || item.stock >= 5) {
+                    items.push_back(&item);
+                }
+            }
+            if (items.size() >= 2) {
+                store = &candidate;
+                break;
+            }
+        }
+    }
+    ~GroupCheckoutFixture() {
+        account::logout();
+        ui::setLang(ui::Lang::Zh);
+        std::filesystem::remove_all(dir);
+    }
+
+    // 另一個視窗（直接用另一份 GroupOrderStore 讀寫同一個檔）建拼單；memberItems 是成員加的份數
+    void createGroup(bool withItems) {
+        cart::GroupOrderStore other;
+        std::string error;
+        ASSERT_TRUE(other.load(groupPath, error)) << error;
+        const auto created = other.create("B12902001", store->id);
+        ASSERT_TRUE(created.has_value());
+        code = *created;
+        ASSERT_EQ(other.join(code, "B12902002"), cart::GroupOrderResult::Ok);
+        if (withItems) {
+            ASSERT_EQ(other.addItem("B12902001", store->id, items[0]->id, 1), cart::GroupOrderResult::Ok);
+            ASSERT_EQ(other.addItem("B12902002", store->id, items[0]->id, 1), cart::GroupOrderResult::Ok);
+        }
+        ASSERT_TRUE(other.save());
+    }
+
+    std::string run(const common::User& user, ui::Feature feature, const std::string& keys,
+                    const std::string& selection = {}) {
+        account::setCurrentUser(user);
+        std::istringstream input(keys);
+        std::ostringstream output;
+        ui::Io io{input, output};
+        ui::openFeature(io, feature, selection);
+        return output.str();
+    }
+
+    std::string cartLine(const common::MenuItem& item, int quantity) const {
+        return "I|B12902001|" + std::to_string(store->id) + "|" + std::to_string(item.id) + "|" +
+               std::to_string(quantity) + "\n";
+    }
+};
+
+const common::User GROUP_CREATOR{"B12902001", "顧客甲", "資工系"};
+const common::User GROUP_MEMBER{"B12902002", "顧客乙", "資工系"};
+
+std::size_t countOf(const std::string& text, const std::string& part) {
+    std::size_t count = 0;
+    for (std::size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + part.size())) {
+        ++count;
+    }
+    return count;
+}
+
+}  // namespace
+
+// 發起人按「移到我的購物車結帳」（建立者的拼單頁第 4 個選項）：全部餐點合併進購物車、直接打開結帳畫面；
+// 之後拼單標成已結帳，成員看得到、不能再加，發起人也不能再移一次
+TEST(CartScreenTest, CreatorMovesGroupToCartOnceAndMembersSeeIt) {
+    GroupCheckoutFixture fixture("foodpanda_group_checkout_move_test");
+    ASSERT_NE(fixture.store, nullptr);
+    fixture.createGroup(true);
+    cart::registerCartFeatures(fixture.cartPath, fixture.groupPath, fixture.dir / "abandoned_meals.txt");
+
+    const std::string moved = fixture.run(GROUP_CREATOR, ui::Feature::MergeOrder, "4\n0\n0\n");
+    const std::size_t movedAt = moved.find("拼單餐點已移到你的購物車");
+    ASSERT_NE(movedAt, std::string::npos);
+    EXPECT_NE(moved.find("🧾 結帳明細"), std::string::npos);  // 移完直接進一般結帳畫面（成功訊息顯示在結帳畫面裡）
+    EXPECT_NE(moved.find("已由發起人結帳", movedAt), std::string::npos);
+    EXPECT_NE(common::readFile(fixture.groupPath).value_or("").find("C|" + fixture.code + "\n"), std::string::npos);
+    const std::string carts = common::readFile(fixture.cartPath).value_or("");
+    EXPECT_NE(carts.find(fixture.cartLine(*fixture.items[0], 2)), std::string::npos);  // 兩人各 1 份合併成 2 份
+
+    // 發起人再進拼單：沒有移動選項，再按 4 也不會多移一次
+    const std::string again = fixture.run(GROUP_CREATOR, ui::Feature::MergeOrder, "4\n0\n");
+    EXPECT_EQ(countOf(again, " 移到我的購物車結帳"), 0u);
+    EXPECT_EQ(common::readFile(fixture.cartPath).value_or(""), carts);
+    // 發起人從首頁按結帳：走一般購物車結帳，不是拼單頁
+    EXPECT_NE(fixture.run(GROUP_CREATOR, ui::Feature::PlaceOrder, "0\n").find("🧾 結帳明細"), std::string::npos);
+
+    // 成員看得到狀態；想再加餐點會被擋下，拼單內容不變
+    const std::string memberView = fixture.run(GROUP_MEMBER, ui::Feature::MergeOrder, "0\n");
+    EXPECT_NE(memberView.find("這筆拼單已由發起人結帳"), std::string::npos);
+    const std::string groupsBefore = common::readFile(fixture.groupPath).value_or("");
+    const std::string added = fixture.run(GROUP_MEMBER, ui::Feature::Cart, "0\n",
+                                          fixture.store->name + "｜" + fixture.items[1]->name);
+    EXPECT_NE(added.find("這筆拼單已由發起人結帳，不能再加餐點"), std::string::npos);
+    EXPECT_EQ(common::readFile(fixture.groupPath).value_or(""), groupsBefore);
+}
+
+// 成員的拼單頁沒有移動選項；發起人的空拼單按了只會提示，什麼都不改
+TEST(CartScreenTest, OnlyCreatorWithItemsCanMoveGroupToCart) {
+    GroupCheckoutFixture fixture("foodpanda_group_checkout_rules_test");
+    ASSERT_NE(fixture.store, nullptr);
+    fixture.createGroup(false);
+    cart::registerCartFeatures(fixture.cartPath, fixture.groupPath, fixture.dir / "abandoned_meals.txt");
+
+    const std::string member = fixture.run(GROUP_MEMBER, ui::Feature::MergeOrder, "0\n");
+    EXPECT_EQ(countOf(member, " 移到我的購物車結帳"), 0u);
+    EXPECT_EQ(countOf(member, "「移到我的購物車結帳」"), 1u);  // 黃字說明要由發起人按
+
+    const std::string groupsBefore = common::readFile(fixture.groupPath).value_or("");
+    const std::string empty = fixture.run(GROUP_CREATOR, ui::Feature::MergeOrder, "4\n0\n");
+    EXPECT_EQ(countOf(empty, " 移到我的購物車結帳"), 2u);  // 按之前、按之後的畫面都有這個選項
+    EXPECT_NE(empty.find("拼單裡還沒有餐點，不能結帳"), std::string::npos);
+    EXPECT_EQ(empty.find("🧾 結帳明細"), std::string::npos);
+    EXPECT_EQ(common::readFile(fixture.groupPath).value_or(""), groupsBefore);
+    EXPECT_EQ(common::readFile(fixture.cartPath).value_or("").find("I|B12902001|"), std::string::npos);
+}
+
+// 兩個視窗：成員的視窗在發起人看著拼單頁時加了餐點，發起人按移動時先上鎖重讀，成員剛加的也一起移；
+// 成員的視窗之後（一樣上鎖重讀）再加會被擋下。發起人購物車裡原本別家店的餐點照購物車規則留著
+TEST(CartScreenTest, MovingGroupToCartWhileMemberAddsLosesAndDuplicatesNothing) {
+    GroupCheckoutFixture fixture("foodpanda_group_checkout_two_windows_test");
+    ASSERT_NE(fixture.store, nullptr);
+    fixture.createGroup(true);
+    const common::Store* otherStore = nullptr;
+    const common::MenuItem* otherItem = nullptr;
+    for (const common::Store& candidate : menu::catalog().stores()) {
+        for (const common::MenuItem& item : candidate.items) {
+            if (candidate.id != fixture.store->id && otherItem == nullptr && item.stock != 0) {
+                otherStore = &candidate;
+                otherItem = &item;
+            }
+        }
+    }
+    ASSERT_NE(otherItem, nullptr);
+    std::ofstream(fixture.cartPath) << "CART|2\nI|B12902001|" << otherStore->id << '|' << otherItem->id << "|1\n";
+    cart::registerCartFeatures(fixture.cartPath, fixture.groupPath, fixture.dir / "abandoned_meals.txt");
+    account::setCurrentUser(GROUP_CREATOR);
+
+    cart::GroupOrderStore memberWindow;
+    std::string error;
+    ASSERT_TRUE(memberWindow.load(fixture.groupPath, error)) << error;
+    ASSERT_EQ(memberWindow.addItem("B12902002", fixture.store->id, fixture.items[1]->id, 3),
+              cart::GroupOrderResult::Ok);
+    ASSERT_TRUE(memberWindow.save());
+
+    // 發起人的畫面已經開著（記憶體是舊資料），在這一頁按 4
+    const std::string moved = fixture.run(GROUP_CREATOR, ui::Feature::MergeOrder, "4\n0\n0\n");
+    ASSERT_NE(moved.find("拼單餐點已移到你的購物車"), std::string::npos);
+    const std::string carts = common::readFile(fixture.cartPath).value_or("");
+    EXPECT_NE(carts.find(fixture.cartLine(*fixture.items[0], 2)), std::string::npos);
+    EXPECT_NE(carts.find(fixture.cartLine(*fixture.items[1], 3)), std::string::npos);
+    EXPECT_NE(carts.find("I|B12902001|" + std::to_string(otherStore->id) + "|" + std::to_string(otherItem->id) + "|1"),
+              std::string::npos);
+
+    // 成員的視窗晚一步：上鎖重讀後再加，被擋下，檔案不變
+    {
+        const auto lock = common::FileLock::acquire(fixture.groupPath);
+        ASSERT_TRUE(lock.has_value());
+        memberWindow.reload();
+        EXPECT_EQ(memberWindow.addItem("B12902002", fixture.store->id, fixture.items[0]->id, 1),
+                  cart::GroupOrderResult::AlreadyCheckedOut);
+    }
+    const cart::GroupOrder* group = nullptr;
+    cart::GroupOrderStore saved;
+    ASSERT_TRUE(saved.load(fixture.groupPath, error)) << error;
+    group = saved.find(fixture.code);
+    ASSERT_NE(group, nullptr);
+    EXPECT_TRUE(group->checkedOut);
+    EXPECT_EQ(group->items.size(), 3u);
+    for (const auto& entry : std::filesystem::directory_iterator(fixture.dir)) {
+        const std::string name = entry.path().filename().string();
+        EXPECT_EQ(name.find(".lock"), std::string::npos) << name;
+        EXPECT_EQ(name.find(".tmp"), std::string::npos) << name;
+    }
 }
