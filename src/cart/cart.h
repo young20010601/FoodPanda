@@ -117,6 +117,9 @@ class Cart {
 public:
     CartChangeResult addItem(const CartLine& line, int availableStock = -1);
     CartChangeResult setQuantity(int itemId, int quantity, int availableStock = -1);
+    // 把一般餐點的名稱和單價改成菜單目前的（店家改價、設特價）；棄單餐點的 8 折價是刊登時定的，不改。
+    // 有改到才回傳 true；價格不合理（不是正數）不改
+    bool updateMenuItem(int itemId, const std::string& itemName, int unitPrice);
     bool removeItem(int itemId);
     bool removeItem(int itemId, int abandonedMealId);
     void clear();

@@ -355,10 +355,41 @@ std::optional<CartFileLocks> lockCartFiles(std::string& notice) {
     return locks;
 }
 
-// 進入畫面前重新讀檔（看得到另一個視窗剛加的併單餐點、剛上架的棄單餐點）；搶不到鎖就沿用手上的資料
+CustomerCart* currentCart();
+
+// 目前顧客購物車裡的一般餐點改用手上菜單的名稱和價格：購物車留在記憶體裡，不更新的話店家改價後還是舊價。
+// 菜單上已經沒有的餐點不動，付款扣庫存時會擋下來。有改到價格或名稱才回傳 true。
+// 購物車檔只存餐點編號和份數，價格變了不用存檔
+bool syncMenuPrices() {
+    CustomerCart* customerCart = currentCart();
+    if (customerCart == nullptr) {
+        return false;
+    }
+    bool changed = false;
+    const std::vector<CartLine> lines = customerCart->cart.items();  // 複製一份：迴圈裡會改購物車
+    for (const CartLine& line : lines) {
+        const common::MenuItem* item = line.abandonedMealId == 0 ? menu::catalog().findItem(line.itemId) : nullptr;
+        if (item != nullptr && customerCart->cart.updateMenuItem(line.itemId, item->name, item->price)) {
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+// 進入購物車、結帳畫面前：先重新讀菜單（店家視窗可能剛改價），再更新購物車裡的價格
+void refreshMenuPrices() {
+    menu::catalog().refresh();
+    syncMenuPrices();
+}
+
+// 進入畫面前重新讀檔（看得到另一個視窗剛加的併單餐點、剛上架的棄單餐點）；搶不到鎖就沿用手上的資料。
+// 也登記成 refresher：菜單的 refresher 先登記、先執行，所以這裡看到的是剛重讀的菜單
 void refreshCartFiles() {
-    std::string ignored;
-    lockCartFiles(ignored);
+    {
+        std::string ignored;
+        const auto locks = lockCartFiles(ignored);
+    }
+    syncMenuPrices();
 }
 
 std::string takeCartStorageNotice() {
@@ -753,15 +784,25 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         notice = menu::editMessage(stockResult);
         return;
     }
+    const auto returnStock = [&stockItems] {
+        for (auto& item : stockItems) {
+            item.second = -item.second;  // 沒有付款，把剛扣的庫存加回去
+        }
+        menu::catalog().takeStock(stockItems);
+    };
+    // takeStock 在鎖內重讀了菜單：店家剛改價的話，畫面上的金額已經過時，先不付款，讓顧客看過新金額再決定
+    if (syncMenuPrices()) {
+        returnStock();
+        notice = ui::t("店家剛更新了菜單，這次沒有付款；請確認新的金額後再付款。",
+                       "The restaurant just updated its menu. You were not charged; please review the new amount.");
+        return;
+    }
 
     const payment::PaymentResult result =
         payment::completePayment(payment::cardStore(), user->studentId, method, cardId,
                                  *amount);
     if (!result.succeeded()) {
-        for (auto& item : stockItems) {
-            item.second = -item.second;  // 付款失敗，把剛扣的庫存加回去
-        }
-        menu::catalog().takeStock(stockItems);
+        returnStock();
         notice = payment::paymentErrorMessage(result.error);
         return;
     }
@@ -1892,6 +1933,7 @@ void openCartFeature(ui::Io& io) {
         ui::waitEnter(io);
         return;
     }
+    refreshMenuPrices();
     addSelectedMenuItem(io, *customerCart, ui::selectedItem());
 }
 
@@ -1904,6 +1946,7 @@ void openPersonalCheckoutFeature(ui::Io& io) {
         ui::waitEnter(io);
         return;
     }
+    refreshMenuPrices();
     runCheckoutScreen(io, *customerCart, takeCartStorageNotice());
 }
 
