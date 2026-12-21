@@ -38,6 +38,9 @@ struct HomeDistance {
     int minutes = 0;  // 摩托車外送預估（含備餐）
 };
 void setHomeDistanceProvider(std::function<std::optional<HomeDistance>(const common::Store&)> provider);
+// 任一家店的卡片，數字跟首頁推薦卡同一套算法（評分、外送費、距離、送達時間，有 provider 時套用）。
+// 給「收藏店家」等需要跟首頁一致的畫面用
+ui::StoreCard storeCard(const common::Store& store);
 
 }  // namespace menu
 
