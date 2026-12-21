@@ -1,7 +1,9 @@
 #include "common/safe_file.h"
 
 #include <fstream>
+#include <atomic>
 #include <iterator>
+#include <random>
 #include <mutex>
 #include <system_error>
 #include <thread>
@@ -14,6 +16,26 @@ namespace {
 
 constexpr int RENAME_RETRIES = 100;
 constexpr std::chrono::milliseconds RENAME_RETRY_DELAY{20};
+
+// 鎖目錄裡記識別碼的檔名
+constexpr const char* OWNER_FILE = "owner";
+
+// 這次拿鎖專用的識別碼：亂數＋現在時間＋這個程式裡的流水號，兩個視窗、同一個視窗的兩次都不會一樣
+std::string makeToken() {
+    static std::atomic<unsigned long long> counter{0};
+    std::random_device device;
+    const auto now = std::chrono::system_clock::now().time_since_epoch().count();
+    return std::to_string(device()) + "-" + std::to_string(device()) + "-" + std::to_string(now) + "-" +
+           std::to_string(++counter);
+}
+
+// 鎖目錄 owner 檔裡的識別碼；讀不到回傳空字串
+std::string ownerOf(const std::filesystem::path& directory) {
+    std::ifstream input(directory / OWNER_FILE, std::ios::binary);
+    std::string token;
+    std::getline(input, token);
+    return token;
+}
 
 // 目錄存在而且超過 staleAfter 沒更新：是當掉的程式留下的
 bool isStale(const std::filesystem::path& directory, std::chrono::milliseconds staleAfter) {
@@ -36,7 +58,7 @@ void removeStaleLock(const std::filesystem::path& directory, std::chrono::millis
         return;
     }
     if (isStale(directory, staleAfter)) {
-        std::filesystem::remove(directory, ec);
+        std::filesystem::remove_all(directory, ec);  // 目錄裡有 owner 檔，要連檔案一起刪
     }
     std::filesystem::remove(cleaner, ec);
 }
@@ -84,7 +106,13 @@ std::optional<FileLock> FileLock::acquire(const std::filesystem::path& file, con
     // 逾時用「累計等了多久」算，不看時鐘：測試換掉 sleep 就能檢查等待，不用真的等
     for (std::chrono::milliseconds waited{0};; waited += options.retryEvery) {
         if (std::filesystem::create_directory(directory, ec)) {
-            return FileLock(directory);
+            std::string token = makeToken();
+            {
+                // 寫不進去也照樣算拿到鎖；放鎖時讀不到識別碼就不刪，交給過期規則清掉
+                std::ofstream owner(directory / OWNER_FILE, std::ios::binary | std::ios::trunc);
+                owner << token << '\n';
+            }
+            return FileLock(directory, std::move(token));
         }
         if (isStale(directory, options.staleAfter)) {
             removeStaleLock(directory, options.staleAfter);
@@ -101,14 +129,17 @@ std::optional<FileLock> FileLock::acquire(const std::filesystem::path& file, con
     }
 }
 
-FileLock::FileLock(std::filesystem::path directory) : directory_(std::move(directory)) {}
+FileLock::FileLock(std::filesystem::path directory, std::string token)
+    : directory_(std::move(directory)), token_(std::move(token)) {}
 
-FileLock::FileLock(FileLock&& other) noexcept : directory_(std::exchange(other.directory_, {})) {}
+FileLock::FileLock(FileLock&& other) noexcept
+    : directory_(std::exchange(other.directory_, {})), token_(std::exchange(other.token_, {})) {}
 
 FileLock& FileLock::operator=(FileLock&& other) noexcept {
     if (this != &other) {
         release();
         directory_ = std::exchange(other.directory_, {});
+        token_ = std::exchange(other.token_, {});
     }
     return *this;
 }
@@ -116,11 +147,20 @@ FileLock& FileLock::operator=(FileLock&& other) noexcept {
 FileLock::~FileLock() { release(); }
 
 void FileLock::release() noexcept {
-    if (!directory_.empty()) {
-        std::error_code ec;
-        std::filesystem::remove(directory_, ec);
-        directory_.clear();
+    if (directory_.empty()) {
+        return;
     }
+    try {
+        // 識別碼不是自己的：這把鎖拿太久被當成過期，已經被別的視窗清掉、重新拿走了，不能刪
+        if (!token_.empty() && ownerOf(directory_) == token_) {
+            std::error_code ec;
+            std::filesystem::remove_all(directory_, ec);
+        }
+    } catch (...) {
+        // 放鎖不能丟例外（解構時呼叫）；刪不掉的鎖之後會被過期規則清掉
+    }
+    directory_.clear();
+    token_.clear();
 }
 
 bool writeFileAtomically(const std::filesystem::path& file, const std::string& content) {

@@ -26,7 +26,9 @@ struct LockOptions {
 };
 
 // 資料檔的鎖：用 create_directory 建立「資料檔名.lock」目錄，建得起來就是拿到鎖（建目錄是原子的，
-// 兩個程式不會同時建成功）。離開範圍（包含丟例外）時自動刪掉目錄。只能搬移，不能複製。
+// 兩個程式不會同時建成功）。拿到後在目錄裡寫一個只屬於這次的識別碼（owner 檔）；
+// 離開範圍（包含丟例外）時先確認識別碼還是自己的才刪目錄：拿太久被當成過期、被別的視窗接手時，不會刪到別人的鎖。
+// 只能搬移，不能複製。
 class FileLock {
 public:
     // 搶 file 的鎖；累計等了 timeout 還搶不到就回傳 std::nullopt（呼叫端當成存檔失敗，資料不動）
@@ -39,10 +41,11 @@ public:
     ~FileLock();
 
 private:
-    explicit FileLock(std::filesystem::path directory);
+    FileLock(std::filesystem::path directory, std::string token);
     void release() noexcept;
 
     std::filesystem::path directory_;
+    std::string token_;  // 寫在鎖目錄 owner 檔裡的識別碼
 };
 
 // file 的鎖目錄路徑：「資料檔名.lock」，例如 data/reviews.txt.lock

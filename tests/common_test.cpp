@@ -275,3 +275,22 @@ TEST_F(SafeFileTest, ReadersNeverSeeHalfWrittenFile) {
     EXPECT_GT(reads, 0);
     EXPECT_EQ(bad, 0);
 }
+
+TEST_F(SafeFileTest, ExpiredLockTakenOverIsNotDeletedByOldOwner) {
+    // A 拿著鎖太久（超過 5 秒）被 B 當成過期接手；A 之後放鎖時，識別碼已經不是自己的，不能刪掉 B 的鎖
+    auto first = common::FileLock::acquire(file_);
+    ASSERT_TRUE(first);
+    std::filesystem::last_write_time(common::lockPathOf(file_),
+                                     std::filesystem::file_time_type::clock::now() - 6000ms);
+    common::LockOptions options;
+    options.sleep = [](std::chrono::milliseconds) {};
+    auto second = common::FileLock::acquire(file_, options);
+    ASSERT_TRUE(second);
+    first.reset();  // A 放鎖
+    EXPECT_TRUE(std::filesystem::exists(common::lockPathOf(file_)));
+    // B 還拿著：第三個人搶不到
+    options.timeout = 100ms;
+    EXPECT_FALSE(common::FileLock::acquire(file_, options));
+    second.reset();  // B 放鎖：自己的鎖照常刪掉，什麼都不留
+    EXPECT_TRUE(leftovers().empty());
+}
