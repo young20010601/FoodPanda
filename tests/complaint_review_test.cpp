@@ -196,3 +196,10 @@ TEST_F(ComplaintReviewTest, EofDoesNotHang) {
     run("1\n1\n好\n");
     SUCCEED();
 }
+
+// 店家看客訴詳細頁：號碼標成「店家訂單 #」，跟店家後台、顧客訂單明細同一個號碼
+TEST_F(ComplaintReviewTest, DetailLabelsStoreOrderNumber) {
+    addComplaint(SHOP, 1);
+    const std::string out = run("1\n0\n0\n");
+    EXPECT_NE(out.find("店家訂單 #1"), std::string::npos) << out;
+}

@@ -98,7 +98,7 @@ Notice doReview(ui::Io& io, complaint::ComplaintStore& store, int complaintId) {
     ui::Block content;
     addSummary(content, *c, "");
     if (c->orderId > 0) {
-        addIndented(content, ui::t("訂單編號 #", "Order #") + std::to_string(c->orderId), ui::color::GRAY);
+        addIndented(content, ui::t("店家訂單 #", "Store order #") + std::to_string(c->orderId), ui::color::GRAY);
     }
     content.push_back("");
     addIndented(content, c->description);
