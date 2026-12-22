@@ -454,8 +454,8 @@ std::string groupOrderResultMessage(GroupOrderResult result) {
         case GroupOrderResult::EmptyGroup:
             return ui::t("拼單裡還沒有餐點，不能結帳。", "The group order has no items yet, so it cannot be checked out.");
         case GroupOrderResult::AlreadyCheckedOut:
-            return ui::t("這筆拼單已由發起人結帳，不能再加餐點或再移一次；要另外點餐請先退出或解散拼單。",
-                         "Already checked out by the creator; leave or disband the group to order again.");
+            return ui::t("這筆拼單已由發起人結帳，不能再加餐點或再移一次。",
+                         "Already checked out by the creator; no more changes.");
     }
     return ui::t("拼單操作失敗。", "The group-order action failed.");
 }
@@ -1214,12 +1214,20 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
         }
     }
     const std::vector<CartLine>& cartItems = customerCart.cart.items();
+    // 只買棄單：面交沒有外送員，小費固定 0、直接可以付款（跳過選小費）
+    const bool resaleOnly = !cartItems.empty() && std::all_of(cartItems.begin(), cartItems.end(),
+                                        [](const CartLine& line) { return line.abandonedMealId > 0; });
+    if (resaleOnly) {
+        tipAmount = 0;
+        tipSelected = true;
+    }
     if (std::any_of(cartItems.begin(), cartItems.end(), [](const CartLine& line) { return line.abandonedMealId > 0; })) {
         content.push_back(ui::paint(ui::t("棄單餐點由原顧客親手面交，不外送、不收運費。",
                                           "Abandoned meals are handed over by the original customer; no delivery fee."),
                                     ui::color::GRAY));
-        if (std::all_of(cartItems.begin(), cartItems.end(), [](const CartLine& line) { return line.abandonedMealId > 0; })) {
-            content.push_back(ui::paint(ui::t("只買棄單不收小費，小費請選 0。", "No tip for abandoned meals only; choose 0."),
+        if (resaleOnly) {
+            content.push_back(ui::paint(ui::t("只買棄單是面交，不收小費（固定 $0），可以直接付款。",
+                                              "Abandoned meals only: handed over in person, no tip (fixed $0); pay directly."),
                                         ui::color::GRAY));
         }
     }
@@ -1260,14 +1268,24 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
     }
     content.push_back("");
     const int amountDue = quote.amountDue;
-    content.push_back(keys.add([amountDue, &tipAmount, &tipSelected](ui::Io& io) {
+    content.push_back(keys.add([amountDue, resaleOnly, &tipAmount, &tipSelected](ui::Io& io) {
+                          if (resaleOnly) {
+                              // 號碼位置不變（後面的現金、信用卡還是 3、4），只說明不收小費
+                              io.out << ui::paint(ui::t("只買棄單是面交，不收小費（固定 $0）。",
+                                                        "Abandoned meals only: no tip (fixed $0)."),
+                                                  ui::color::GRAY)
+                                     << '\n';
+                              ui::readInt(io, ui::t("輸入 0 返回 > ", "Enter 0 to go back > "), 0, 0);
+                              return;
+                          }
                           const std::optional<int> selectedTip = payment::chooseTip(io, amountDue);
                           if (selectedTip) {
                               tipAmount = *selectedTip;
                               tipSelected = true;
                           }
                       }) +
-                      " " + ui::t("選擇／修改小費", "Choose / change tip"));
+                      " " + (resaleOnly ? ui::t("小費（只買棄單不收）", "Tip (none for abandoned meals)")
+                                        : ui::t("選擇／修改小費", "Choose / change tip")));
     // 每家店一個備註選項（可以不寫）；直接按 Enter 清掉原本的備註，輸入結束（EOF）保留原本的
     for (const StoreQuote& store : quote.stores) {
         const bool hasNote = notes.count(store.storeId) > 0 && !notes.at(store.storeId).empty();
@@ -1474,15 +1492,18 @@ ui::Block renderGroupOrder(const GroupOrder& group, ui::Hotkeys& keys, std::stri
     }
 
     content.push_back("");
-    content.push_back(keys.add(ui::opener(ui::Feature::Menu, store == nullptr ? std::string{} : store->name)) +
-                      " " +
-                      (store == nullptr ? ui::t("瀏覽菜單／加入拼單餐點", "Browse menus / add group items")
-                                        : ui::t("瀏覽「", "Browse ") + store->name +
-                                              ui::t("」菜單／加入拼單餐點", " menu / add group items")));
-    content.push_back(keys.add([&notice](ui::Io& io) {
-                          runGroupItemsScreen(io, notice);
-                      }) +
-                      " " + ui::t("管理我的拼單餐點", "Manage my group items"));
+    // 已結帳的拼單不能再加改餐點：只留退出／解散
+    if (!group.checkedOut) {
+        content.push_back(keys.add(ui::opener(ui::Feature::Menu, store == nullptr ? std::string{} : store->name)) +
+                          " " +
+                          (store == nullptr ? ui::t("瀏覽菜單／加入拼單餐點", "Browse menus / add group items")
+                                            : ui::t("瀏覽「", "Browse ") + store->name +
+                                                  ui::t("」菜單／加入拼單餐點", " menu / add group items")));
+        content.push_back(keys.add([&notice](ui::Io& io) {
+                              runGroupItemsScreen(io, notice);
+                          }) +
+                          " " + ui::t("管理我的拼單餐點", "Manage my group items"));
+    }
     const common::User* user = account::currentUser();
     const bool isCreator = user != nullptr && user->studentId == group.creatorStudentId;
     if (!isCreator) {
@@ -2044,7 +2065,10 @@ void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::stri
             });
             return;
         }
-        if (user != nullptr && groupOrders().forStudent(user->studentId) != nullptr) {
+        const GroupOrder* group = user == nullptr ? nullptr : groupOrders().forStudent(user->studentId);
+        // 拼單已由發起人結帳：不再算在拼單中，餐點照一般購物車加；同一家店時說明為什麼沒進拼單
+        const bool lockedGroupStore = group != nullptr && group->checkedOut && group->storeId == store->id;
+        if (group != nullptr && !group->checkedOut) {
             std::string notice;
             const GroupOrderResult result =
                 groupOrders().addItem(user->studentId, store->id, item.id, 1, item.stock);
@@ -2064,12 +2088,19 @@ void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::stri
         const CartLine line{store->id, store->name, item.id, item.name, item.price, 1};
         const CartChangeResult result = customerCart.cart.addItem(line, item.stock);
         std::string notice = storageNotice;
+        if (lockedGroupStore) {
+            if (!notice.empty()) {
+                notice += " ";
+            }
+            notice += ui::t("這筆拼單已由發起人結帳，不能再加餐點，", "This group was already checked out, ");
+        }
         switch (result) {
             case CartChangeResult::Ok:
                 if (!notice.empty()) {
                     notice += " ";
                 }
-                notice += ui::t("已加入購物車。", "Added to cart.");
+                notice += lockedGroupStore ? ui::t("已改加入你自己的購物車。", "so the item was added to your own cart.")
+                                           : ui::t("已加入購物車。", "Added to cart.");
                 if (!saveCustomerCarts()) {
                     notice += " " + cartStorageNotice();
                 }
@@ -2139,8 +2170,8 @@ void openCheckoutFeature(ui::Io& io) {
     refreshCartFiles();  // 進入時重新讀檔：看得到剛被別人加進拼單的狀態
     const common::User* user = account::currentUser();
     const GroupOrder* group = user == nullptr ? nullptr : groupOrders().forStudent(user->studentId);
-    // 發起人已經把拼單移到購物車：結帳走一般購物車結帳；其他人還是看拼單狀態
-    if (group != nullptr && !(group->checkedOut && group->creatorStudentId == user->studentId)) {
+    // 拼單已由發起人結帳：發起人和成員都不再算在拼單中，結帳走自己的購物車；還沒結帳的拼單才看拼單狀態
+    if (group != nullptr && !group->checkedOut) {
         runGroupOrderScreen(io);
         return;
     }

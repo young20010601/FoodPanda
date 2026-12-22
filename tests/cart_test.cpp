@@ -2160,3 +2160,47 @@ TEST(CartScreenTest, TwoWindowsCannotBuyTheSameAbandonedMeal) {
     ASSERT_TRUE(saved.load(fixture.dir / "abandoned_meals.txt", error)) << error;
     EXPECT_EQ(saved.find(offerId)->buyerStudentId, RESALE_BUYER.studentId);
 }
+
+// 拼單已由發起人結帳：成員不再算在拼單中，點同一家店的餐點進自己的購物車、按結帳走自己的購物車；
+// 拼單頁只剩退出（成員）／解散（發起人），沒有瀏覽菜單、管理餐點
+TEST(CartScreenTest, CheckedOutGroupNoLongerTrapsMembers) {
+    GroupCheckoutFixture fixture("foodpanda_group_checked_out_members_test");
+    ASSERT_NE(fixture.store, nullptr);
+    fixture.createGroup(true);
+    cart::registerCartFeatures(fixture.cartPath, fixture.groupPath, fixture.dir / "abandoned_meals.txt");
+    ASSERT_NE(fixture.run(GROUP_CREATOR, ui::Feature::MergeOrder, "4\n0\n0\n").find("拼單餐點已移到你的購物車"),
+              std::string::npos);
+
+    const std::string memberView = fixture.run(GROUP_MEMBER, ui::Feature::MergeOrder, "0\n");
+    EXPECT_EQ(memberView.find("管理我的拼單餐點"), std::string::npos);
+    EXPECT_EQ(memberView.find("」菜單／加入拼單餐點"), std::string::npos);
+    EXPECT_NE(memberView.find(" 退出拼單"), std::string::npos);
+    const std::string creatorView = fixture.run(GROUP_CREATOR, ui::Feature::MergeOrder, "0\n");
+    EXPECT_EQ(creatorView.find("管理我的拼單餐點"), std::string::npos);
+    EXPECT_NE(creatorView.find(" 解散拼單"), std::string::npos);
+
+    const std::string groupsBefore = common::readFile(fixture.groupPath).value_or("");
+    const std::string added = fixture.run(GROUP_MEMBER, ui::Feature::Cart, "0\n",
+                                          fixture.store->name + "｜" + fixture.items[1]->name);
+    EXPECT_NE(added.find("已改加入你自己的購物車"), std::string::npos);
+    EXPECT_NE(common::readFile(fixture.cartPath).value_or("").find(
+                  "I|B12902002|" + std::to_string(fixture.store->id) + "|" + std::to_string(fixture.items[1]->id) + "|1\n"),
+              std::string::npos);
+    EXPECT_EQ(common::readFile(fixture.groupPath).value_or(""), groupsBefore);
+
+    const std::string checkout = fixture.run(GROUP_MEMBER, ui::Feature::PlaceOrder, "0\n");
+    EXPECT_NE(checkout.find("🧾 結帳明細"), std::string::npos);
+    EXPECT_EQ(checkout.find("👥 多人拼單"), std::string::npos);
+}
+
+// 只買棄單：不用選小費，小費固定 $0，結帳畫面直接按 3 現金付款就成立
+TEST(CartScreenTest, AbandonedOnlyCheckoutSkipsTipStep) {
+    AbandonedScreenFixture fixture("foodpanda_abandoned_skip_tip_test");
+    listAndReserveAbandonedMeal();
+
+    const std::string paid = runFeature(RESALE_BUYER, ui::Feature::PlaceOrder, "3\n0\n");
+    EXPECT_NE(paid.find("小費：$0"), std::string::npos);
+    EXPECT_EQ(paid.find("尚未選擇"), std::string::npos);
+    EXPECT_NE(paid.find("請在面交時把錢交給原顧客"), std::string::npos);
+    EXPECT_EQ(customer_orders::orders().resalesOf(RESALE_BUYER.studentId).size(), 1u);
+}
