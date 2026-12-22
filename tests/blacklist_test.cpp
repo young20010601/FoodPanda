@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iterator>
 #include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -10,6 +11,11 @@
 #include <gtest/gtest.h>
 
 #include "blacklist/blacklist.h"
+#include "blacklist/screen.h"
+#include "menu/screen.h"
+#include "store_account/screen.h"
+#include "store_account/store_account.h"
+#include "ui/widgets.h"
 #include "schedule/schedule.h"
 
 namespace {
@@ -229,4 +235,41 @@ TEST(BlacklistTest, BrokenLineBlocksSavingInsteadOfDroppingOtherRecords) {
     std::ifstream in(file.path(), std::ios::binary);
     const std::string after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     EXPECT_EQ(after, broken);  // 原檔一個字都沒少
+}
+
+// 英文模式：奧客紀錄清單和顧客紀錄頁都是英文
+TEST(BlacklistScreenTest, ShowsEnglishInEnglishMode) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "foodpanda_blacklist_english_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    menu::catalog().load(dir / "stores.txt");
+    store_account::StoreAccountStore accounts(menu::catalog());
+    int skippedRows = 0;
+    std::string error;
+    ASSERT_TRUE(accounts.load(dir / "store_accounts.txt", skippedRows, error)) << error;
+    ASSERT_EQ(accounts.createAccount(1, "owner.one", "secret1"), store_account::Result::Ok);
+    std::istringstream loginInput("1\nowner.one\nsecret1\n");
+    std::ostringstream loginOutput;
+    ui::Io loginIo{loginInput, loginOutput};
+    ASSERT_TRUE(store_account::runStoreAccountScreen(loginIo, accounts));
+
+    ui::setLang(ui::Lang::En);
+    std::istringstream input("0\n");
+    std::ostringstream output;
+    ui::Io io{input, output};
+    blacklist::runBlacklistScreen(io);
+    std::istringstream recordInput("0\n");
+    std::ostringstream recordOutput;
+    ui::Io recordIo{recordInput, recordOutput};
+    blacklist::runCustomerRecordScreen(recordIo, "B12902001", "", "2026-12-22 12:00");
+    ui::setLang(ui::Lang::Zh);
+    store_account::logout();
+    std::filesystem::remove_all(dir);
+
+    EXPECT_NE(output.str().find("Problem-customer records"), std::string::npos);
+    EXPECT_EQ(output.str().find("奧客"), std::string::npos);
+    EXPECT_NE(recordOutput.str().find("Alias: None"), std::string::npos);
+    EXPECT_NE(recordOutput.str().find("No behavior records yet."), std::string::npos);
+    EXPECT_NE(recordOutput.str().find("Add a record"), std::string::npos);
+    EXPECT_EQ(recordOutput.str().find("奧客"), std::string::npos);
 }
