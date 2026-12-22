@@ -2183,6 +2183,7 @@ TEST(CartScreenTest, CheckedOutGroupNoLongerTrapsMembers) {
     const std::string added = fixture.run(GROUP_MEMBER, ui::Feature::Cart, "0\n",
                                           fixture.store->name + "｜" + fixture.items[1]->name);
     EXPECT_NE(added.find("已改加入你自己的購物車"), std::string::npos);
+    EXPECT_EQ(added.find("不能再加餐點， "), std::string::npos);  // 中文不會在逗號後多一個空白
     EXPECT_NE(common::readFile(fixture.cartPath).value_or("").find(
                   "I|B12902002|" + std::to_string(fixture.store->id) + "|" + std::to_string(fixture.items[1]->id) + "|1\n"),
               std::string::npos);

@@ -2096,7 +2096,7 @@ void addSelectedMenuItem(ui::Io& io, CustomerCart& customerCart, const std::stri
             if (!notice.empty()) {
                 notice += " ";
             }
-            notice += ui::t("這筆拼單已由發起人結帳，不能再加餐點，", "This group was already checked out, ");
+            notice += ui::t("這筆拼單已由發起人結帳，不能再加餐點。", "This group was already checked out, ");
         }
         switch (result) {
             case CartChangeResult::Ok:
