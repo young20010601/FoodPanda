@@ -725,7 +725,10 @@ std::size_t shownDepth = 0;
 // 一個 runScreen 在路徑上的範圍：進來時加標題、決定要不要顯示導覽列，離開時（任何 return）還原
 class PageScope {
 public:
-    explicit PageScope(const PageTitle& title) : ownsTitle_(!title.zh.empty()), outerShownDepth_(shownDepth) {
+    // 標題跟路徑最後一層一樣（例如功能名稱「美食轉盤」裡第一頁也叫「美食轉盤」）時不重複加
+    explicit PageScope(const PageTitle& title)
+        : ownsTitle_(!title.zh.empty() && (pathStack.empty() || pathStack.back().zh != title.zh)),
+          outerShownDepth_(shownDepth) {
         if (ownsTitle_) {
             pathStack.push_back(title);
         }
@@ -874,6 +877,16 @@ std::string lastUpdatedText() {
     return t("最後更新 ", "Updated ") + text;
 }
 
+namespace {
+
+// 切換語言後重畫：保留原本的時間，只把前面的字換成目前的語言
+std::string relabelUpdated(const std::string& updated) {
+    const std::size_t space = updated.rfind(' ');
+    return space == std::string::npos ? updated : t("最後更新 ", "Updated ") + updated.substr(space + 1);
+}
+
+}  // namespace
+
 void setDeliveryCountdownVisible(bool visible) {
     countdownVisible = visible;
     lastDelivery = {};
@@ -952,9 +965,11 @@ void runScreenLoop(Io& io, const std::function<Block(Hotkeys&)>& render, const P
                                          : line->substr(first, line->find_last_not_of(" \t") - first + 1);
             if (text == "L" || text == "l") {
                 setLang(lang() == Lang::Zh ? Lang::En : Lang::Zh);
+                updated = relabelUpdated(updated);  // 時間不變，只換「最後更新／Updated」的語言
                 continue;
             }
-            if (!choice) {
+            // 不是畫面上的號碼（例如搜尋「85」找 85度C）也當文字；0 仍是返回
+            if (!choice || *choice < 0 || *choice > static_cast<int>(keys.size())) {
                 onText(io, text);
                 continue;
             }
@@ -962,6 +977,7 @@ void runScreenLoop(Io& io, const std::function<Block(Hotkeys&)>& render, const P
             const auto letter = line->find_first_not_of(" \t");
             if (letter != std::string::npos && (line->at(letter) == 'L' || line->at(letter) == 'l')) {
                 setLang(lang() == Lang::Zh ? Lang::En : Lang::Zh);
+                updated = relabelUpdated(updated);  // 時間不變，只換「最後更新／Updated」的語言
                 continue;
             }
         }

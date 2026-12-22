@@ -62,10 +62,12 @@ bool isBackendFeature(Feature feature) {
 // 進入功能時把「功能名稱」和「選中的項目」加進頁面路徑（麵包屑），離開功能（任何 return）時移除
 class FeatureCrumbs {
 public:
-    FeatureCrumbs(Feature feature, const std::string& item) : count_(item.empty() ? 1 : 2) {
+    // 「店名｜餐點」是加入購物車用的選擇，不是一頁，導覽列不放餐點名稱
+    FeatureCrumbs(Feature feature, const std::string& item)
+        : count_(item.empty() || item.find("｜") != std::string::npos ? 1 : 2) {
         const FeatureName name = featureName(feature);
         pushPageTitle({name.zh, name.en});
-        if (!item.empty()) {
+        if (count_ == 2) {
             pushPageTitle({item, item});
         }
     }

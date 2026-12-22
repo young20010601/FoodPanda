@@ -28,6 +28,7 @@
 #include "schedule/screen.h"
 #include "search/screen.h"
 #include "store_account/screen.h"
+#include "ui/widgets.h"
 
 int main() {
     // 主選單（選擇前台或後台）由 ui 模組負責；各模組用 ui::registerFeature 接上功能
@@ -61,5 +62,5 @@ int main() {
     schedule::submitDueReservations();
     ui::Io io{std::cin, std::cout};
     ui::runApp(io);
-    std::cout << "再見！\n";
+    std::cout << ui::t("再見！", "Goodbye!") << '\n';
 }
