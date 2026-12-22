@@ -84,7 +84,7 @@ void addNotice(ui::Block& content, const std::string& notice, bool ok) {
 void runThreadScreen(ui::Io& io, int storeId, int storeOrderId) {
     std::string notice;
     bool noticeOk = true;
-    const std::string id = "#" + std::to_string(storeOrderId);
+    const std::string id = ui::t("店家訂單 #", "Store order #") + std::to_string(storeOrderId);
     ui::runScreen(
         io,
         [&](ui::Hotkeys& keys) {
@@ -205,7 +205,7 @@ const ui::PageTitle CUSTOMER_TITLE{"📩 店家訊息", "📩 Messages"};
 void runCustomerThreadScreen(ui::Io& io, const std::string& studentId, int storeOrderId) {
     std::string notice;
     bool noticeOk = true;
-    const std::string id = "#" + std::to_string(storeOrderId);
+    const std::string id = ui::t("店家訂單 #", "Store order #") + std::to_string(storeOrderId);
     ui::runScreen(
         io,
         [&](ui::Hotkeys& keys) {
@@ -319,7 +319,7 @@ void runStoreMessagesScreen(ui::Io& io, const std::string& studentId) {
                 [&studentId, storeOrderId](ui::Io& in) { runCustomerThreadScreen(in, studentId, storeOrderId); });
             row += thread.unread > 0 ? " " + ui::paint("●", ui::color::RED) + " " : "   ";
             row += ui::paint(thread.store->storeName, ui::color::BOLD) + "  " +
-                   ui::paint("#" + std::to_string(storeOrderId), ui::color::GRAY) + "  " +
+                   ui::paint(ui::t("店家訂單 #", "Store order #") + std::to_string(storeOrderId), ui::color::GRAY) + "  " +
                    ui::paint(statusText(thread.store->status), ui::color::BLUE) + "  ";
             if (thread.unread > 0) {
                 row += ui::paint(ui::t("未讀 ", "Unread ") + std::to_string(thread.unread), ui::color::RED);
@@ -367,7 +367,7 @@ void runCustomerChatScreen(ui::Io& io, std::optional<int> storeId) {
             const int storeOrderId = thread.store->id;
             std::string row = keys.add([id, storeOrderId](ui::Io& in) { runThreadScreen(in, id, storeOrderId); });
             row += thread.unread > 0 ? " " + ui::paint("●", ui::color::RED) + " " : "   ";
-            row += ui::paint("#" + std::to_string(storeOrderId), ui::color::BOLD) + "  " +
+            row += ui::paint(ui::t("店家訂單 #", "Store order #") + std::to_string(storeOrderId), ui::color::BOLD) + "  " +
                    ui::paint(statusText(thread.store->status), ui::color::BLUE) + "  " +
                    nicknameOf(thread.order->studentId) + "  " + accept_orders::itemSummary(*thread.store) + "  ";
             if (thread.unread > 0) {
