@@ -385,6 +385,20 @@ void runCustomerOrders(ui::Io& io, OrderStore& store, const schedule::Clock& clo
                           }) +
                           " " + ui::t("設定／修改月上限", "Set / change monthly limit"));
 
+        // 棄單轉賣是面交、不經過店家，沒有訂單編號：只列一行，不能點進明細
+        const std::vector<const ResaleRecord*> resales = store.resalesOf(studentId);
+        if (!resales.empty()) {
+            content.push_back("");
+        }
+        for (const ResaleRecord* resale : resales) {
+            const bool bought = resale->buyerStudentId == studentId;
+            content.push_back((bought ? ui::t("購買棄單", "Bought abandoned meal")
+                                      : ui::t("棄單已轉賣", "Abandoned meal resold")) +
+                              "  " + resale->soldAt + "  " + resale->storeName + "｜" + resale->itemName + "  " +
+                              (bought ? money(resale->amount) + ui::t("（面交）", " (hand-over)")
+                                      : ui::t("退回 ", "refunded ") + money(resale->amount)));
+        }
+
         const std::vector<const OrderRecord*> history = store.of(studentId);
         if (history.empty()) {
             content.push_back("");

@@ -2026,3 +2026,137 @@ TEST(CartScreenTest, MovingGroupToCartWhileMemberAddsLosesAndDuplicatesNothing) 
         EXPECT_EQ(name.find(".tmp"), std::string::npos) << name;
     }
 }
+
+namespace {
+
+const common::User RESALE_SELLER{"B12902001", "顧客甲", "資工系"};
+const common::User RESALE_BUYER{"B12902002", "顧客乙", "資工系"};
+
+std::string runFeature(const common::User& user, ui::Feature feature, const std::string& keys,
+                       const std::string& selection = {}) {
+    account::setCurrentUser(user);
+    std::istringstream input(keys);
+    std::ostringstream output;
+    ui::Io io{input, output};
+    ui::openFeature(io, feature, selection);
+    return output.str();
+}
+
+// 甲今天訂了第一家店的第一個餐點（店家已接單）並刊登成棄單，乙買下放進購物車
+void listAndReserveAbandonedMeal() {
+    account::setCurrentUser(RESALE_SELLER);
+    placeOrder(RESALE_SELLER.studentId, today(), 1, true);
+    EXPECT_NE(runAbandonedScreen("1\n1\n1\n0\n").find("餐點已刊登"), std::string::npos);
+    account::setCurrentUser(RESALE_BUYER);
+    EXPECT_NE(runAbandonedScreen("1\n1\n0\n").find("加入購物車並保留"), std::string::npos);
+}
+
+int spentToday(const std::string& studentId) {
+    customer_orders::SpendingSummary summary;
+    std::string error;
+    EXPECT_TRUE(customer_orders::orders().spendingSummary(studentId, schedule::nowTaipei(), summary, error)) << error;
+    return summary.today;
+}
+
+}  // namespace
+
+// 只買棄單：面交、不收運費和小費；不會再給原店家一張重做訂單，錢算進乙的消費、退給甲；
+// 兩邊的訂單紀錄看得到（中英文）
+TEST(CartScreenTest, BuyingOnlyAbandonedMealsIsAResaleWithoutStoreOrder) {
+    AbandonedScreenFixture fixture("foodpanda_abandoned_resale_only_test");
+    const common::Store& store = menu::catalog().stores().front();
+    const common::MenuItem& item = store.items.front();
+    const int price = cart::abandonedMealPrice(item.price);
+    listAndReserveAbandonedMeal();
+
+    // 小費不是 0 時不付款（選小費 10、現金付款），什麼都不記
+    const std::string tipped = runFeature(RESALE_BUYER, ui::Feature::PlaceOrder, "1\n10\n3\n0\n");
+    EXPECT_NE(tipped.find("只買棄單是面交，不收小費"), std::string::npos);
+    EXPECT_TRUE(customer_orders::orders().resalesOf(RESALE_BUYER.studentId).empty());
+
+    // 小費 0、現金付款
+    const std::string paid = runFeature(RESALE_BUYER, ui::Feature::PlaceOrder, "1\n0\n3\n0\n");
+    EXPECT_NE(paid.find("棄單餐點由原顧客親手面交"), std::string::npos);
+    EXPECT_NE(paid.find("運費 $0"), std::string::npos);
+    EXPECT_NE(paid.find("請在面交時把錢交給原顧客"), std::string::npos);
+    EXPECT_EQ(customer_orders::orders().ofStore(store.id).size(), 1u);  // 只有甲原本那張，沒有 8 折重做訂單
+    EXPECT_TRUE(customer_orders::orders().of(RESALE_BUYER.studentId).empty());
+    ASSERT_EQ(customer_orders::orders().resalesOf(RESALE_BUYER.studentId).size(), 1u);
+    EXPECT_EQ(customer_orders::orders().resalesOf(RESALE_BUYER.studentId).front()->amount, price);
+    EXPECT_EQ(spentToday(RESALE_BUYER.studentId), price);
+    EXPECT_EQ(spentToday(RESALE_SELLER.studentId), item.price - price);
+
+    const std::string buyerHistory = runFeature(RESALE_BUYER, ui::Feature::OrderHistory, "0\n");
+    EXPECT_NE(buyerHistory.find("購買棄單"), std::string::npos);
+    EXPECT_NE(buyerHistory.find(item.name + "  $" + std::to_string(price) + "（面交）"), std::string::npos);
+    const std::string sellerHistory = runFeature(RESALE_SELLER, ui::Feature::OrderHistory, "0\n");
+    EXPECT_NE(sellerHistory.find("棄單已轉賣"), std::string::npos);
+    EXPECT_NE(sellerHistory.find("退回 $" + std::to_string(price)), std::string::npos);
+    ui::setLang(ui::Lang::En);
+    EXPECT_NE(runFeature(RESALE_BUYER, ui::Feature::OrderHistory, "0\n").find("Bought abandoned meal"),
+              std::string::npos);
+    EXPECT_NE(runFeature(RESALE_SELLER, ui::Feature::OrderHistory, "0\n").find("Abandoned meal resold"),
+              std::string::npos);
+}
+
+// 棄單和別家店的一般餐點一起結帳：一般餐點照原本外送、收運費，棄單照樣不進原店家的訂單
+TEST(CartScreenTest, AbandonedMealWithRegularItemsOnlyDeliversRegularItems) {
+    AbandonedScreenFixture fixture("foodpanda_abandoned_resale_mixed_test");
+    const common::Store& store = menu::catalog().stores().front();
+    const common::Store* other = nullptr;
+    const common::MenuItem* otherItem = nullptr;
+    for (const common::Store& candidate : menu::catalog().stores()) {
+        for (const common::MenuItem& candidateItem : candidate.items) {
+            if (candidate.id != store.id && otherItem == nullptr && candidateItem.stock != 0) {
+                other = &candidate;
+                otherItem = &candidateItem;
+            }
+        }
+    }
+    ASSERT_NE(otherItem, nullptr);
+    ASSERT_LT(store.id, other->id);  // 結帳畫面店家照編號排：1 小費、2 第一家備註、3 第二家備註、4 現金
+    listAndReserveAbandonedMeal();
+    EXPECT_NE(runFeature(RESALE_BUYER, ui::Feature::Cart, "0\n", other->name + "｜" + otherItem->name).find("已加入購物車"),
+              std::string::npos);
+
+    runFeature(RESALE_BUYER, ui::Feature::PlaceOrder, "1\n0\n4\n0\n");
+    EXPECT_EQ(customer_orders::orders().ofStore(store.id).size(), 1u);
+    const std::vector<const customer_orders::OrderRecord*> mine = customer_orders::orders().of(RESALE_BUYER.studentId);
+    ASSERT_EQ(mine.size(), 1u);
+    ASSERT_EQ(mine.front()->stores.size(), 1u);
+    const customer_orders::StoreOrder& delivered = mine.front()->stores.front();
+    EXPECT_EQ(delivered.storeId, other->id);
+    ASSERT_EQ(delivered.items.size(), 1u);
+    EXPECT_EQ(delivered.items.front().itemId, otherItem->id);
+    EXPECT_GT(delivered.deliveryFee, 0);
+    EXPECT_EQ(mine.front()->totalPaid, otherItem->price + delivered.deliveryPayable);
+    EXPECT_EQ(customer_orders::orders().resalesOf(RESALE_BUYER.studentId).size(), 1u);
+    EXPECT_EQ(spentToday(RESALE_BUYER.studentId),
+              otherItem->price + delivered.deliveryPayable + cart::abandonedMealPrice(store.items.front().price));
+}
+
+// 兩個顧客視窗搶同一份棄單：乙先買下，丙的視窗（手上是舊資料）上鎖重讀後再買會失敗
+TEST(CartScreenTest, TwoWindowsCannotBuyTheSameAbandonedMeal) {
+    AbandonedScreenFixture fixture("foodpanda_abandoned_resale_two_windows_test");
+    account::setCurrentUser(RESALE_SELLER);
+    placeOrder(RESALE_SELLER.studentId, today(), 1, true);
+    EXPECT_NE(runAbandonedScreen("1\n1\n1\n0\n").find("餐點已刊登"), std::string::npos);
+
+    cart::AbandonedMealStore otherWindow;
+    std::string error;
+    ASSERT_TRUE(otherWindow.load(fixture.dir / "abandoned_meals.txt", error)) << error;
+    ASSERT_EQ(otherWindow.offers().size(), 1u);
+    const int offerId = otherWindow.offers().front().id;
+
+    account::setCurrentUser(RESALE_BUYER);
+    EXPECT_NE(runAbandonedScreen("1\n1\n0\n").find("加入購物車並保留"), std::string::npos);
+    {
+        const auto lock = common::FileLock::acquire(fixture.dir / "abandoned_meals.txt");
+        ASSERT_TRUE(lock.has_value());
+        otherWindow.reload();
+        EXPECT_EQ(otherWindow.purchase(offerId, "B12902003"), cart::AbandonedMealResult::NotAvailable);
+    }
+    cart::AbandonedMealStore saved;
+    ASSERT_TRUE(saved.load(fixture.dir / "abandoned_meals.txt", error)) << error;
+    EXPECT_EQ(saved.find(offerId)->buyerStudentId, RESALE_BUYER.studentId);
+}

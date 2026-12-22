@@ -28,6 +28,7 @@ constexpr std::size_t ORDER_FIELDS = 12;
 constexpr std::size_t STORE_ORDER_FIELDS = 12;
 constexpr std::size_t ITEM_FIELDS = 6;
 constexpr std::size_t BUDGET_FIELDS = 3;
+constexpr std::size_t RESALE_FIELDS = 8;
 
 std::vector<std::string> split(const std::string& line) {
     std::vector<std::string> fields;
@@ -239,6 +240,26 @@ bool parseItem(const std::vector<std::string>& fields, int& storeOrderId, OrderL
     return storeOrderId > 0;
 }
 
+bool validResale(const ResaleRecord& resale) {
+    return resale.abandonedMealId > 0 && account::isValidStudentId(resale.buyerStudentId) &&
+           account::isValidStudentId(resale.sellerStudentId) && resale.buyerStudentId != resale.sellerStudentId &&
+           schedule::parseTime(resale.soldAt).has_value() && menu::isValidName(resale.storeName) &&
+           menu::isValidName(resale.itemName) && resale.amount > 0;
+}
+
+bool parseResale(const std::vector<std::string>& fields, ResaleRecord& resale) {
+    if (fields.size() != RESALE_FIELDS || fields[0] != "R" || !parseInt(fields[1], resale.abandonedMealId) ||
+        !parseInt(fields[5], resale.amount)) {
+        return false;
+    }
+    resale.buyerStudentId = fields[2];
+    resale.sellerStudentId = fields[3];
+    resale.soldAt = fields[4];
+    resale.storeName = fields[6];
+    resale.itemName = fields[7];
+    return validResale(resale);
+}
+
 bool writeOrder(std::ostream& output, const OrderRecord& order) {
     output << "O|" << order.id << '|' << order.studentId << '|' << order.orderedAt << '|'
            << paymentMethodText(order.paymentMethod) << '|' << order.itemSubtotal << '|' << order.deliveryFee << '|'
@@ -273,6 +294,7 @@ bool OrderStore::load(const std::filesystem::path& path, std::string& error) {
     common::retire(orders_);  // 畫面可能還拿著舊訂單的指標：留到回首頁才釋放
     orders_.clear();
     monthlyBudgets_.clear();
+    resales_.clear();
     nextId_ = 1;
     ready_ = false;
     error.clear();
@@ -325,6 +347,8 @@ bool OrderStore::load(const std::filesystem::path& path, std::string& error) {
     std::map<int, std::size_t> expectedStoreCounts;
     std::set<int> ids;
     std::map<std::string, int> parsedBudgets;
+    std::vector<ResaleRecord> parsedResales;
+    std::set<int> resaleMealIds;
     int maxId = 0;
     std::size_t lineNumber = 1;
     while (std::getline(input, line)) {
@@ -370,6 +394,12 @@ bool OrderStore::load(const std::filesystem::path& path, std::string& error) {
                     store.items.push_back(std::move(item));
                 }
             }
+        } else if (!fields.empty() && fields[0] == "R") {
+            ResaleRecord resale;
+            valid = parseResale(fields, resale) && resaleMealIds.insert(resale.abandonedMealId).second;
+            if (valid) {
+                parsedResales.push_back(std::move(resale));
+            }
         } else if (!fields.empty() && fields[0] == "B") {
             int amount = 0;
             valid = fields.size() == BUDGET_FIELDS && account::isValidStudentId(fields[1]) &&
@@ -403,6 +433,7 @@ bool OrderStore::load(const std::filesystem::path& path, std::string& error) {
 
     orders_ = std::move(parsedOrders);
     monthlyBudgets_ = std::move(parsedBudgets);
+    resales_ = std::move(parsedResales);
     nextId_ = nextId;
     ready_ = true;
     snapshot_ = snapshot;
@@ -434,6 +465,11 @@ bool OrderStore::save(std::string& error) const {
     }
     for (const auto& [studentId, amount] : monthlyBudgets_) {
         output << "B|" << studentId << '|' << amount << '\n';
+    }
+    for (const ResaleRecord& resale : resales_) {
+        output << "R|" << resale.abandonedMealId << '|' << resale.buyerStudentId << '|' << resale.sellerStudentId
+               << '|' << resale.soldAt << '|' << resale.amount << '|' << resale.storeName << '|' << resale.itemName
+               << '\n';
     }
     // 先寫暫存檔再整個換掉，另一個視窗不會讀到寫一半的檔
     if (!common::writeFileAtomically(path_, output.str())) {
@@ -667,6 +703,49 @@ bool OrderStore::markDelivering(int storeOrderId, int storeId, std::string& erro
     return false;
 }
 
+bool OrderStore::recordResale(const ResaleRecord& resale, std::string& error) {
+    error.clear();
+    if (!ready_) {
+        error = "顧客訂單資料尚未成功載入。";
+        return false;
+    }
+    const auto lock = common::FileLock::acquire(path_);
+    if (!lock) {
+        error = BUSY_MESSAGE;
+        return false;
+    }
+    if (!reloadLocked(error)) {
+        return false;
+    }
+    if (!validResale(resale)) {
+        error = "棄單轉賣資料不正確。";
+        return false;
+    }
+    // 鎖內重讀後才檢查：兩個視窗同時記同一份棄單，只有一筆會成功
+    if (std::any_of(resales_.begin(), resales_.end(), [&resale](const ResaleRecord& existing) {
+            return existing.abandonedMealId == resale.abandonedMealId;
+        })) {
+        error = "這份棄單已經轉賣過了。";
+        return false;
+    }
+    resales_.push_back(resale);
+    if (!save(error)) {
+        resales_.pop_back();
+        return false;
+    }
+    return true;
+}
+
+std::vector<const ResaleRecord*> OrderStore::resalesOf(const std::string& studentId) const {
+    std::vector<const ResaleRecord*> result;
+    for (auto it = resales_.rbegin(); it != resales_.rend(); ++it) {
+        if (it->buyerStudentId == studentId || it->sellerStudentId == studentId) {
+            result.push_back(&*it);
+        }
+    }
+    return result;
+}
+
 bool OrderStore::setMonthlyBudget(const std::string& studentId, int amount, std::string& error) {
     error.clear();
     if (!ready_) {
@@ -805,6 +884,30 @@ bool OrderStore::spendingSummary(const std::string& studentId, schedule::Minutes
             return false;
         }
     }
+    // 棄單轉賣：買家多一筆支出；原顧客那筆當成退款扣掉（只扣到 0）
+    SpendingSummary refunds;
+    for (const ResaleRecord& resale : resales_) {
+        const bool buyer = resale.buyerStudentId == studentId;
+        if (!buyer && resale.sellerStudentId != studentId) {
+            continue;
+        }
+        const std::optional<schedule::Minutes> soldAt = schedule::parseTime(resale.soldAt);
+        if (!soldAt) {
+            error = "棄單轉賣日期格式錯誤，無法計算支出。";
+            return false;
+        }
+        SpendingSummary& target = buyer ? summary : refunds;
+        const std::chrono::local_days day = std::chrono::floor<std::chrono::days>(*soldAt);
+        if ((day == today && !addAmount(resale.amount, target.today)) ||
+            (day >= weekStart && day < weekEnd && !addAmount(resale.amount, target.thisWeek)) ||
+            (*soldAt >= monthStart && *soldAt < nextMonthStart && !addAmount(resale.amount, target.thisMonth))) {
+            error = "棄單轉賣金額超出可計算範圍。";
+            return false;
+        }
+    }
+    summary.today = std::max(summary.today - refunds.today, 0);
+    summary.thisWeek = std::max(summary.thisWeek - refunds.thisWeek, 0);
+    summary.thisMonth = std::max(summary.thisMonth - refunds.thisMonth, 0);
     return true;
 }
 

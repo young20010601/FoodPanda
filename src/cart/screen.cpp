@@ -549,7 +549,11 @@ std::vector<DeliveryCharge> deliveryCharges(const std::vector<CartLine>& items) 
         if (store == nullptr) {
             continue;
         }
-        const int fee = store->area == "溫州街" || store->area == "公館" ? 15 : 25;
+        // 棄單餐點是原顧客面交，不外送：這家店只有棄單餐點時不收運費
+        const bool delivered = std::any_of(items.begin(), items.end(), [storeId](const CartLine& line) {
+            return line.storeId == storeId && line.abandonedMealId == 0;
+        });
+        const int fee = !delivered ? 0 : store->area == "溫州街" || store->area == "公館" ? 15 : 25;
         charges.push_back({storeId, fee});
     }
     return charges;
@@ -779,6 +783,14 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         notice = pricingErrorMessage(pricing.error);
         return;
     }
+    // 棄單餐點是轉賣：原顧客面交，不進店家訂單。只買棄單時沒有外送員，不收小費
+    const bool delivered = std::any_of(customerCart.cart.items().begin(), customerCart.cart.items().end(),
+                                       [](const CartLine& line) { return line.abandonedMealId == 0; });
+    if (!delivered && tipAmount > 0) {
+        notice = ui::t("只買棄單是面交，不收小費；請把小費改成 0。",
+                       "Abandoned meals are handed over in person, so there is no tip; set the tip to 0.");
+        return;
+    }
     const std::optional<int> amount =
         payment::totalWithTip(pricing.quote->amountDue, tipAmount);
     if (!amount) {
@@ -842,20 +854,33 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         return;
     }
 
+    // 棄單餐點不進店家訂單（原顧客面交，店家不用重做）：店家訂單只算外送的一般餐點，棄單另外記成轉賣
+    std::map<int, int> deliveredSubtotals;  // 店家編號 → 一般餐點小計；findBestPrice 已確認不會溢位
+    int resaleTotal = 0;
+    for (const CartLine& line : customerCart.cart.items()) {
+        (line.abandonedMealId == 0 ? deliveredSubtotals[line.storeId] : resaleTotal) += line.unitPrice * line.quantity;
+    }
+    const std::string paidAt = schedule::formatTime(schedule::nowTaipei());
     customer_orders::OrderRecord order;
     order.studentId = user->studentId;
-    order.orderedAt = schedule::formatTime(schedule::nowTaipei());
+    order.orderedAt = paidAt;
     order.paymentMethod = method;
-    order.itemSubtotal = pricing.quote->itemSubtotal;
+    order.itemSubtotal = pricing.quote->itemSubtotal - resaleTotal;
     order.deliveryFee = pricing.quote->deliveryFee;
     order.itemDiscount = pricing.quote->itemDiscount;
     order.deliveryDiscount = pricing.quote->deliveryDiscount;
     order.tip = tipAmount;
-    order.totalPaid = *amount;
+    order.totalPaid = *amount - resaleTotal;
+    std::vector<std::size_t> deliveredStores;  // quote.stores 裡有一般餐點的店
+    for (std::size_t i = 0; i < pricing.quote->stores.size(); ++i) {
+        if (deliveredSubtotals.contains(pricing.quote->stores[i].storeId)) {
+            deliveredStores.push_back(i);
+        }
+    }
     std::vector<int> storeIds;
     std::vector<int> itemSubtotals;
     std::vector<std::size_t> discountStoreIndexes;
-    for (std::size_t i = 0; i < pricing.quote->stores.size(); ++i) {
+    for (std::size_t i : deliveredStores) {
         const StoreQuote& quote = pricing.quote->stores[i];
         if (!pricing.quote->itemDiscountStoreIds.empty() &&
             std::find(pricing.quote->itemDiscountStoreIds.begin(),
@@ -864,7 +889,7 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
             continue;
         }
         storeIds.push_back(quote.storeId);
-        itemSubtotals.push_back(quote.itemSubtotal);
+        itemSubtotals.push_back(deliveredSubtotals.at(quote.storeId));
         discountStoreIndexes.push_back(i);
     }
     const std::vector<int> allocatedDiscounts =
@@ -873,22 +898,25 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
     for (std::size_t i = 0; i < allocatedDiscounts.size(); ++i) {
         storeItemDiscounts[discountStoreIndexes[i]] = allocatedDiscounts[i];
     }
+    std::vector<int> tipStoreIds;
     std::vector<int> storeTipWeights;
-    for (std::size_t i = 0; i < pricing.quote->stores.size(); ++i) {
+    for (std::size_t i : deliveredStores) {
         const StoreQuote& quote = pricing.quote->stores[i];
-        storeTipWeights.push_back(quote.itemSubtotal - storeItemDiscounts[i] + quote.deliveryPayable);
+        tipStoreIds.push_back(quote.storeId);
+        storeTipWeights.push_back(deliveredSubtotals.at(quote.storeId) - storeItemDiscounts[i] + quote.deliveryPayable);
     }
-    const std::vector<int> storeTips = allocateProportionally(tipAmount, storeTipWeights, storeIds);
-    for (std::size_t i = 0; i < pricing.quote->stores.size(); ++i) {
+    const std::vector<int> storeTips = allocateProportionally(tipAmount, storeTipWeights, tipStoreIds);
+    for (std::size_t k = 0; k < deliveredStores.size(); ++k) {
+        const std::size_t i = deliveredStores[k];
         const StoreQuote& quote = pricing.quote->stores[i];
         customer_orders::StoreOrder storeOrder;
         storeOrder.storeId = quote.storeId;
         storeOrder.storeName = quote.storeName;
-        storeOrder.itemSubtotal = quote.itemSubtotal;
+        storeOrder.itemSubtotal = deliveredSubtotals.at(quote.storeId);
         storeOrder.deliveryFee = quote.deliveryFee;
         storeOrder.deliveryPayable = quote.deliveryPayable;
         storeOrder.itemDiscount = storeItemDiscounts[i];
-        storeOrder.tip = storeTips[i];
+        storeOrder.tip = storeTips[k];
         const std::int64_t storeTotal = static_cast<std::int64_t>(storeOrder.itemSubtotal) -
                                         storeOrder.itemDiscount + storeOrder.deliveryPayable + storeOrder.tip;
         if (storeTotal < 0 || storeTotal > std::numeric_limits<int>::max()) {
@@ -898,7 +926,7 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         }
         storeOrder.totalPaid = static_cast<int>(storeTotal);
         for (const CartLine& line : customerCart.cart.items()) {
-            if (line.storeId == quote.storeId) {
+            if (line.storeId == quote.storeId && line.abandonedMealId == 0) {
                 storeOrder.items.push_back(
                     {line.itemId, line.itemName, line.unitPrice, line.quantity});
             }
@@ -906,19 +934,40 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
         order.stores.push_back(std::move(storeOrder));
     }
 
-    const std::optional<int> orderId = customer_orders::orders().add(std::move(order), orderError);
-    if (!orderId) {
-        notice = ui::t("模擬付款成功，但訂單紀錄無法保存；購物車保留。請先確認資料檔，不要再次結帳。",
-                       "The simulated payment succeeded, but the order could not be saved. The cart was kept; "
-                       "check the data file and do not check out again.") +
-                 " " + orderError;
-        return;
+    // 只買棄單時沒有店家訂單，不呼叫 add
+    std::optional<int> orderId;
+    if (!order.stores.empty()) {
+        orderId = customer_orders::orders().add(std::move(order), orderError);
+        if (!orderId) {
+            notice = ui::t("模擬付款成功，但訂單紀錄無法保存；購物車保留。請先確認資料檔，不要再次結帳。",
+                           "The simulated payment succeeded, but the order could not be saved. The cart was kept; "
+                           "check the data file and do not check out again.") +
+                     " " + orderError;
+            return;
+        }
+    }
+
+    // 棄單：記成轉賣（算進買家的消費、退給原顧客）；同一份棄單 recordResale 只會記一次
+    std::string resaleNotice;
+    for (const CartLine& line : customerCart.cart.items()) {
+        if (line.abandonedMealId == 0) {
+            continue;
+        }
+        const AbandonedMealOffer* offer = abandonedMeals().find(line.abandonedMealId);
+        std::string resaleError;
+        if (offer == nullptr ||
+            !customer_orders::orders().recordResale({line.abandonedMealId, user->studentId, offer->sellerStudentId,
+                                                     paidAt, line.storeName, line.itemName, line.unitPrice},
+                                                    resaleError)) {
+            resaleNotice += " " + ui::t("但棄單「", "The resale of ") + line.itemName +
+                            ui::t("」的轉賣紀錄沒有存到。", " was not recorded.") + resaleError;
+        }
     }
 
     // 訂單已經成立，才存備註：add 回傳的是交易編號，備註要用每家店的逐店訂單編號。
     // 備註存失敗不影響訂單，只在結果裡提醒，不要讓顧客重新結帳
-    std::string noteNotice;
-    if (const customer_orders::OrderRecord* saved = customer_orders::orders().find(*orderId)) {
+    std::string noteNotice = resaleNotice;
+    if (const customer_orders::OrderRecord* saved = orderId ? customer_orders::orders().find(*orderId) : nullptr) {
         for (const customer_orders::StoreOrder& store : saved->stores) {
             const auto note = notes.find(store.storeId);
             if (note == notes.end() || note->second.empty()) {
@@ -930,19 +979,21 @@ void completeCheckoutPayment(ui::Io& io, CustomerCart& customerCart,
                               ui::t("」的備註沒有存到。", " was not saved.");
             }
         }
-    } else if (std::any_of(notes.begin(), notes.end(), [](const auto& entry) { return !entry.second.empty(); })) {
-        noteNotice = " " + ui::t("但備註沒有存到。", "The notes were not saved.");
+    } else if (orderId && std::any_of(notes.begin(), notes.end(), [](const auto& entry) { return !entry.second.empty(); })) {
+        noteNotice += " " + ui::t("但備註沒有存到。", "The notes were not saved.");
     }
 
-    const bool rankingUpdated = ranking::recordOrder(*user);
+    const bool rankingUpdated = !orderId || ranking::recordOrder(*user);  // 只買棄單不算一筆店家訂單
     std::string lockNotice;
     const auto locks = lockCartFiles(lockNotice);  // 搶不到鎖時跟存檔失敗一樣，提醒不要重複結帳
     customerCart.cart.clear();
     const bool cartSaved = locks && saveCustomerCarts();
     // 現金是外送員到了才收，不能寫「付款成功」；只改顯示文字，訂單狀態照舊
     notice = (method == payment::PaymentMethod::Cash
-                  ? ui::t("已選擇現金付款，請在外送員抵達時進行現金付款。",
-                          "Cash payment selected. Please pay the courier in cash on arrival.")
+                  ? (delivered ? ui::t("已選擇現金付款，請在外送員抵達時進行現金付款。",
+                                       "Cash payment selected. Please pay the courier in cash on arrival.")
+                               : ui::t("已選擇現金付款，請在面交時把錢交給原顧客。",
+                                       "Cash payment selected. Pay the original customer at the hand-over."))
                   : payment::paymentErrorMessage(payment::PaymentError::None)) +
              noteNotice;
     const std::string budgetNotice = customer_orders::budgetAlert(user->studentId, schedule::nowTaipei());
@@ -1160,6 +1211,16 @@ ui::Block renderCheckout(CustomerCart& customerCart, ui::Hotkeys& keys, std::str
             for (std::size_t i = 0; i < noteLines.size(); ++i) {
                 content.push_back((i == 0 ? "  📝 " : "     ") + noteLines[i]);
             }
+        }
+    }
+    const std::vector<CartLine>& cartItems = customerCart.cart.items();
+    if (std::any_of(cartItems.begin(), cartItems.end(), [](const CartLine& line) { return line.abandonedMealId > 0; })) {
+        content.push_back(ui::paint(ui::t("棄單餐點由原顧客親手面交，不外送、不收運費。",
+                                          "Abandoned meals are handed over by the original customer; no delivery fee."),
+                                    ui::color::GRAY));
+        if (std::all_of(cartItems.begin(), cartItems.end(), [](const CartLine& line) { return line.abandonedMealId > 0; })) {
+            content.push_back(ui::paint(ui::t("只買棄單不收小費，小費請選 0。", "No tip for abandoned meals only; choose 0."),
+                                        ui::color::GRAY));
         }
     }
     content.push_back("");

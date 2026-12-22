@@ -66,6 +66,18 @@ struct OrderRecord {
     int totalPaid = 0;
 };
 
+// 棄單轉賣：買家付棄單價（原價 8 折）買走原顧客吃不下的餐點，面交，不經過店家。
+// 這筆錢算進買家的消費、當成原顧客的退款（原顧客的消費減少）；店家的訂單、接單、財報都不變
+struct ResaleRecord {
+    int abandonedMealId = 0;  // cart 的棄單刊登編號；同一份只能記一次
+    std::string buyerStudentId;
+    std::string sellerStudentId;
+    std::string soldAt;  // 台灣時間「YYYY-MM-DD HH:MM」
+    std::string storeName;
+    std::string itemName;
+    int amount = 0;
+};
+
 struct DeliveryEstimate {
     int orderId = 0;
     int storeOrderId = 0;
@@ -99,11 +111,15 @@ public:
     bool cancelByCustomer(int storeOrderId, const std::string& studentId, std::string& error);
     bool rejectByStore(int storeOrderId, int storeId, std::string& error);
     bool setMonthlyBudget(const std::string& studentId, int amount, std::string& error);
+    // 記一筆棄單轉賣（上鎖、重讀、寫入）。同一份棄單已經記過、資料不合理或存檔失敗回傳 false
+    bool recordResale(const ResaleRecord& resale, std::string& error);
 
     std::vector<const OrderRecord*> of(const std::string& studentId) const;
     std::vector<const OrderRecord*> ofStore(int storeId) const;
     const OrderRecord* find(int orderId) const;
     const StoreOrder* findStoreOrder(int storeOrderId) const;
+    // 這位顧客買到或賣出的棄單，新的在前
+    std::vector<const ResaleRecord*> resalesOf(const std::string& studentId) const;
     std::optional<int> monthlyBudgetOf(const std::string& studentId) const;
     bool spendingSummary(const std::string& studentId, schedule::Minutes now, SpendingSummary& summary,
                          std::string& error) const;
@@ -123,6 +139,7 @@ private:
     mutable std::string snapshot_;
     std::vector<OrderRecord> orders_;
     std::map<std::string, int> monthlyBudgets_;
+    std::vector<ResaleRecord> resales_;
     int nextId_ = 1;
     bool ready_ = false;
 };
