@@ -188,3 +188,21 @@ TEST(OrderHistoryTest, LoadsCustomerNoteByStoreOrderId) {
         EXPECT_EQ(order.note, order.id == "#3" ? "放一樓警衛室" : "") << order.id;
     }
 }
+
+TEST(OrderHistoryTest, SkipsAbandonedResaleRows) {
+    // 棄單轉賣後 customer_orders.txt 會有 R 列，店家訂單紀錄要照常讀得到
+    TemporaryOrderFile file;
+    writeFile(file.path(),
+              "CUSTOMER_ORDERS|1|3\n"
+              "O|1|B12902001|2026-12-22 09:42|CASH|260|15|0|15|0|260|1\n"
+              "S|1|2|10|店家一|260|15|0|0|0|260|DELIVERING|2026-12-22 09:43\n"
+              "L|2|701|東京醬油拉麵|260|1\n"
+              "R|1|B11902099|B12902001|2026-12-22 09:55|208|店家一|東京醬油拉麵\n");
+    std::vector<order_history::OrderRecord> orders;
+    std::string error;
+
+    ASSERT_TRUE(order_history::loadOrders(file.path(), 10, orders, error)) << error;
+    ASSERT_EQ(orders.size(), 1u);
+    EXPECT_EQ(orders.front().id, "#2");
+    EXPECT_EQ(orders.front().items, "東京醬油拉麵 ×1");
+}

@@ -350,7 +350,8 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
                 currentItemSummary += "；";
             }
             currentItemSummary += fields[3] + " ×" + std::to_string(*quantity);
-        } else if (fields[0] == "B") {
+        } else if (fields[0] == "B" || fields[0] == "R") {
+            // B 列、R 列（棄單轉賣紀錄）跟店家訂單紀錄無關，略過
             appendPendingStore();
         } else {
             return fail("資料檔第 " + std::to_string(lineNumber) + " 行格式錯誤。");
