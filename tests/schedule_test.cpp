@@ -792,3 +792,18 @@ TEST_F(ScheduleFileTest, MonthlyBudgetIsCheckedBeforeBookingPayment) {
     // 換成空的訂單資料：這裡設的月上限不能留給之後的測試
     customer_orders::registerCustomerOrdersFeature(dir_ / "empty_orders.txt");
 }
+
+// 第 3 步（選餐點）直接按 Enter 是「選好了」：那一步不顯示「直接按 Enter 取消預約」，其他步驟照樣顯示
+TEST_F(ScheduleFileTest, StepThreeHasNoEnterToCancelHint) {
+    account::setCurrentUser(ME);
+    schedule::ScheduleStore store;
+    store.load(path_);
+    const std::string out = run(store, "1\n2\n1\n1\n1\n\n2\n12:30\n\n0\n");
+    const auto step3 = out.find("第 3 步");
+    const auto step4 = out.find("第 4 步");
+    ASSERT_NE(step3, std::string::npos);
+    ASSERT_NE(step4, std::string::npos);
+    EXPECT_EQ(out.substr(step3, step4 - step3).find("直接按 Enter 取消預約"), std::string::npos);
+    EXPECT_NE(out.substr(0, step3).find("直接按 Enter 取消預約"), std::string::npos);
+    EXPECT_NE(out.substr(step4).find("直接按 Enter 取消預約"), std::string::npos);
+}

@@ -185,11 +185,14 @@ std::string priceDraft(Reservation& draft, const common::Store& shop, std::strin
     return "";
 }
 
-void showStep(ui::Io& io, const std::string& title, const ui::Block& content) {
+// showCancel：第 3 步選餐點時直接按 Enter 是「選好了」，那一步不顯示取消提示
+void showStep(ui::Io& io, const std::string& title, const ui::Block& content, bool showCancel = true) {
     ui::clearScreen(io.out);
     ui::Block body = content;
-    body.push_back("");
-    body.push_back(ui::paint(ui::t("（直接按 Enter 取消預約）", "(Press Enter to cancel)"), ui::color::GRAY));
+    if (showCancel) {
+        body.push_back("");
+        body.push_back(ui::paint(ui::t("（直接按 Enter 取消預約）", "(Press Enter to cancel)"), ui::color::GRAY));
+    }
     printBlock(io, ui::box(body, boxWidth(), ui::color::LINE, "⏰ " + title));
 }
 
@@ -267,7 +270,7 @@ void doBook(ui::Io& io, ScheduleStore& store, menu::StoreCatalog& catalog, const
             content.push_back(ui::paint(message, ui::color::RED));
             message.clear();
         }
-        showStep(io, title, content);
+        showStep(io, title, content, false);
         const std::string prompt = draft.lines.empty()
                                        ? ui::t("餐點號碼 > ", "Item > ")
                                        : ui::t("再加餐點號碼（選好了直接按 Enter）> ", "Add another item (Enter when done) > ");
