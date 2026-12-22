@@ -719,3 +719,27 @@ TEST(CustomerOrdersResaleTest, ResaleCountsForBuyerRefundsSellerAndIsRecordedOnc
     customer_orders::OrderStore broken;
     EXPECT_FALSE(broken.load(path, error));
 }
+
+// 同一筆訂單在顧客畫面要對得上店家、客訴、棄單的號碼：列表標「#交易（交易）」和每家店的「店家訂單 #」，
+// 明細標「交易 #」和每家店的「店家訂單 #」
+TEST_F(CustomerOrdersFileTest, ListAndDetailsLabelTransactionAndStoreOrderNumbers) {
+    customer_orders::OrderStore store;
+    std::string error;
+    ASSERT_TRUE(store.load(path_, error)) << error;
+    const std::optional<int> orderId = store.add(draftOrder("2026-12-10 12:00", 100, 1), error);
+    ASSERT_TRUE(orderId.has_value()) << error;
+    const int storeOrderId = store.find(*orderId)->stores.front().id;
+
+    account::setCurrentUser({ME, "小明", "資工系"});
+    std::istringstream in("2\n0\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    customer_orders::runCustomerOrders(io, store, [] { return at("2026-12-10 13:00"); });
+    const std::string text = out.str();
+    const std::string tx = std::to_string(*orderId);
+    const std::string so = std::to_string(storeOrderId);
+    EXPECT_NE(text.find("#" + tx + "（交易）"), std::string::npos) << text;
+    EXPECT_NE(text.find("（店家訂單 #" + so + "）"), std::string::npos) << text;
+    EXPECT_NE(text.find("交易 #" + tx), std::string::npos) << text;
+    EXPECT_NE(text.find("店家訂單 #" + so + "  "), std::string::npos) << text;
+}

@@ -149,7 +149,8 @@ std::string storesSummary(const OrderRecord& order) {
         if (!result.empty()) {
             result += "、";
         }
-        result += store.storeName;
+        // 標出店家訂單編號：店家後台、客訴、棄單畫面用的是這個號碼
+        result += store.storeName + ui::t("（店家訂單 #", " (store order #") + std::to_string(store.id) + ui::t("）", ")");
     }
     return result;
 }
@@ -194,7 +195,7 @@ void runOrderDetails(ui::Io& io, OrderStore& store, int orderId, const std::stri
             content.push_back(ui::paint(notice, ui::color::GRAY));
             content.push_back("");
         }
-        content.push_back(ui::t("交易編號：#", "Transaction #: ") + std::to_string(order->id));
+        content.push_back(ui::t("交易 #", "Transaction #") + std::to_string(order->id));
         const bool cash = isCash(*order);
         content.push_back((cash ? ui::t("下單時間：", "Ordered at: ") : ui::t("付款時間：", "Paid at: ")) +
                           order->orderedAt);
@@ -217,7 +218,7 @@ void runOrderDetails(ui::Io& io, OrderStore& store, int orderId, const std::stri
         const std::size_t noteWidth = ui::screenWidth() > 16 ? ui::screenWidth() - 16 : 1;
 
         for (const StoreOrder& storeOrder : order->stores) {
-            content.push_back(ui::paint("#" + std::to_string(storeOrder.id) + "  " + storeOrder.storeName,
+            content.push_back(ui::paint(ui::t("店家訂單 #", "Store order #") + std::to_string(storeOrder.id) + "  " + storeOrder.storeName,
                                         ui::color::BOLD));
             for (const OrderLine& item : storeOrder.items) {
                 content.push_back("  " + item.itemName + " ×" + std::to_string(item.quantity) + "  " +
@@ -412,7 +413,7 @@ void runCustomerOrders(ui::Io& io, OrderStore& store, const schedule::Clock& clo
                 },
                 {order->orderedAt, storesSummary(*order),
                  orderStatusName(*order) + "  " + total.label + money(total.amount)},
-                72, ui::color::LINE, "#" + std::to_string(order->id));
+                72, ui::color::LINE, "#" + std::to_string(order->id) + ui::t("（交易）", " (transaction)"));
             content.insert(content.end(), card.begin(), card.end());
             content.push_back("");
         }
