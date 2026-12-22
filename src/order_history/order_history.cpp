@@ -127,7 +127,7 @@ void showOrderDetails(ui::Io& io, OrderRecord order, int storeId) {
             width = std::max(width, ui::displayWidth(line) + 4);
         }
         return ui::box(lines, width, ui::color::LINE,
-                       ui::t("訂單詳情 ", "Order details ") + order.id);
+                       ui::t("訂單詳情｜店家訂單 ", "Order details | store order ") + order.id);
     });
 }
 
@@ -171,7 +171,7 @@ void showHistory(ui::Io& io, const std::filesystem::path& path, int storeId, std
             });
         }
         std::istringstream table(ui::renderTable(
-            {ui::t("開啟", "Open"), ui::t("訂單編號", "Order"), ui::t("顧客", "Customer"),
+            {ui::t("開啟", "Open"), ui::t("店家訂單", "Store order"), ui::t("顧客", "Customer"),
              ui::t("奧客紀錄", "Blacklist"), ui::t("訂餐時間", "Ordered at"),
              ui::t("總金額", "Total")},
             rows));
