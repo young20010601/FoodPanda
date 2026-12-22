@@ -66,7 +66,7 @@ ui::registerFeature(ui::Feature::Menu, [](ui::Io& io) {
 | `widgets.h` | `box(lines, width, color, title)` | 圓角框 |
 | `widgets.h` | `beside(blocks, gap)` | 多個區塊左右並排 |
 | `widgets.h` | `runScreen(io, render, title)`、`Hotkeys::add(action)` | 自己做一個「橘色號碼按鈕」畫面；`title`（選填，`{"中文", "English"}`）會顯示在最上方的導覽列 |
-| `widgets.h` | `runScreen(io, render, title, onText)` | 畫面也能輸入文字（例如搜尋）：純數字照舊是按鈕、0 返回，剛好一個 `L` 切換語言，其他輸入（含空白輸入）去掉前後空白後交給 `onText(io, 文字)`，提示改成「輸入關鍵字或號碼後按 Enter >」；不傳就跟以前完全一樣 |
+| `widgets.h` | `runScreen(io, render, title, onText)` | 畫面也能輸入文字（例如搜尋）：畫面上有的號碼照舊是按鈕、0 返回，不在範圍內的數字當文字（搜尋「85」找得到 85度C），剛好一個 `L` 切換語言，其他輸入（含空白輸入）去掉前後空白後交給 `onText(io, 文字)`，提示改成「輸入關鍵字或號碼後按 Enter >」；不傳就跟以前完全一樣 |
 | `widgets.h` | `PageTitle`、`pagePath()`、`breadcrumbText(path, width)` | 麵包屑導覽列：頁面標題、目前所在的頁面路徑、排成導覽列文字（見下方「麵包屑導覽列」） |
 | `widgets.h` | `addDataRefresher(refresher)`、`refreshData()` | 登記重新讀自己資料檔的函式（檔案沒變就不動記憶體）。每次畫首頁前、任何選單畫面直接按 Enter 時，ui 會全部呼叫一次。畫面 render 要每次用編號重新找資料，不要拿進畫面前的指標 |
 | `widgets.h` | 直接按 Enter（`runScreen` 內建） | 任何選單畫面空白輸入：`refreshData()` 後重畫同一頁（頁碼不變），說明列有「Enter 重新整理」和「最後更新 HH:MM:SS」；有 `onText` 的畫面重新讀資料後把空字串交給 `onText` |

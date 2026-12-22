@@ -83,7 +83,7 @@ void runOrderNotesScreen(ui::Io& io, std::optional<int> storeId) {
             if (&entry != &entries.front()) {
                 content.push_back("");
             }
-            content.push_back(ui::paint("#" + std::to_string(entry.store->id), ui::color::BOLD) + "  " +
+            content.push_back(ui::paint(ui::t("店家訂單 #", "Store order #") + std::to_string(entry.store->id), ui::color::BOLD) + "  " +
                               ui::paint(statusText(entry.store->status), ui::color::BLUE) + "  " +
                               entry.order->orderedAt + "  " + accept_orders::itemSummary(*entry.store));
             const ui::Block noteLines = wrapNote(entry.note, noteWidth);

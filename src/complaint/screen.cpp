@@ -114,7 +114,7 @@ void addWrapped(ui::Block& content, const std::string& head, const std::string& 
 void addComplaintLines(ui::Block& content, const menu::StoreCatalog& catalog, const Complaint& c) {
     content.push_back(label("店家", "Store") + storeName(catalog, c.storeId));
     if (c.orderId > 0) {
-        content.push_back(label("訂單", "Order") + "#" + std::to_string(c.orderId));
+        content.push_back(label("訂單", "Order") + ui::t("店家訂單 #", "Store order #") + std::to_string(c.orderId));
     }
     content.push_back(label("問題", "Type") + categoryName(c.category));
     content.push_back(label("退款", "Refund") + (c.refund > 0 ? money(c.refund) : ui::t("不申請", "None")));

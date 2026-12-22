@@ -399,3 +399,22 @@ TEST_F(AcceptOrdersTest, BlankEnterOnDashboardShowsOrderFromOtherWindow) {
 }
 
 }  // namespace
+
+// 接單畫面標出「店家訂單 #」和顧客那邊的「交易 #」，跟顧客畫面對得上
+TEST_F(AcceptOrdersTest, ScreenLabelsStoreOrderAndCustomerTransaction) {
+    const int id = addOrder("2026-12-14 12:00", 1, 200, 2);
+    const customer_orders::OrderRecord* order = nullptr;
+    for (const auto& entry : accept_orders::pendingOrders(orders_, 1)) {
+        order = entry.order;
+    }
+    ASSERT_NE(order, nullptr);
+    const int transaction = order->id;
+    std::istringstream in("0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    accept_orders::runAcceptOrder(io, orders_, 1, "#" + std::to_string(id),
+                                  [](const std::string&) { return std::string("小明"); });
+    EXPECT_NE(out.str().find("店家訂單 "), std::string::npos);
+    EXPECT_NE(out.str().find("#" + std::to_string(id)), std::string::npos);
+    EXPECT_NE(out.str().find("（顧客交易 #" + std::to_string(transaction) + "）"), std::string::npos) << out.str();
+}

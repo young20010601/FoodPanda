@@ -113,11 +113,14 @@ void addReview(ui::Block& content, const Review& r, const std::string& head) {
     }
 }
 
-void showStep(ui::Io& io, const ui::Block& content) {
+// showCancel：第 3 步直接按 Enter 是「只給星等」不是取消，那一步不顯示取消提示
+void showStep(ui::Io& io, const ui::Block& content, bool showCancel = true) {
     ui::clearScreen(io.out);
     ui::Block body = content;
-    body.push_back("");
-    body.push_back(ui::paint(ui::t("（直接按 Enter 取消）", "(Press Enter to cancel)"), ui::color::GRAY));
+    if (showCancel) {
+        body.push_back("");
+        body.push_back(ui::paint(ui::t("（直接按 Enter 取消）", "(Press Enter to cancel)"), ui::color::GRAY));
+    }
     printBlock(io, ui::box(body, boxWidth(), ui::color::LINE, "💬 " + ui::t("寫評論", "Write a review")));
 }
 
@@ -200,7 +203,7 @@ void doWrite(ui::Io& io, ReviewStore& store, const customer_orders::OrderStore& 
     // 第 3 步：文字（可以不寫）
     content = {ui::t("第 3 步：想說些什麼？", "Step 3: anything to add?"), "",
                ui::paint(ui::t("直接按 Enter 只給星等，不寫文字。", "Press Enter to skip."), ui::color::GRAY)};
-    showStep(io, content);
+    showStep(io, content, false);
     while (true) {
         const auto line = ui::readLine(io, ui::t("評論 > ", "Review > "));
         if (!line) {

@@ -482,3 +482,28 @@ TEST_F(FavoritesTest, EveryLineFitsScreenWidthInBothLanguages) {
         }
     }
 }
+
+// 店名有數字：搜尋「85」「50」不會被當成按鈕號碼，找得到 85度C、50嵐；選第 1 筆打開那家店
+TEST(SearchFlowTest, NumericKeywordFindsStoresWithDigits) {
+    ui::setLang(ui::Lang::Zh);
+    ui::setAnimationsEnabled(false);
+    std::vector<common::Store> stores = sampleStores();
+    common::Store bakery;
+    bakery.id = 85;
+    bakery.name = "85度C";
+    bakery.category = "甜點";
+    bakery.area = "公館";
+    stores.push_back(bakery);
+    common::Store tea = bakery;
+    tea.id = 50;
+    tea.name = "50嵐";
+    tea.category = "飲料";
+    stores.push_back(tea);
+    std::istringstream in("85\n1\n50\n1\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    std::vector<std::string> opened;
+    search::runSearch(io, stores, [&](ui::Io&, const std::string& name) { opened.push_back(name); });
+    EXPECT_EQ(opened, (std::vector<std::string>{"85度C", "50嵐"}));
+    EXPECT_EQ(out.str().find("沒有這個號碼"), std::string::npos);
+}

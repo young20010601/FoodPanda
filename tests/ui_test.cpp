@@ -2347,3 +2347,56 @@ TEST(HomeTest, ZeroDistanceCardShowsNearby) {
     }
     ui::setRecommended({});
 }
+
+// 可以打字的畫面：不在畫面上的數字（例如搜尋「85」找 85度C）交給 onText；畫面上有的號碼照樣是按鈕，0 返回
+TEST(RunScreenTest, OnTextReceivesNumbersThatAreNotButtons) {
+    ui::setLang(ui::Lang::Zh);
+    std::istringstream in("85\n-1\n50\n1\n0\n");
+    std::ostringstream out;
+    ui::Io io{in, out};
+    std::vector<std::string> texts;
+    int pressed = 0;
+    ui::runScreen(
+        io, [&](ui::Hotkeys& keys) { return ui::Block{keys.add([&](ui::Io&) { ++pressed; }) + " 一"}; }, {},
+        [&](ui::Io&, const std::string& text) { texts.push_back(text); });
+    EXPECT_EQ(texts, (std::vector<std::string>{"85", "-1", "50"}));
+    EXPECT_EQ(pressed, 1);
+    EXPECT_EQ(out.str().find("沒有這個號碼"), std::string::npos);
+}
+
+// 按 L 切換語言後，說明列的「最後更新」馬上換成「Updated」，時間不變
+TEST(RunScreenTest, LanguageToggleRelabelsLastUpdated) {
+    ui::setLang(ui::Lang::Zh);
+    std::chrono::system_clock::time_point now = std::chrono::sys_days{std::chrono::December / 22 / 2026} +
+                                               std::chrono::hours{1} + std::chrono::minutes{2} +
+                                               std::chrono::seconds{3};
+    ui::setClock([&now] { return now; });
+    const std::string out = capture("L\n0\n", [&now](ui::Io& io) {
+        ui::runScreen(io, [&now](ui::Hotkeys&) {
+            now += std::chrono::minutes{5};  // 重畫時時鐘已經走了，顯示的仍是上次讀資料的時間
+            return ui::Block{"內容"};
+        });
+    });
+    ui::setClock({});
+    const auto toggled = out.find("Back / Exit");
+    ASSERT_NE(toggled, std::string::npos) << out;
+    const std::string after = out.substr(toggled);
+    EXPECT_NE(after.find("Updated 09:02:03"), std::string::npos) << after;
+    EXPECT_EQ(after.find("最後更新"), std::string::npos) << after;
+}
+
+// 導覽列：「店名｜餐點」的選擇不放進導覽列；第一頁的標題跟功能名稱一樣時不重複
+TEST(BreadcrumbTest, NoItemNameAndNoRepeatedTitle) {
+    ui::registerFeature(ui::Feature::Favorites, [](ui::Io& io) {
+        ui::runScreen(io, [](ui::Hotkeys&) { return ui::Block{"收藏內容"}; }, {"收藏店家", "Favorites"});
+    });
+    const std::string out = capture("1\n0\n0\n", [](ui::Io& io) {
+        ui::runScreen(io, [](ui::Hotkeys& keys) {
+            return oneButton(keys, "首頁內容", ui::opener(ui::Feature::Favorites, "椰林雞腿便當｜雞腿便當"));
+        }, HOME);
+    });
+    EXPECT_TRUE(contains(out, barLine("首頁 › 收藏店家") + "收藏內容")) << out;
+    EXPECT_FALSE(contains(out, "收藏店家 › 收藏店家"));
+    EXPECT_FALSE(contains(out, "雞腿便當｜"));
+    EXPECT_TRUE(ui::pagePath().empty());
+}

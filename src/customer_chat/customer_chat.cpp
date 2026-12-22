@@ -197,7 +197,7 @@ std::vector<std::pair<const customer_orders::OrderRecord*, const customer_orders
 void notifyCustomer(const customer_orders::OrderRecord& order, const customer_orders::StoreOrder& store) {
     // 通知只是提醒，存不進去也不影響訊息本身
     pickup::notify(order.studentId, store.storeName,
-                   "您的訂單 #" + std::to_string(store.id) + " 有店家新訊息，請到店家訊息查看");
+                   "您的店家訂單 #" + std::to_string(store.id) + "（交易 #" + std::to_string(order.id) + "）有店家新訊息，請到店家訊息查看");
 }
 
 // 把訊息切成每行不超過 width 個顯示寬度（中文字寬 2）

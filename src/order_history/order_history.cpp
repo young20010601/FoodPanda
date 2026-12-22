@@ -127,7 +127,7 @@ void showOrderDetails(ui::Io& io, OrderRecord order, int storeId) {
             width = std::max(width, ui::displayWidth(line) + 4);
         }
         return ui::box(lines, width, ui::color::LINE,
-                       ui::t("訂單詳情 ", "Order details ") + order.id);
+                       ui::t("訂單詳情｜店家訂單 ", "Order details | store order ") + order.id);
     });
 }
 
@@ -171,7 +171,7 @@ void showHistory(ui::Io& io, const std::filesystem::path& path, int storeId, std
             });
         }
         std::istringstream table(ui::renderTable(
-            {ui::t("開啟", "Open"), ui::t("訂單編號", "Order"), ui::t("顧客", "Customer"),
+            {ui::t("開啟", "Open"), ui::t("店家訂單", "Store order"), ui::t("顧客", "Customer"),
              ui::t("奧客紀錄", "Blacklist"), ui::t("訂餐時間", "Ordered at"),
              ui::t("總金額", "Total")},
             rows));
@@ -350,7 +350,8 @@ bool loadOrders(const std::filesystem::path& path, int storeId, std::vector<Orde
                 currentItemSummary += "；";
             }
             currentItemSummary += fields[3] + " ×" + std::to_string(*quantity);
-        } else if (fields[0] == "B") {
+        } else if (fields[0] == "B" || fields[0] == "R") {
+            // B 列、R 列（棄單轉賣紀錄）跟店家訂單紀錄無關，略過
             appendPendingStore();
         } else {
             return fail("資料檔第 " + std::to_string(lineNumber) + " 行格式錯誤。");

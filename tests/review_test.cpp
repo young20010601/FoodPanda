@@ -383,3 +383,17 @@ TEST_F(ReviewFileTest, TildeWhileWritingReturnsHomeWithoutPosting) {
         EXPECT_EQ(entry.path().string().find(".lock"), std::string::npos) << entry.path();
     }
 }
+
+// 第 3 步直接按 Enter 是「只給星等」：那一步不顯示「直接按 Enter 取消」，前兩步照樣顯示
+TEST_F(ReviewFileTest, StepThreeHasNoEnterToCancelHint) {
+    addOrder(120, true);
+    account::setCurrentUser(ME);
+    const std::string out = run("1\n1\n5\n\n1\n0\n");
+    const auto step3 = out.find("第 3 步");
+    const auto confirm = out.find("請確認評論內容");
+    ASSERT_NE(step3, std::string::npos);
+    ASSERT_NE(confirm, std::string::npos);
+    EXPECT_EQ(out.substr(step3, confirm - step3).find("（直接按 Enter 取消）"), std::string::npos);
+    EXPECT_NE(out.substr(0, step3).find("（直接按 Enter 取消）"), std::string::npos);
+    EXPECT_NE(out.substr(step3).find("直接按 Enter 只給星等"), std::string::npos);
+}
