@@ -460,6 +460,9 @@ std::string groupOrderResultMessage(GroupOrderResult result) {
     return ui::t("拼單操作失敗。", "The group-order action failed.");
 }
 
+// 英文名稱要跟中文一樣排在合作店 9 折之後（findBestPrice 金額相同時比名稱），兩種語言才會選同一個優惠
+std::string freeShippingPromotionName() { return ui::t("滿 $179 免運", "Over $179: free delivery"); }
+
 GroupSummary buildGroupSummary(const GroupOrder& group) {
     GroupSummary summary;
     for (const std::string& studentId : group.participants) {
@@ -531,7 +534,7 @@ GroupSummary buildGroupSummary(const GroupOrder& group) {
     }
     const int deliveryFee = store->area == "溫州街" || store->area == "公館" ? 15 : 25;
     summary.pricing = findBestPrice(summary.items, {{store->id, deliveryFee}},
-                                    {FreeShippingPromotion{"滿 $179 免運"}});
+                                    {FreeShippingPromotion{freeShippingPromotionName()}});
     if (!summary.pricing.quote) {
         summary.error = pricingErrorMessage(summary.pricing.error);
     }
@@ -565,7 +568,7 @@ std::string studentPartnerPromotionName() {
 }
 
 std::vector<Promotion> availablePromotions(const std::vector<CartLine>& items) {
-    std::vector<Promotion> promotions = {FreeShippingPromotion{"滿 $179 免運"}};
+    std::vector<Promotion> promotions = {FreeShippingPromotion{freeShippingPromotionName()}};
     if (account::currentUser() == nullptr) {
         return promotions;
     }

@@ -2204,3 +2204,21 @@ TEST(CartScreenTest, AbandonedOnlyCheckoutSkipsTipStep) {
     EXPECT_NE(paid.find("請在面交時把錢交給原顧客"), std::string::npos);
     EXPECT_EQ(customer_orders::orders().resalesOf(RESALE_BUYER.studentId).size(), 1u);
 }
+
+// 英文模式的結帳畫面：免運優惠名稱也是英文
+TEST(CartScreenTest, FreeShippingPromotionNameIsTranslated) {
+    GroupCheckoutFixture fixture("foodpanda_free_shipping_english_test");
+    ASSERT_NE(fixture.store, nullptr);
+    const common::MenuItem& item = *fixture.items[0];
+    ASSERT_GT(item.price, 0);
+    std::ofstream(fixture.cartPath) << "CART|2\n" << fixture.cartLine(item, 179 / item.price + 1);
+    cart::registerCartFeatures(fixture.cartPath, fixture.groupPath, fixture.dir / "abandoned_meals.txt");
+
+    ui::setLang(ui::Lang::En);
+    const std::string english = fixture.run(GROUP_CREATOR, ui::Feature::PlaceOrder, "0\n");
+    EXPECT_NE(english.find("Promotion: Over $179: free delivery"), std::string::npos);
+    EXPECT_EQ(english.find("免運"), std::string::npos);
+    ui::setLang(ui::Lang::Zh);
+    EXPECT_NE(fixture.run(GROUP_CREATOR, ui::Feature::PlaceOrder, "0\n").find("套用優惠：滿 $179 免運"),
+              std::string::npos);
+}
