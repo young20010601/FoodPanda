@@ -21,7 +21,7 @@
 - 原始碼和資料檔統一用 UTF-8
 
 ## 專案結構
-- 根目錄的 `README.md` 有資料夾結構圖和新增模組的步驟；新增或搬移資料夾時要一起更新它
+- 根目錄的 `資料夾結構.md` 有資料夾結構圖，新增或搬移資料夾時要一起更新它
 - `src/main.cpp`：程式進入點，只放 `main` 和主選單流程
 - 每個模組在 `src/` 底下開一個資料夾，名稱用小寫，例如購物車放 `src/cart/`、菜單放 `src/menu/`；模組資料夾裡不要再開子資料夾
 - 多個模組共用的資料結構（訂單、餐點、使用者等）放 `src/common/`，只定義一次
@@ -45,6 +45,10 @@
 - 公告前統一用 g++ 13 以上（WSL 的 Ubuntu 24.04 內建 g++ 13.3），不使用 g++ 13 還不支援的 C++23 功能，例如 `<print>`、`std::print`
 - 產品編譯（在 repo 根目錄執行）：`g++ -std=c++23 -Wall -Wextra -pedantic-errors -Isrc -o food_order src/main.cpp src/*/*.cpp`
 - 測試編譯：`g++ -std=c++23 -Wall -Wextra -pedantic-errors -Isrc -o run_tests tests/*.cpp src/*/*.cpp -lgtest -lgtest_main -pthread`（WSL 先執行 `sudo apt install libgtest-dev` 安裝 gtest）
+- Windows 版 exe（選用，在 WSL 的 repo 根目錄執行；先用 `sudo apt install g++-mingw-w64-x86-64-posix` 安裝 MinGW）：`x86_64-w64-mingw32-g++-posix -std=c++23 -Wall -Wextra -pedantic-errors -static -Isrc $(find src -name '*.cpp') -Wl,--allow-multiple-definition -o food_order.exe`
+  - `-static`：把 C++ 函式庫包進 exe，只要一個檔案，不用另外附 DLL
+  - `-Wl,--allow-multiple-definition`：MinGW GCC 13 的已知問題，`-std=c++23` 加 `-static` 時 `std::type_info::operator==` 會重複定義而連結失敗；兩份內容相同，用其中一份不影響程式
+  - exe 不要 commit；在 Windows 上怎麼設定和執行看根目錄 `README.md` 的「在 Windows 上執行」
 - 用 `-std=c++23`，不要用會開啟 GNU 擴充的 `-std=gnu++23`
 - 根目錄的 `CMakeLists.txt` 只是本機開發輔助，選項跟上面的 g++ 指令一致；正式編譯和合併前的檢查（合併流程第 2、3 步）一律用上面的 g++ 指令。用法：在 repo 根目錄執行 `cmake -S . -B build`、`cmake --build build`，執行時也留在根目錄跑 `./build/food_order`，`data/` 才會建在對的位置；有裝 gtest 才會建 `run_tests`，用 `ctest --test-dir build` 執行
 - CMake 能不能當正式建置方式，等助教公告或確認後再決定；在那之前不要再新增其他建置設定檔（例如 Makefile）
@@ -54,7 +58,7 @@
 ## 協作
 - 只修改自己負責的模組資料夾；要動別人的模組或 `src/common/`，先停下來問我
 - 每個模組資料夾要有 README.md（對外 API 與用法）和 document.md（設計、規格、資料格式）
-- AI 開始任何工作（新增功能、修改、修 bug）之前，一定要先了解專案已經有的功能：讀根目錄 README.md 的「目前進度」和資料夾結構，再讀 `src/` 底下各模組資料夾的 README.md（對外 API 與用法）；有現成的函式就直接用，不要重複實作別人已經做好的功能；例如目前登入的顧客用 `account::currentUser()`、店家和餐點用 `menu::catalog()`、通知顧客取餐用 `pickup::notify`
+- AI 開始任何工作（新增功能、修改、修 bug）之前，一定要先了解專案已經有的功能：讀根目錄的 `目前進度.md` 和 `資料夾結構.md`，再讀 `src/` 底下各模組資料夾的 README.md（對外 API 與用法）；有現成的函式就直接用，不要重複實作別人已經做好的功能；例如目前登入的顧客用 `account::currentUser()`、店家和餐點用 `menu::catalog()`、通知顧客取餐用 `pickup::notify`
 - 完成修改後，用白話說明改了什麼、為什麼這樣設計，讓負責的組員在 Demo Day 被隨機點到時答得出來
 - 程式碼在 2026/12/23 23:59 前繳交到 NTU Cool；Demo Day 只能展示這個繳交版本，不能展示之後修改的版本或預錄畫面
 
@@ -66,15 +70,15 @@
 - 一次 commit 只做一件事，訊息格式是「模組: 中文簡述」，例如 `cart: 新增優惠券折抵`；commit 前先看 `git diff`，只 commit 跟這次工作有關的檔案
 - 不要 commit 編譯產物（`food_order`、`run_tests`、`*.o`、`*.exe`）
 - commit 要用組員自己的 GitHub 帳號，commit 紀錄是分工證明
-- 每次合併回 `main`（包含功能、修正與文件）前，都必須更新根目錄 `README.md` 的「目前進度」表，隨同本次 PR 提交；新紀錄放在最上方，填寫更新時間（台灣時間 UTC+8）、模組／項目、簡短摘要、實際負責合併的 GitHub 帳號及 PR／commit 連結。摘要要說明完成的內容與尚未完成的部分，不得把示範資料或尚未串接的功能寫成已完成
+- 每次合併回 `main`（包含功能、修正與文件）前，都必須更新根目錄 `目前進度.md` 的進度表（不要寫回 `README.md`），隨同本次 PR 提交；新紀錄放在最上方，填寫更新時間（台灣時間 UTC+8）、模組／項目、簡短摘要、實際負責合併的 GitHub 帳號及 PR／commit 連結。摘要要說明完成的內容與尚未完成的部分，不得把示範資料或尚未串接的功能寫成已完成
 - Pull Request 自己開、自己合併，不需要等其他組員 review 或 approve。沒有人幫忙把關，所以合併前的檢查由你（AI）和使用你的這位組員負責，每一步都要確實做完
 - 功能完成後照這個順序合併回 `main`，任何一步失敗就停下來修好再從頭檢查，不准跳過：
-  1. `git fetch origin` 後 `git merge origin/main`，把最新的 `main` 合進目前分支；確認 `README.md`「目前進度」保留其他人的紀錄，並已在最上方新增本次進度。衝突牽涉到別人負責的檔案時，先停下來問我
+  1. `git fetch origin` 後 `git merge origin/main`，把最新的 `main` 合進目前分支；確認 `目前進度.md` 保留其他人的紀錄，並已在最上方新增本次進度。衝突牽涉到別人負責的檔案時，先停下來問我
   2. 用「編譯與測試」那節的指令重新編譯產品，不能有任何 error 或 warning
   3. 編譯並執行全部測試（不只自己模組的），全部通過
   4. 實際執行一次 `food_order`，用輸入重導向（例如 `printf '1\n0\n' | ./food_order`）跑過這次改到的功能和主選單，確認不會當掉或卡在無限迴圈
   5. 對 `git diff origin/main...HEAD` 做合規檢查：沒有非標準標頭、`system(`、`popen`、`asm`、`#pragma once`、第三方函式庫、網路或資料庫功能、C++ 以外的程式檔
-  6. 確認 diff 只包含這次工作相關的檔案，且 `README.md`「目前進度」已有本次紀錄；有改到 `src/common/` 或別人的模組，提醒我先在群組通知相關組員
+  6. 確認 diff 只包含這次工作相關的檔案，且 `目前進度.md` 已有本次紀錄；有改到 `src/common/` 或別人的模組，提醒我先在群組通知相關組員
   7. `git push -u origin` 加上分支名稱，再用 `gh pr create` 開 Pull Request，內容寫改了什麼、怎麼測試，以及上面每一步的結果
   8. 把改了什麼和每一步的檢查結果整理給我看，我確認後才用 `gh pr merge --merge --delete-branch` 合併
   9. 合併後 `git switch main`、`git pull`，在 `main` 上再編譯並跑一次全部測試；如果 `main` 壞掉，馬上修好，或用 `git revert -m 1` 加上那個合併 commit 的編號撤回這次合併

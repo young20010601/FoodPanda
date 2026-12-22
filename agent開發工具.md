@@ -4,7 +4,7 @@
 
 1. 安裝一個 AI 擴充套件並登入（見「下載 AI 擴充套件」）
 2. 接受 GitHub 的 Collaborators 邀請，clone 組內的 repo（https://github.com/young20010601/FoodPanda ，步驟見「用 Git 管理程式碼」），用 VS Code 開啟「整個專案資料夾」，AI 才看得到所有檔案
-3. 先看 repo 根目錄的 `README.md`，了解資料夾結構和怎麼新增模組；`AGENTS.md`、`CLAUDE.md` 也在根目錄，AI 會自動讀
+3. 先看 repo 根目錄的 `README.md`（專案入口和協作規則）和 `資料夾結構.md`（每個資料夾放什麼）；`AGENTS.md`、`CLAUDE.md` 也在根目錄，AI 會自動讀
 4. 先裝 grill-me 和 ponytail 兩個 skills，其他用到再裝
 5. 把 `期末專題評分規則：產品募資市場.md` 丟給 AI，請它用三句話告訴你哪些事會讓整組零分
 6. 讀完「AI 常見踩雷」那一節，這節最重要
