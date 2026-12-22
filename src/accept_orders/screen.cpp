@@ -40,7 +40,8 @@ std::optional<PendingEntry> runAcceptOrder(ui::Io& io, customer_orders::OrderSto
     // 訂單明細：每次重畫都用重新讀檔後的資料算（接單後沿用最後一次的內容）
     const auto detailsOf = [&nicknameOf, &selected](const PendingEntry& pending) {
         return ui::Block{
-            ui::t("訂單編號：", "Order: ") + ui::paint(selected, ui::color::BOLD),
+            ui::t("店家訂單 ", "Store order ") + ui::paint(selected, ui::color::BOLD) + ui::t("（顧客交易 #", " (customer transaction #") +
+                std::to_string(pending.order->id) + ui::t("）", ")"),
             ui::t("下單時間：", "Ordered at: ") + pending.order->orderedAt,
             ui::t("顧客：", "Customer: ") + nicknameOf(pending.order->studentId),
             ui::t("餐點：", "Items: ") + itemSummary(*pending.store),
