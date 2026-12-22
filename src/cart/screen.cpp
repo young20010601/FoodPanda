@@ -1841,7 +1841,8 @@ void publishAbandonedMeal(ui::Io& io, std::string& notice) {
                        "refund request cannot be listed.");
         return;
     }
-    io.out << ui::t("選擇要刊登的餐點（來自你今天的訂單）：\n", "Choose a meal from today's orders:\n");
+    io.out << ui::t("選擇要刊登的餐點（來自你今天的訂單，訂單 # 是店家訂單編號）：\n",
+                    "Choose a meal from today's orders (order # = store order number):\n");
     for (std::size_t index = 0; index < meals.size(); ++index) {
         const ListableMeal& meal = meals[index];
         io.out << index + 1 << ". " << meal.storeName << "｜" << meal.itemName << "  " << money(meal.unitPrice)
