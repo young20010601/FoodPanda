@@ -380,3 +380,11 @@ TEST_F(ComplaintFileTest, LinkedOrderRefundNotCappedByMaxRefund) {
     EXPECT_EQ(reloaded.load(path_), 0);
     EXPECT_EQ(reloaded.ofOrder(5)->refund, complaint::MAX_REFUND + 1);
 }
+
+// 客訴詳細頁的號碼標成「店家訂單 #」，跟顧客訂單明細、店家後台同一個號碼
+TEST_F(ComplaintFileTest, DetailLabelsStoreOrderNumber) {
+    ASSERT_GT(store_.add(draft(1, 11)), 0);
+    account::setCurrentUser(ME);
+    const std::string out = run("2\n\n0\n");
+    EXPECT_NE(out.find("店家訂單 #11"), std::string::npos) << out;
+}
