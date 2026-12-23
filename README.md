@@ -12,11 +12,11 @@
 
 **組員分工**｜從顧客點餐、結帳到店家接單，六位組員分工開發各個模組，共同串接前後台。
 
-[![六位組員負責的功能、模組與整合工作](img/FoodPanda_Contributors.svg)](img/FoodPanda_Contributors.svg)
+[![六位組員負責的功能、模組與整合工作](img/FoodPanda_Contributors_4K.png)](img/FoodPanda_Contributors_4K.png)
 
 **開發歷程**｜2026 年 12 月 2 日至 22 日，團隊共提交 524 次、合併 84 個 PR。圓點顏色代表不同組員。
 
-[![Git 分支與合併歷程，以及各組員每天的提交次數](img/FoodPanda_Network.svg)](img/FoodPanda_Network.svg)
+[![Git 分支與合併歷程，以及各組員每天的提交次數](img/FoodPanda_Network_4K.png)](img/FoodPanda_Network_4K.png)
 
 ## Git 協作規則
 
